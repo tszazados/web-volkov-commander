@@ -1,0 +1,18 @@
+#!/bin/sh
+# A segédprogram összes változata a helper/dist/ mappába; csak Go kell hozzá. A pack.php innen veszi fel őket.
+set -e
+cd "$(dirname "$0")/../helper"
+version="${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
+name=web-volkov-commander-helper
+rm -rf dist && mkdir -p dist/linux
+build() { # GOOS GOARCH kimenet
+  CGO_ENABLED=0 GOOS=$1 GOARCH=$2 go build -buildvcs=false -trimpath -ldflags "-s -w -X main.version=$version" -o "$3" .
+}
+build windows amd64 dist/$name-windows-amd64.exe
+build windows arm64 dist/$name-windows-arm64.exe
+build linux amd64 dist/linux/$name-linux-amd64
+build linux arm64 dist/linux/$name-linux-arm64
+cp start.sh dist/linux/ && chmod 755 dist/linux/*
+tar -C dist/linux --owner=0 --group=0 -czf dist/$name-linux.tar.gz .
+rm -rf dist/linux
+ls -l dist

@@ -14,7 +14,7 @@ function statPath(string $path): array
     if (!$stat) {
         return ['exists' => false, 'dir' => false, 'size' => 0, 'time' => 0];
     }
-    $dir = is_dir($path) && !is_link($path);
+    $dir = is_dir($path); // a mappára mutató link is: a másolás belé kerüljön, ne a helyére
 
     return ['exists' => true, 'dir' => $dir, 'size' => $dir ? 0 : (int) (@filesize($path) ?: 0), 'time' => (int) (@filemtime($path) ?: 0)];
 }

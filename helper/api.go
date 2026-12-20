@@ -1,0 +1,718 @@
+package main
+
+// A Commander kérései, ugyanazokkal a nevekkel és válaszokkal, mint a szerver api.php-jében.
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	readLimit  = 1 << 20
+	editLimit  = 10 << 20
+	imageLimit = 64 << 20
+	foundLimit = 5000
+)
+
+// request: egy kérés paraméterei.
+type request struct {
+	r *http.Request
+	w http.ResponseWriter
+}
+
+func (q request) param(name string) (string, error) {
+	value := q.r.FormValue(name)
+	if strings.ContainsRune(value, 0) {
+		return "", fail("Invalid parameter: " + name)
+	}
+	return value, nil
+}
+
+func (q request) text(name string) string {
+	value, _ := q.param(name)
+	return value
+}
+
+func (q request) number(name string) int64 {
+	value, _ := strconv.ParseInt(q.text(name), 10, 64)
+	return value
+}
+
+// path: a paraméter útvonala a gép saját alakjában.
+func (q request) path(name string) (string, error) {
+	value, err := q.param(name)
+	if err != nil {
+		return "", err
+	}
+	return mustNative(value)
+}
+
+// list: a data paraméter JSON-listája.
+func (q request) list(into any) error {
+	data := q.text("data")
+	if err := json.Unmarshal([]byte(data), into); err != nil {
+		return fail("Invalid parameter: data")
+	}
+	return nil
+}
+
+func handleAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "Use POST"})
+		return
+	}
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/octet-stream") {
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<20)
+	} else {
+		r.Body = http.MaxBytesReader(w, r.Body, 32<<20)
+	}
+	q := request{r, w}
+	result, err := dispatch(q)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": explain(err)})
+		return
+	}
+	if result != nil { // a nil már elküldte a saját válaszát
+		writeJSON(w, http.StatusOK, result)
+	}
+}
+
+func dispatch(q request) (any, error) {
+	switch q.text("action") {
+	case "list":
+		return listAction(q)
+	case "info":
+		return infoAction(q)
+	case "drives":
+		return map[string]any{"drives": drives()}, nil
+	case "stat":
+		path, err := q.path("path")
+		if err != nil {
+			return nil, err
+		}
+		return statPath(path), nil
+	case "download":
+		return nil, download(q)
+	case "upload":
+		return upload(q)
+	case "uploadabort":
+		path, err := q.path("path")
+		if err != nil {
+			return nil, err
+		}
+		temporary, err := uploadTemporary(path, q.text("token"))
+		if err != nil {
+			return nil, err
+		}
+		return map[string]bool{"removed": os.Remove(temporary) == nil}, nil
+	case "mkdirs":
+		path, err := q.path("path")
+		if err != nil {
+			return nil, err
+		}
+		return ensureDirectory(path)
+	case "remove":
+		path, err := q.path("path")
+		if err != nil {
+			return nil, err
+		}
+		return removePath(path, q.text("emptied") == "1")
+	case "mkdir":
+		return makeDirectory(q)
+	case "read":
+		return nil, readPart(q)
+	case "find":
+		return findAction(q)
+	case "image":
+		return nil, sendImage(q)
+	case "load":
+		return nil, loadFile(q)
+	case "save":
+		return saveAction(q)
+	case "attributes":
+		return attributesAction(q)
+	case "scan":
+		return scanAction(q)
+	case "copy", "move", "delete":
+		return nil, processAction(q)
+	case "sizes":
+		return nil, sizesAction(q)
+	case "findfiles":
+		return nil, findFilesAction(q)
+	case "run", "stop":
+		return nil, fail("Commands can't be run on this computer yet")
+	}
+	return nil, fail("Unknown action")
+}
+
+// ------------------------------------------------------------------ Mappák és meghajtók
+
+type listItem struct {
+	Name string  `json:"name"`
+	Dir  bool    `json:"dir"`
+	Size int64   `json:"size"`
+	Time float64 `json:"time"`
+	Mode uint32  `json:"mode"`
+}
+
+func listAction(q request) (any, error) {
+	value, err := q.param("path")
+	if err != nil {
+		return nil, err
+	}
+	path, err := native(value)
+	if err != nil {
+		return nil, err
+	}
+	items := []listItem{}
+	if path == "" { // Windows: a meghajtók
+		for _, drive := range drives() {
+			items = append(items, listItem{Name: strings.TrimPrefix(drive.Path, prefix+"/"), Dir: true, Mode: 0o755})
+		}
+		return map[string]any{"items": items}, nil
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fail("Directory not found")
+		}
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fail("Not a directory")
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return nil, fail("Access denied")
+	}
+	if !isRootPath(value) {
+		items = append(items, listItem{Name: "..", Dir: true, Time: float64(info.ModTime().Unix()), Mode: uint32(info.Mode().Perm())})
+	}
+	for _, entry := range entries {
+		full := filepath.Join(path, entry.Name())
+		// Törött linknél a cél adatai helyett a linké.
+		stat, err := os.Stat(full)
+		if err != nil {
+			stat, err = os.Lstat(full)
+		}
+		item := listItem{Name: entry.Name()}
+		if err == nil {
+			item.Dir = stat.IsDir()
+			item.Time = float64(stat.ModTime().Unix())
+			item.Mode = unixMode(stat)
+			if !item.Dir {
+				item.Size = stat.Size()
+			}
+		}
+		items = append(items, item)
+	}
+	return map[string]any{"items": items}, nil
+}
+
+// unixMode: a jogok a szerver alakjában (Windowson az írásvédett fájl 0444).
+func unixMode(info os.FileInfo) uint32 {
+	mode := uint32(info.Mode().Perm())
+	if info.Mode()&os.ModeSetuid != 0 {
+		mode |= 0o4000
+	}
+	if info.Mode()&os.ModeSetgid != 0 {
+		mode |= 0o2000
+	}
+	if info.Mode()&os.ModeSticky != 0 {
+		mode |= 0o1000
+	}
+	return mode
+}
+
+func infoAction(q request) (any, error) {
+	value, err := q.param("path")
+	if err != nil {
+		return nil, err
+	}
+	path, err := native(value)
+	if err != nil {
+		return nil, err
+	}
+	total, free := diskSpace(path)
+	memory, memoryFree := memoryInfo()
+	mount := mountOf(path)
+	var note any
+	if path != "" {
+		if data, err := os.ReadFile(filepath.Join(path, "dirinfo")); err == nil {
+			if len(data) > 4096 {
+				data = data[:4096]
+			}
+			note = string(data)
+		}
+	}
+	host, _ := os.Hostname()
+	return map[string]any{
+		"device": mount.Device, "mount": mount.Path, "total": total, "free": free,
+		"memory": memory, "memoryFree": memoryFree, "dirinfo": note, "helper": host,
+	}, nil
+}
+
+type drive struct {
+	Device string `json:"device"`
+	Path   string `json:"path"`
+	Type   string `json:"type"`
+	Total  uint64 `json:"total"`
+	Free   uint64 `json:"free"`
+}
+
+// ------------------------------------------------------------------ Átvitel
+
+func statPath(path string) map[string]any {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return map[string]any{"exists": false, "dir": false, "size": 0, "time": 0}
+	}
+	dir := leadsToDirectory(path)
+	size := int64(0)
+	if !dir {
+		if target, err := os.Stat(path); err == nil {
+			size = target.Size()
+		}
+	}
+	return map[string]any{"exists": true, "dir": dir, "size": size, "time": info.ModTime().Unix()}
+}
+
+func openFile(path string) (*os.File, os.FileInfo, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil, fail("File not found")
+		}
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, fail("Not a regular file")
+	}
+	file, err := os.Open(path)
+	return file, info, err
+}
+
+func download(q request) error {
+	path, err := q.path("path")
+	if err != nil {
+		return err
+	}
+	file, info, err := openFile(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	header := q.w.Header()
+	header.Set("Content-Type", "application/octet-stream")
+	header.Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+	header.Set("X-File-Time", strconv.FormatInt(info.ModTime().Unix(), 10))
+	q.w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(q.w, file)
+	return nil
+}
+
+func uploadTemporary(path, token string) (string, error) {
+	if len(token) < 12 || len(token) > 32 || strings.Trim(token, "0123456789abcdef") != "" {
+		return "", fail("Invalid parameter: token")
+	}
+	return filepath.Join(filepath.Dir(path), ".commander-up-"+token), nil
+}
+
+// upload: egy darab; átmeneti fájlba gyűlik, és az utolsó darabnál kapja meg a nevét.
+func upload(q request) (any, error) {
+	path, err := q.path("path")
+	if err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(q.r.Body)
+	if err != nil {
+		return nil, fail("The upload was interrupted")
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o777); err != nil {
+		return nil, fail("Can't create the directory: " + explain(err))
+	}
+	if info, err := os.Lstat(path); err == nil && info.IsDir() {
+		return nil, fail("A directory with this name already exists")
+	}
+	if q.text("mode") == "append" {
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o666)
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		if _, err := file.Write(data); err != nil {
+			return nil, fail("The file couldn't be written completely")
+		}
+		info, _ := file.Stat()
+		return map[string]int64{"size": info.Size()}, nil
+	}
+
+	temporary, err := uploadTemporary(path, q.text("token"))
+	if err != nil {
+		return nil, err
+	}
+	offset := q.number("offset")
+	if offset == 0 {
+		removeAbandonedUploads(dir)
+	}
+	flags := os.O_WRONLY | os.O_CREATE
+	if offset == 0 {
+		flags |= os.O_EXCL
+	}
+	file, err := os.OpenFile(temporary, flags, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	size, err := func() (int64, error) {
+		defer file.Close()
+		end, err := file.Seek(0, io.SeekEnd)
+		if err != nil || end != offset {
+			return 0, fail("The upload lost a part")
+		}
+		if _, err := file.Write(data); err != nil {
+			return 0, fail("The file couldn't be written completely")
+		}
+		return end + int64(len(data)), nil
+	}()
+	if err == nil && q.text("last") == "1" {
+		file.Close()
+		_ = os.Chmod(temporary, 0o644)
+		if seconds := q.number("time"); seconds > 0 {
+			stamp := time.Unix(seconds, 0)
+			_ = os.Chtimes(temporary, stamp, stamp)
+		}
+		err = os.Rename(temporary, path)
+	}
+	if err != nil {
+		_ = os.Remove(temporary)
+		return nil, err
+	}
+	return map[string]int64{"size": size}, nil
+}
+
+// removeAbandonedUploads: ami egy órája nem nőtt, az már nem folytatódik.
+func removeAbandonedUploads(dir string) {
+	matches, _ := filepath.Glob(filepath.Join(dir, ".commander-up-*"))
+	for _, match := range matches {
+		if info, err := os.Lstat(match); err == nil && info.Mode().IsRegular() && time.Since(info.ModTime()) > time.Hour {
+			_ = os.Remove(match)
+		}
+	}
+}
+
+func ensureDirectory(path string) (any, error) {
+	if leadsToDirectory(path) {
+		return map[string]string{"path": toClient(path)}, nil
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return nil, fail("A file with this name already exists")
+	}
+	if err := os.MkdirAll(path, 0o777); err != nil {
+		return nil, err
+	}
+	return map[string]string{"path": toClient(path)}, nil
+}
+
+func removePath(path string, emptied bool) (any, error) {
+	if emptied {
+		entries, err := os.ReadDir(path)
+		if err != nil || len(entries) > 0 {
+			return map[string]bool{"removed": false}, nil
+		}
+	}
+	if err := os.Remove(path); err != nil {
+		return nil, err
+	}
+	return map[string]bool{"removed": true}, nil
+}
+
+// makeDirectory: a név lehet a mappához képest, vagy teljes "pc:/" útvonal.
+func makeDirectory(q request) (any, error) {
+	base := q.text("path")
+	name := q.text("name")
+	target := name
+	if !strings.HasPrefix(name, prefix) {
+		target = joinClient(base, strings.ReplaceAll(name, "\\", "/"))
+	}
+	path, err := mustNative(target)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return nil, fail("A file or directory with this name already exists")
+	}
+	if err := os.MkdirAll(path, 0o777); err != nil {
+		return nil, err
+	}
+	return map[string]string{"path": toClient(path)}, nil
+}
+
+// ------------------------------------------------------------------ Nézőke, szerkesztő
+
+func readPart(q request) error {
+	path, err := q.path("path")
+	if err != nil {
+		return err
+	}
+	file, info, err := openFile(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	offset, length := q.number("offset"), min(q.number("length"), readLimit)
+	if offset < 0 || length < 0 {
+		return fail("Invalid parameter: offset")
+	}
+	size := info.Size()
+	var data []byte
+	if size == 0 { // a /proc fájljai nulla méretűnek látszanak
+		all, _ := io.ReadAll(io.LimitReader(file, readLimit))
+		size = int64(len(all))
+		if offset < size {
+			data = all[offset:min(size, offset+length)]
+		}
+	} else {
+		data = make([]byte, length)
+		count, _ := file.ReadAt(data, offset)
+		data = data[:max(count, 0)]
+	}
+	q.w.Header().Set("Content-Type", "application/octet-stream")
+	q.w.Header().Set("X-File-Size", strconv.FormatInt(size, 10))
+	_, _ = q.w.Write(data)
+	return nil
+}
+
+func findAction(q request) (any, error) {
+	path, err := q.path("path")
+	if err != nil {
+		return nil, err
+	}
+	needle, _ := base64.StdEncoding.DecodeString(q.text("text"))
+	file, _, err := openFile(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	offset := q.number("offset")
+	found, err := searchFile(file, offset, needle, q.r.Context().Err)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]int64{"offset": found}, nil
+}
+
+// searchFile: a keresett szöveg első helye offset után, kis- és nagybetűtől függetlenül (ASCII), vagy -1.
+func searchFile(file *os.File, offset int64, needle []byte, stopped func() error) (int64, error) {
+	if len(needle) == 0 {
+		return offset, nil
+	}
+	needle = bytes.ToLower(needle)
+	buffer := make([]byte, readLimit)
+	tail := []byte{}
+	for {
+		if err := stopped(); err != nil {
+			return -1, err
+		}
+		count, err := file.ReadAt(buffer, offset)
+		if count == 0 {
+			return -1, nil
+		}
+		data := append(tail, buffer[:count]...)
+		if found := bytes.Index(lowerASCII(data), needle); found >= 0 {
+			return offset - int64(len(tail)) + int64(found), nil
+		}
+		keep := min(len(needle)-1, len(data))
+		tail = append([]byte{}, data[len(data)-keep:]...)
+		offset += int64(count)
+		if err != nil {
+			return -1, nil
+		}
+	}
+}
+
+func lowerASCII(data []byte) []byte {
+	result := make([]byte, len(data))
+	for i, char := range data {
+		if char >= 'A' && char <= 'Z' {
+			char += 32
+		}
+		result[i] = char
+	}
+	return result
+}
+
+func sendImage(q request) error {
+	path, err := q.path("path")
+	if err != nil {
+		return err
+	}
+	file, info, err := openFile(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	if info.Size() > imageLimit {
+		return fail("The image is too large")
+	}
+	head := make([]byte, 512)
+	count, _ := file.Read(head)
+	kind := http.DetectContentType(head[:count])
+	if strings.HasSuffix(strings.ToLower(path), ".svg") {
+		kind = "image/svg+xml"
+	}
+	if !strings.HasPrefix(kind, "image/") {
+		return fail("Not an image")
+	}
+	_, _ = file.Seek(0, io.SeekStart)
+	q.w.Header().Set("Content-Type", kind)
+	q.w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+	_, _ = io.Copy(q.w, file)
+	return nil
+}
+
+func loadFile(q request) error {
+	path, err := q.path("path")
+	if err != nil {
+		return err
+	}
+	file, info, err := openFile(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	if info.Size() > editLimit {
+		return fail("The file is too large")
+	}
+	data, err := io.ReadAll(file)
+	if err != nil {
+		return err
+	}
+	writable := "0"
+	if probe, err := os.OpenFile(path, os.O_WRONLY, 0); err == nil {
+		probe.Close()
+		writable = "1"
+	}
+	header := q.w.Header()
+	header.Set("Content-Type", "application/octet-stream")
+	header.Set("X-File-Time", strconv.FormatInt(info.ModTime().Unix(), 10))
+	header.Set("X-File-Size", strconv.FormatInt(info.Size(), 10))
+	header.Set("X-File-Writable", writable)
+	_, _ = q.w.Write(data)
+	return nil
+}
+
+// saveAction: átmeneti fájlba, aztán átnevezéssel; ha azóta más is módosította, csak force-ra.
+func saveAction(q request) (any, error) {
+	path, err := q.path("path")
+	if err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(q.r.Body)
+	if err != nil {
+		return nil, fail("The upload was interrupted")
+	}
+	stamp, size, force := q.text("time"), q.text("size"), q.text("force") == "1"
+	target := path
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		target = resolved // a link célját írjuk, a linket magát nem cseréljük le
+	}
+	info, statError := os.Stat(target)
+	exists := statError == nil
+	if exists && !info.Mode().IsRegular() {
+		return nil, fail("Not a regular file")
+	}
+	if exists && !force && stamp != "" && (strconv.FormatInt(info.ModTime().Unix(), 10) != stamp || strconv.FormatInt(info.Size(), 10) != size) {
+		return map[string]any{"changed": true, "time": 0, "size": 0}, nil
+	}
+	if !exists && !force && stamp != "" {
+		return nil, fail("The file has been deleted")
+	}
+	if _, err := os.Stat(filepath.Dir(target)); err != nil {
+		return nil, fail("Directory not found")
+	}
+	temporary := filepath.Join(filepath.Dir(target), ".commander-"+randomHex(6))
+	if err := os.WriteFile(temporary, data, 0o600); err != nil {
+		_ = os.Remove(temporary)
+		return nil, err
+	}
+	mode := os.FileMode(0o644)
+	if exists {
+		mode = info.Mode().Perm()
+	}
+	_ = os.Chmod(temporary, mode)
+	keepOwner(temporary, info)
+	if err := os.Rename(temporary, target); err != nil {
+		_ = os.Remove(temporary)
+		return nil, err
+	}
+	saved, err := os.Stat(target)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]int64{"time": saved.ModTime().Unix(), "size": saved.Size()}, nil
+}
+
+// attributesAction: Ctrl+A, jogok (set, clear bitmaszkok) és módosítási idő.
+func attributesAction(q request) (any, error) {
+	base, err := q.path("path")
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	if err := q.list(&names); err != nil {
+		return nil, err
+	}
+	set, clear := os.FileMode(q.number("set")), os.FileMode(q.number("clear"))
+	stamp := q.text("time")
+	errorsFound := []string{}
+	for _, name := range names {
+		if !validName(name) {
+			return nil, fail("Invalid file name")
+		}
+		path := filepath.Join(base, name)
+		info, err := os.Lstat(path)
+		if err != nil {
+			errorsFound = append(errorsFound, name+": File not found")
+			continue
+		}
+		if info.Mode()&os.ModeSymlink == 0 && (set != 0 || clear != 0) {
+			if err := os.Chmod(path, (info.Mode().Perm()|set)&^clear); err != nil {
+				errorsFound = append(errorsFound, name+": "+explain(err))
+				continue
+			}
+		}
+		if stamp != "" {
+			seconds, _ := strconv.ParseInt(stamp, 10, 64)
+			moment := time.Unix(seconds, 0)
+			if err := os.Chtimes(path, moment, moment); err != nil {
+				errorsFound = append(errorsFound, name+": "+explain(err))
+			}
+		}
+	}
+	return map[string]any{"errors": errorsFound}, nil
+}
+
+// sortedNames: egy mappa nevei ábécérendben.
+func sortedNames(path string) ([]string, error) {
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, len(entries))
+	for i, entry := range entries {
+		names[i] = entry.Name()
+	}
+	sort.Strings(names)
+	return names, nil
+}

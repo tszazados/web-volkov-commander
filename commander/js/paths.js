@@ -1,15 +1,19 @@
 // @ts-check
 /**
- * Útvonalak. A szerver útvonalai /-rel kezdődnek; a böngésző gépének helyi mappái meghajtóbetűvel: "L:/alma/körte".
+ * Útvonalak. A szerver útvonalai /-rel kezdődnek; a böngészőben felvett helyi mappák meghajtóbetűvel:
+ * "L:/alma/körte"; a segédprogram (a böngésző gépe) "pc:" előtaggal: "pc:/home/tib", "pc:/C:/Users".
  */
 
-/** @param {string} path */
+/** A böngészőben felvett helyi mappa (L:–P:). @param {string} path */
 export const isLocal = (path) => /^[A-Z]:/.test(path);
+
+/** A segédprogram útvonala. @param {string} path */
+export const isHelper = (path) => path.startsWith("pc:");
 
 /** "L:/a/b" → { drive: "L:", rest: "/a/b" }; a szerveren a drive üres. @param {string} path */
 export function splitDrive(path) {
-  const match = /^([A-Z]):(\/.*)?$/.exec(path);
-  return match ? { drive: `${match[1]}:`, rest: match[2] || "/" } : { drive: "", rest: path };
+  const match = /^([A-Z]:|pc:)(\/.*)?$/.exec(path);
+  return match ? { drive: match[1], rest: match[2] || "/" } : { drive: "", rest: path };
 }
 
 /** A meghajtó gyökere: "/" vagy "L:/". @param {string} path */
@@ -59,6 +63,7 @@ export function normalize(path) {
  * @param {string} base @param {string} input
  */
 export function resolvePath(base, input) {
+  if (/^pc:/i.test(input)) return normalize(`pc:/${input.slice(3)}`);
   const drive = /^([a-zA-Z]):(.*)$/.exec(input);
   if (drive) return normalize(`${drive[1].toUpperCase()}:/${drive[2]}`);
   if (input === "~" || input.startsWith("~/")) return input;

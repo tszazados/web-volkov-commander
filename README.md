@@ -24,6 +24,10 @@ it contains no code from it.
   the server uploads or downloads.
 - **Drag and drop**: files and folders dragged from the desktop onto a panel are copied into its directory.
 
+- **This computer**: a small helper program for Windows and Linux (`helper/`) puts every drive of the
+  computer running the browser into the drive chooser, with paths starting with `pc:/`. It listens only on
+  127.0.0.1, and a page gets access only after you type the code shown in the helper's window.
+
 ## Install
 
 Requirements: PHP 8.3 or newer with a web server (Apache with PHP-FPM is what it is developed on).
@@ -33,7 +37,8 @@ Requirements: PHP 8.3 or newer with a web server (Apache with PHP-FPM is what it
 Either copy `commander/` to the web server, or build the single-file installer:
 
 ```sh
-php tools/pack.php                 # makes dist/commander-install.php
+tools/build-helper.sh              # optional: the helper programs, needs Go
+php tools/pack.php                 # makes dist/commander-install.php, with the helpers if they were built
 php dist/commander-install.php /var/www/commander example.com
 ```
 
@@ -59,13 +64,22 @@ Alias "/commander" "/var/www/commander"
 </Directory>
 ```
 
+## Build the helper yourself
+
+With [Go](https://go.dev) installed, on Windows or Linux:
+
+```sh
+cd helper
+go build
+```
+
 ## Layout
 
 | Folder      | What                                                                 |
 |-------------|----------------------------------------------------------------------|
 | `commander` | The web program: `index.html`, `js/`, and the PHP API (`api.php`)   |
-| `helper`    | The local helper program (Go), work in progress                      |
-| `tools`     | `pack.php`, the installer builder                                    |
+| `helper`    | The local helper program (Go, no dependencies)                       |
+| `tools`     | `pack.php`, the installer builder, and `build-helper.sh`             |
 
 ## Fonts
 

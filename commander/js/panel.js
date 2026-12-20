@@ -363,6 +363,7 @@ export class Panel {
       line(6, "", "on the computer running this browser");
     } else {
       line(5, "", "Volume in drive ", shorten(info.mount, width - 34), " is ", shorten(info.device, 12));
+      if (info.helper) line(2, "", "This computer: ", shorten(info.helper, width - 20));
       line(6, groupDigits(info.total), " total bytes on drive ", shorten(info.mount, width - 40));
       line(7, groupDigits(info.free), " bytes free on drive ", shorten(info.mount, width - 40));
     }

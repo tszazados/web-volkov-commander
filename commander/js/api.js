@@ -1,6 +1,7 @@
 // @ts-check
 import * as local_ from "./local.js";
-import { isLocal, resolvePath } from "./paths.js";
+import { helperRequest } from "./helper.js";
+import { isHelper, isLocal, resolvePath } from "./paths.js";
 /**
  * @typedef {Record<string, string | number>} Params
  * @typedef {{ pid?: number, out?: string, cwd?: string }} RunMessage
@@ -13,8 +14,9 @@ import { isLocal, resolvePath } from "./paths.js";
 const encode = (params) => new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)]));
 
 /*
- * Minden kérés innen indul. Ami a böngésző gépének helyi mappájára (L:/…) vonatkozik, azt a local.js intézi,
- * a többi a szerverhez megy. A két oldal közti másolást is a local.js vezényli.
+ * Minden kérés innen indul. A böngészőben felvett helyi mappákat (L:/…) a local.js intézi, a segédprogram
+ * útvonalait ("pc:/…") a segédprogram, a többit a szerver. A szerver és a segédprogram ugyanazt a nyelvet
+ * beszéli; a kettő, vagy egyikük és egy helyi mappa közti másolást a local.js vezényli.
  */
 
 /** @param {string} base */
@@ -36,6 +38,23 @@ export async function serverCall(params, signal) {
   return (await serverRequest(params, signal)).json();
 }
 
+/** Az útvonal gazdája, ha nem helyi mappa: a szerver vagy a segédprogram. @param {string} path */
+const requestFor = (path) => (isHelper(path) ? helperRequest : serverRequest);
+
+/** @param {string} path @param {Params} params @param {AbortSignal} [signal] @param {Uint8Array} [body] */
+export const remoteRequest = (path, params, signal, body) => requestFor(path)(params, signal, body);
+
+/** @param {string} path @param {Params} params @param {AbortSignal} [signal] */
+export async function remoteCall(path, params, signal) {
+  return (await requestFor(path)(params, signal)).json();
+}
+
+/** Ugyanannak a gazdának szólnak-e (helyi mappák esetén: mind helyi-e). @param {string[]} paths */
+const sameOwner = (paths) => {
+  const owner = (/** @type {string} */ path) => (isLocal(path) ? "local" : isHelper(path) ? "helper" : "server");
+  return paths.every((path) => owner(path) === owner(paths[0]));
+};
+
 /** @param {Params} params @param {AbortSignal} [signal] */
 export async function call(params, signal) {
   const path = String(params.path ?? "");
@@ -49,37 +68,40 @@ export async function call(params, signal) {
       const name = String(params.name);
       const target = resolvePath(path, name);
       if (isLocal(target)) return local_.makeDirectory(path, name);
-      if (local) return serverCall({ action: "mkdir", path: "/", name: target }, signal);
+      if (!sameOwner([path, target])) return remoteCall(target, { action: "mkdir", path: isHelper(target) ? "pc:/" : "/", name: target }, signal);
       break;
     }
     case "scan": {
       const target = String(params.target ?? "");
-      if (local || (target !== "" && isLocal(resolvePath(path, target)))) {
+      const resolved = target === "" ? path : resolvePath(path, target);
+      if (local || !sameOwner([path, resolved])) {
         return local_.scan(path, JSON.parse(String(params.data)), target, params.move === "1");
       }
+      // A segédprogram a teljes célt kapja; a / a végén azt jelenti, hogy a célmappába kerüljön.
+      if (isHelper(path) && target !== "") return remoteCall(path, { ...params, target: resolved + (target.endsWith("/") ? "/" : "") }, signal);
       break;
     }
   }
-  return serverCall(params, signal);
+  return remoteCall(path, params, signal);
 }
 
 /** @param {string} path @param {number} offset @param {number} length */
 export async function readPart(path, offset, length) {
   if (isLocal(path)) return local_.readPart(path, offset, length);
-  const response = await serverRequest({ action: "read", path, offset, length });
+  const response = await remoteRequest(path, { action: "read", path, offset, length });
   return { size: Number(response.headers.get("X-File-Size")), data: new Uint8Array(await response.arrayBuffer()) };
 }
 
 /** Egy kép a gyorsnézethez. @param {string} path @param {AbortSignal} [signal] */
 export async function loadImage(path, signal) {
   if (isLocal(path)) return local_.image(path);
-  return (await serverRequest({ action: "image", path }, signal)).blob();
+  return (await remoteRequest(path, { action: "image", path }, signal)).blob();
 }
 
 /** Az egész fájl a szerkesztőnek. @param {string} path */
 export async function loadFile(path) {
   if (isLocal(path)) return local_.load(path);
-  const response = await serverRequest({ action: "load", path });
+  const response = await remoteRequest(path, { action: "load", path });
   const header = (/** @type {string} */ name) => response.headers.get(name) ?? "";
   return {
     data: new Uint8Array(await response.arrayBuffer()),
@@ -94,7 +116,7 @@ export async function loadFile(path) {
  */
 export async function saveFile(path, data, time, size, force) {
   if (isLocal(path)) return local_.save(path, data, time, size, force);
-  return (await serverRequest({ action: "save", path, time, size, force: force ? 1 : 0 }, undefined, data)).json();
+  return (await remoteRequest(path, { action: "save", path, time, size, force: force ? 1 : 0 }, undefined, data)).json();
 }
 
 /**
@@ -108,7 +130,7 @@ export async function* stream(params, signal) {
     yield* local;
     return;
   }
-  const response = await serverRequest(params, signal);
+  const response = await remoteRequest(streamPath(params), params, signal);
   const reader = /** @type {ReadableStream<Uint8Array>} */ (response.body).getReader();
   const decoder = new TextDecoder();
   let rest = "";
@@ -121,10 +143,17 @@ export async function* stream(params, signal) {
   }
 }
 
-/** A hosszú művelet helyi változata, ha a tételei közt helyi is van; különben null. @param {Params} params @param {AbortSignal} [signal] */
+/** Egy útvonal a hosszú művelet tételei közül: ez mondja meg, kié a munka. @param {Params} params */
+function streamPath(params) {
+  if (params.path !== undefined) return String(params.path);
+  const [first] = JSON.parse(String(params.data ?? "[]"));
+  return (typeof first === "string" ? first : first?.from) ?? "/";
+}
+
+/** A hosszú művelet böngészőből vezényelt változata, ha helyi mappát vagy két külön gazdát érint; különben null. @param {Params} params @param {AbortSignal} [signal] */
 function localStream(params, signal) {
   const action = String(params.action);
-  if (action === "run" && isLocal(String(params.path))) throw new Error("Commands run on the server: change to a server drive first");
+  if (action === "run" && (isLocal(String(params.path)) || isHelper(String(params.path)))) throw new Error("Commands run on the server: change to a server drive first");
   if (action === "findfiles" && isLocal(String(params.path))) {
     return local_.findFiles(String(params.path), String(params.mask), decodeText(String(params.text)), signal);
   }
@@ -135,7 +164,8 @@ function localStream(params, signal) {
   if (["copy", "move", "delete"].includes(action)) {
     /** @type {import("./local.js").Entry[]} */
     const entries = JSON.parse(String(params.data));
-    if (!entries.some((entry) => isLocal(entry.from) || (entry.to !== undefined && isLocal(entry.to)))) return null;
+    const paths = entries.flatMap((entry) => (entry.to === undefined ? [entry.from] : [entry.from, entry.to]));
+    if (!paths.some(isLocal) && sameOwner(paths)) return null;
     return local_.processEntries(/** @type {"copy" | "move" | "delete"} */ (action), entries, String(params.mode ?? "ask"), String(params.first ?? ""), signal);
   }
   return null;

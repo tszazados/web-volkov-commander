@@ -15,8 +15,9 @@ import { Saver, drawClock } from "./saver.js";
 import { copyOrMove, deleteItems, makeDirectory } from "./operations.js";
 import { call, loadFile, loadImage, saveFile, stream } from "./api.js";
 import { groupDigits, humanSize, shorten } from "./text.js";
-import { baseName, dirName, isInside, isLocal, isRoot, joinPath, listDirectory, loadDrives, loadInfo, maskToRegExp, prefixOf, resolvePath } from "./files.js";
+import { baseName, dirName, isHelper, isInside, isLocal, isRoot, joinPath, listDirectory, loadDrives, loadInfo, maskToRegExp, prefixOf, resolvePath } from "./files.js";
 import { DROP_DRIVE, addLocalDrive, hooks as localHooks, localDrives, removeLocalDrive, setDropped } from "./local.js";
+import { DOWNLOADS, confirmPairing, helperBlocked, knowsHelper, probeHelper, startPairing } from "./helper.js";
 /** @typedef {import("./files.js").Sort} Sort */
 /** @typedef {import("./files.js").Item} Item */
 /** @typedef {{ pid: number, stops: number, visible: boolean }} Job */
@@ -206,7 +207,7 @@ async function enter() {
     open(panel, joinPath(panel.path, item.fullName), item.fullName === ".." ? baseName(panel.path) : undefined);
     return;
   }
-  if (isLocal(panel.path)) return; // helyi fájlt a szerver nem tud futtatni
+  if (isLocal(panel.path) || isHelper(panel.path)) return; // helyi fájlt a szerver nem tud futtatni
   const command = await extensionCommand(item);
   if (command) runCommand(substitute(command, panel));
   else if (item.mode & 0o111) runCommand(`./${quote(item.fullName)}`);
@@ -348,45 +349,52 @@ const fetchDrives = async () => (driveCache = await loadDrives());
 /**
  * Alt+F1, Alt+F2: meghajtóválasztó. Elöl a szerver meghajtói 0-tól számozva, utánuk a böngésző gépének
  * felvett helyi mappái (L:, M:, …), a végén egy új helyi mappa felvétele. Del: a helyi mappa kivétele a listából.
- * @param {0 | 1} side
+ * @param {0 | 1} side @returns {Promise<unknown>}
  */
 async function chooseDrive(side) {
   const panel = panels[side];
   let drives;
   let locals;
+  let own; // a segédprogram meghajtói; null, ha nem fut vagy nincs párosítva
   try {
     const cached = driveCache;
-    [drives, locals] = await Promise.all([cached ?? fetchDrives(), localDrives().catch(() => [])]);
+    [drives, locals, own] = await Promise.all([cached ?? fetchDrives(), localDrives().catch(() => []), helperDrives()]);
     if (cached) fetchDrives().catch(() => {}); // a szabad hely a következő megnyitásra frissül
   } catch (error) {
     return showError("Can't read the drive list", messageOf(error));
   }
   if (dialog || overlay || progress || menu.active || running) return; // közben már mást csinálunk
-  drives = drives.slice(0, Math.max(1, Math.min(10, screen.rows - 12 - locals.length)));
-  const width = Math.max(...drives.map((drive) => drive.path.length), ...locals.map((drive) => drive.name.length));
+  drives = drives.slice(0, Math.max(1, Math.min(10, screen.rows - 13 - locals.length - (own?.length ?? 0))));
+  const helpers = withLetters(own ?? [], locals.map((drive) => drive.letter));
+  const width = Math.max(...helpers.map((drive) => drive.name.length), ...drives.map((drive) => drive.path.length), ...locals.map((drive) => drive.name.length));
   const name = side ? "right" : "left";
   const list = [
     ...drives.map(({ path, type, free, total }, i) =>
       `${i}  ${path.padEnd(width)}  ${type.padEnd(5)} ${humanSize(free).padStart(5)} free of ${humanSize(total).padStart(4)}`),
     ...locals.map((drive) => `${drive.letter}  ${drive.name.padEnd(width)}  local folder`),
+    ...helpers.map(({ letter, name, type, free, total }) =>
+      `${letter}  ${name.padEnd(width)}  ${type.padEnd(5)} ${humanSize(free).padStart(5)} free of ${humanSize(total).padStart(4)}, this computer`),
+    ...(own ? [] : ["*  This computer..."]),
     "+  Add local folder...",
   ];
   const adding = list.length - 1;
+  const helperStart = drives.length + locals.length;
+  const helperIndex = helpers.findLastIndex((drive) => isInside(panel.path, drive.path));
   const localIndex = locals.findIndex((drive) => panel.path.startsWith(`${drive.letter}:`));
   // A legmélyebb csatolási pont az, amin most állunk; a lista útvonal szerint rendezett.
-  const selected = localIndex >= 0 ? drives.length + localIndex : Math.max(0, drives.findLastIndex((drive) => isInside(panel.path, drive.path)));
+  const selected = isHelper(panel.path) ? (helperIndex >= 0 ? helperStart + helperIndex : adding - (own ? 0 : 1)) : localIndex >= 0 ? drives.length + localIndex : Math.max(0, drives.findLastIndex((drive) => isInside(panel.path, drive.path)));
   const result = await ask({
     title: " Drive letter ",
     text: [`Choose ${name} drive:`],
     bright: name,
     list,
     selected,
-    keys: ["Delete", "Insert", "+"],
+    keys: ["Delete", "Insert", "+", "*"],
     centerX: Math.floor(screen.cols * (side ? 0.75 : 0.25)),
   });
   if (!result) return;
   const index = result.button;
-  const chosenLocal = index >= drives.length && index < adding ? locals[index - drives.length] : null;
+  const chosenLocal = index >= drives.length && index < helperStart ? locals[index - drives.length] : null;
 
   if (result.key === "Delete") {
     if (!chosenLocal) return chooseDrive(side);
@@ -405,6 +413,9 @@ async function chooseDrive(side) {
     return chooseDrive(side);
   }
 
+  if (!own && (result.key === "*" || (!result.key && index === adding - 1))) {
+    return (await connectHelper()) ? chooseDrive(side) : undefined;
+  }
   let path;
   if (result.key === "Insert" || result.key === "+" || index === adding) {
     let added;
@@ -416,12 +427,92 @@ async function chooseDrive(side) {
     if (!added) return; // a mappaválasztót bezárták
     path = `${added.letter}:/`;
   } else {
-    path = chosenLocal ? `${chosenLocal.letter}:/` : drives[index].path;
+    path = chosenLocal ? `${chosenLocal.letter}:/` : (helpers[index - helperStart] ?? drives[index]).path;
   }
   if (await open(panel, path)) {
     panel.kind = "files";
     showPanel(panel);
     saveState();
+  }
+}
+
+/** A böngésző gépének meghajtói, ha a segédprogram fut, és ez a böngésző párosítva van vele. */
+async function helperDrives() {
+  if (!knowsHelper() || !(await probeHelper())?.authorized) return null;
+  try {
+    return /** @type {import("./files.js").Drive[]} */ ((await call({ action: "drives", path: "pc:/" })).drives);
+  } catch {
+    return null;
+  }
+}
+
+/** Betűk a segédprogram meghajtóihoz: Windowson a sajátjuk, ha szabad, különben a következő szabad. @param {import("./files.js").Drive[]} drives @param {string[]} taken */
+function withLetters(drives, taken) {
+  const used = new Set(taken);
+  const own = drives.map(({ path }) => {
+    const letter = /^pc:\/([A-Z]):$/.exec(path)?.[1] ?? "";
+    if (!letter || used.has(letter)) return "";
+    used.add(letter);
+    return letter;
+  });
+  return drives.map((drive, i) => {
+    const letter = own[i] || [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].find((candidate) => !used.has(candidate)) || " ";
+    used.add(letter);
+    return { ...drive, letter, name: drive.path.replace(/^pc:(\/(?=[A-Z]:))?/, "") };
+  });
+}
+
+/** A segédprogram letöltése vagy párosítása. @returns {Promise<boolean>} true, ha a meghajtói már használhatók */
+async function connectHelper() {
+  const title = " This computer ";
+  // Az első kérésnél a Chrome engedélyt kérhet, arra idő kell.
+  let found = await probeHelper(30000);
+  while (!found) {
+    const answer = await ask({
+      title, buttons: ["Try again", "Download", "Cancel"],
+      text: (await helperBlocked())
+        ? ["The browser doesn't let this page reach programs on this computer.", "Click the icon to the left of the address, allow access to", "apps on this device (or the local network), then try again."]
+        : ["The helper program isn't running on this computer.", "Start it, or download it. If the browser asks, allow access", "to apps on this device (the local network)."],
+    });
+    if (!answer || answer.button === 2) return false;
+    if (answer.button === 1) {
+      const chosen = await ask({ title, text: ["Download the helper program for"], list: DOWNLOADS.map(({ label }, i) => `${i + 1}  ${label}`) });
+      const download = chosen && DOWNLOADS[chosen.button];
+      if (!download) return false;
+      // Előbb megnézzük, hogy fent van-e: a hiányzó fájl helyett a böngésző egy hibaoldalt mentene.
+      const response = await fetch(`helper/${download.file}`, { method: "HEAD" }).catch(() => null);
+      if (!response?.ok) {
+        await showError("The helper program is not installed on this server.");
+        return false;
+      }
+      const link = document.createElement("a");
+      link.href = `helper/${download.file}`;
+      link.download = download.file;
+      link.click();
+      await ask({
+        title, buttons: ["Started"],
+        text: download.file.endsWith(".exe") ? ["Start the downloaded program, and leave its window open."] : ["Unpack the download, run ./start.sh in a terminal,", "and leave it running."],
+      });
+    }
+    found = await probeHelper(30000);
+  }
+  if (found.authorized) return true;
+  try {
+    await startPairing();
+    for (;;) {
+      const answer = await ask({ title, text: ["Type the code shown in the helper program's window"], input: { value: "", width: 12 }, buttons: ["Connect", "Cancel"] });
+      if (!answer || answer.button === 1) return false;
+      try {
+        await confirmPairing(answer.value);
+        return true;
+      } catch (error) {
+        await showError("Can't connect to the helper program", messageOf(error));
+        if (messageOf(error) !== "Wrong code") return false;
+      }
+    }
+  } catch (error) {
+    await showError("Can't connect to the helper program", messageOf(error));
+    return false;
   }
 }
 
@@ -997,7 +1088,7 @@ function runCommand(command) {
 async function execute() {
   const panel = activePanel();
   const { path } = panel;
-  if (isLocal(path)) {
+  if (isLocal(path) || isHelper(path)) {
     showError("Commands run on the server.", "Change to a server drive (Alt+F1) to run them.");
     return;
   }

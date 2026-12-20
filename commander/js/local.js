@@ -1,5 +1,5 @@
 // @ts-check
-import { serverCall, serverRequest } from "./api.js";
+import { remoteCall, remoteRequest, serverCall } from "./api.js";
 import { baseName, dirName, isLocal, isRoot, joinPath, normalize, resolvePath, splitDrive } from "./paths.js";
 /**
  * A böngésző gépének helyi mappái (File System Access API, Chrome és Edge). A felhasználó választja ki őket,
@@ -552,7 +552,7 @@ export const findFiles = (path, mask, text, signal) => channel(async (send) => {
  * @param {string} path @returns {Promise<{ exists: boolean, dir: boolean, size: number }>}
  */
 async function stat(path) {
-  if (!isLocal(path)) return serverCall({ action: "stat", path });
+  if (!isLocal(path)) return remoteCall(path, { action: "stat", path });
   const found = await entryAt(path);
   if (!found) return { exists: false, dir: false, size: 0 };
   if (found.kind === "directory") return { exists: true, dir: true, size: 0 };
@@ -561,7 +561,7 @@ async function stat(path) {
 
 /** @param {string} path */
 async function makeDirectories(path) {
-  if (!isLocal(path)) return void (await serverCall({ action: "mkdirs", path }));
+  if (!isLocal(path)) return void (await remoteCall(path, { action: "mkdirs", path }));
   try {
     await directory(path, true);
   } catch (error) {
@@ -572,7 +572,7 @@ async function makeDirectories(path) {
 
 /** Egy fájl vagy üres mappa törlése; emptied: csak ha a mappa kiürült. @param {string} path @param {boolean} emptied */
 async function removePath(path, emptied) {
-  if (!isLocal(path)) return void (await serverCall({ action: "remove", path, emptied: emptied ? 1 : 0 }));
+  if (!isLocal(path)) return void (await remoteCall(path, { action: "remove", path, emptied: emptied ? 1 : 0 }));
   if (isRoot(path)) throw new Error("The root of a drive can't be deleted");
   const parent = await directory(dirName(path));
   if (emptied) {
@@ -596,7 +596,7 @@ async function openSource(path, signal) {
       },
     };
   }
-  const response = await serverRequest({ action: "download", path }, signal);
+  const response = await remoteRequest(path, { action: "download", path }, signal);
   const reader = /** @type {ReadableStream<Uint8Array>} */ (response.body).getReader();
   return {
     time: Number(response.headers.get("X-File-Time") ?? 0),
@@ -661,7 +661,7 @@ async function transferFile(from, to, append, existingSize, report, signal) {
       body.set(part, at);
       at += part.length;
     }
-    await serverRequest({ action: "upload", path: to, token, offset: copied, mode, last: last ? 1 : 0, time: source.time || "" }, signal, body);
+    await remoteRequest(to, { action: "upload", path: to, token, offset: copied, mode, last: last ? 1 : 0, time: source.time || "" }, signal, body);
     copied += body.length;
     buffered = [];
     bufferedSize = 0;
@@ -676,7 +676,7 @@ async function transferFile(from, to, append, existingSize, report, signal) {
     }
     await flush(true);
   } catch (error) {
-    if (!append) void serverCall({ action: "uploadabort", path: to, token }).catch(() => {});
+    if (!append) void remoteCall(to, { action: "uploadabort", path: to, token }).catch(() => {});
     throw error;
   }
 }
@@ -770,6 +770,7 @@ async function walkLocal(handle, path, to, move, into) {
 export const scan = (base, names, target, move) => guard(async () => {
   const verb = move ? "move" : "copy";
   const destination = target === "" ? "" : resolvePath(base, target);
+  if (destination.startsWith("~")) throw new Error("Type the full path instead of ~");
   const into = target !== "" && (names.length > 1 || target.endsWith("/") || (await stat(destination)).dir);
   /** @type {Entry[]} */
   const items = [];
@@ -778,7 +779,7 @@ export const scan = (base, names, target, move) => guard(async () => {
   /** @type {Map<string, Entry[]>} */
   const remote = new Map();
   if (!isLocal(base)) {
-    const { items: found } = await serverCall({ action: "scan", path: base, data: JSON.stringify(names), target: "", move: "" });
+    const { items: found } = await remoteCall(base, { action: "scan", path: base, data: JSON.stringify(names), target: "", move: "" });
     const prefix = joinPath(base, "");
     for (const entry of /** @type {Entry[]} */ (found)) {
       const name = entry.from.slice(prefix.length).split("/")[0];

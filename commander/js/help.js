@@ -45,9 +45,15 @@ server; everything runs with the rights of the web server's user.
   browser as drive L:, then M:, N:, O:, P:. Copying or moving between a local
   folder and the server is upload and download. Del in the drive list
   removes a local folder from the list; the folder itself stays.
-  Commands and attributes work only on the server's drives.
+  They can't run commands or change attributes.
   Files and folders dragged from the desktop onto a panel are copied into
   that panel's directory.
+
+**This computer** (the helper program)
+  "This computer" in the drive list offers a small program for Windows and
+  Linux. While it runs, every drive of this computer is in the list, with
+  paths starting with pc:/. The first time, type the code from its window.
+  Commands run only on the server.
 
 **Other**
   F1 Help   F2 User menu   F9 Menu   F10 Quit   Alt+F5 Memory   Alt+F7 Find file

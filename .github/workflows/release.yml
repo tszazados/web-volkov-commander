@@ -1,0 +1,42 @@
+# A tag (v1.2.3) pushed to the repository makes a release: the helper programs, the installer,
+# and a VirusTotal scan of every Windows program, linked from the release notes.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-go@v5
+        with: { go-version: stable, cache: false }
+      - name: Build
+        run: |
+          (cd helper && go vet . && GOOS=windows go vet .)
+          VERSION="$GITHUB_REF_NAME" tools/build-helper.sh
+          php tools/pack.php
+      - name: VirusTotal
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: |
+          { echo "## Files"; echo; echo "| File | SHA-256 | VirusTotal |"; echo "|---|---|---|"; } > notes.md
+          for file in helper/dist/* dist/commander-install.php; do
+            hash=$(sha256sum "$file" | cut -d' ' -f1)
+            link="-"
+            case "$file" in *.exe)
+              if [ -n "$VT_API_KEY" ]; then
+                curl -sf --max-time 300 -H "x-apikey: $VT_API_KEY" -F "file=@$file" https://www.virustotal.com/api/v3/files > /dev/null \
+                  && link="[scan result](https://www.virustotal.com/gui/file/$hash)" || echo "::warning::VirusTotal upload failed for $file"
+                sleep 20
+              fi ;;
+            esac
+            echo "| $(basename "$file") | \`$hash\` | $link |" >> notes.md
+          done
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md helper/dist/* dist/commander-install.php

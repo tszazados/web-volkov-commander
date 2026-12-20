@@ -1,3 +1,6 @@
 /commander/config.php
 /dist/
 /helper/dist/
+/commander/helper/
+/helper/helper
+/helper/*.exe

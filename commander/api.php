@@ -1,0 +1,352 @@
+<?php
+declare(strict_types=1);
+
+/*
+ * A Commander szerveroldala.
+ *   action=list path                    egy mappa tartalma
+ *   action=info path                    az Info panel adatai
+ *   action=drives                       a csatolt meghajtók
+ *   action=run  path command cols rows  parancs futtatása, soronként egy JSON-üzenettel válaszol
+ *   action=stop pid force               a futó parancs leállítása
+ *   action=scan path data target        a másolandó vagy törlendő tételek (data: nevek JSON-ban)
+ *   action=scan … move=1                ugyanez áthelyezéshez
+ *   action=copy data mode first         másolás (data: [{from, to}], first: csak az első tétel módja)
+ *   action=move data mode first         átnevezés vagy áthelyezés; {from, remove: true}: a kiürült mappa törlése
+ *   action=delete data                  végleges törlés (data: [{from}])
+ *   action=mkdir path name              mappakészítés
+ *   action=read path offset length      egy fájl darabja
+ *   action=find path offset text        keresés egy fájlban (text: base64)
+ *   action=sizes data                   mappák teljes mérete
+ *   action=findfiles path mask text     fájlkeresés név és tartalom (base64) szerint
+ *   action=image path                   egy kép, a valódi típusával
+ *   action=load path                    egy egész fájl a szerkesztőnek
+ *   action=save path time size force    mentés; a tartalom a kérés törzse
+ *   action=attributes path data set clear time   jogok és idő
+ *   action=memory, action=setup         memóriaadatok, a saját fájlok helye
+ *   action=stat path                    egy útvonal állapota (a helyi mappákkal való átvitelhez)
+ *   action=download path                egy egész fájl nyersen
+ *   action=upload path token offset mode last time   egy darab a feltöltésből; a tartalom a kérés törzse
+ *   action=uploadabort path token       a megszakított feltöltés átmeneti fájlja
+ *   action=mkdirs path                  mappa, ha még nincs
+ *   action=remove path emptied          egy fájl vagy üres mappa törlése
+ *
+ * NINCS benne belépés és mappakorlát: mindent elér, amit a PHP-t futtató felhasználó.
+ * A belépést az Apache kéri (/etc/httpd/conf.d/commander.conf); anélkül ne legyen kívülről elérhető.
+ */
+
+// A helyi beállítások: ALLOWED_HOSTS, a címek, amelyeken a Commander elérhető (minta: config.example.php).
+if (is_file(__DIR__ . '/config.php')) {
+    require __DIR__ . '/config.php';
+}
+if (!defined('ALLOWED_HOSTS')) {
+    http_response_code(500);
+    exit('{"error":"Create config.php next to api.php (see config.example.php)"}');
+}
+
+// A jelzések számai; a PHP ezeket csak a pcntl bővítménnyel ismeri.
+const HANGUP = 1;
+const INTERRUPT = 2;
+const KILL = 9;
+
+/**
+ * A futtatott parancs burka. A 3-as csatornán jelenti a folyamatcsoport számát, a végén pedig a mappát,
+ * ahová a parancs elnavigált.
+ */
+const SHELL = <<<'BASH'
+    echo $$ >&3
+    stty cols "$2" rows "$3" <&1
+    shopt -s expand_aliases
+    alias ls='ls --color=auto' grep='grep --color=auto'
+    cd..() { cd ..; }
+    trap 'printf %s "$PWD" >&3' EXIT
+    eval "$1"
+    BASH;
+
+final class ApiError extends RuntimeException {}
+
+require __DIR__ . '/operations.php';
+require __DIR__ . '/tools.php';
+require __DIR__ . '/transfer.php';
+
+/** @return list<array{name: string, dir: bool, size: int, time: int}> */
+function listDirectory(string $path): array
+{
+    if (!is_dir($path)) {
+        throw new ApiError(file_exists($path) ? 'Not a directory' : 'Directory not found');
+    }
+    $names = @scandir($path, SCANDIR_SORT_NONE);
+    if ($names === false) {
+        throw new ApiError('Access denied');
+    }
+
+    $items = [];
+    foreach ($names as $name) {
+        if ($name === '.' || ($name === '..' && $path === '/')) {
+            continue;
+        }
+        $full = rtrim($path, '/') . '/' . $name;
+        // Törött linknél a stat nem megy, ilyenkor magának a linknek az adatai kellenek.
+        $stat = @stat($full) ?: @lstat($full);
+        $dir = @is_dir($full);
+        $items[] = [
+            'name' => $name,
+            'dir' => $dir,
+            'size' => $dir || !$stat ? 0 : $stat['size'],
+            'time' => $stat ? $stat['mtime'] : 0,
+            'mode' => $stat ? $stat['mode'] & 07777 : 0,
+        ];
+    }
+
+    return $items;
+}
+
+/** A csatolt fájlrendszerek. @return list<array{device: string, path: string, type: string}> */
+function mounts(): array
+{
+    $mounts = [];
+    foreach (@file('/proc/self/mounts') ?: [] as $line) {
+        // A szóköz és társai \\040 alakban szerepelnek.
+        [$device, $path, $type] = array_map(stripcslashes(...), explode(' ', $line));
+        $mounts[] = compact('device', 'path', 'type');
+    }
+
+    return $mounts;
+}
+
+/** Amelyik fájlrendszeren az útvonal van. @return array{device: string, path: string, type: string} */
+function mountOf(string $path): array
+{
+    static $mounts = null;
+    $mount = ['device' => '', 'path' => '', 'type' => ''];
+    foreach ($mounts ??= mounts() as $candidate) {
+        $inside = str_starts_with("$path/", rtrim($candidate['path'], '/') . '/');
+        if ($inside && strlen($candidate['path']) >= strlen($mount['path'])) {
+            $mount = $candidate;
+        }
+    }
+
+    return $mount;
+}
+
+/**
+ * Amit a df is mutat, a rendszer belső, fájlkezelésre nem való részei és a nem olvasható helyek nélkül.
+ * @return list<array{device: string, path: string, type: string, total: float, free: float}>
+ */
+function drives(): array
+{
+    $drives = [];
+    foreach (mounts() as $mount) {
+        $path = $mount['path'];
+        $internal = preg_match('#^/(proc|sys|dev|run)(/|$)(?!media/)#', $path) || in_array($mount['type'], ['squashfs', 'overlay'], true);
+        if (($internal && $path !== '/') || !is_dir($path) || !is_readable($path)) {
+            continue;
+        }
+        $total = @disk_total_space($path);
+        if ($total) {
+            $drives[$path] = $mount + ['total' => $total, 'free' => @disk_free_space($path) ?: 0]; // egymásra csatolva a későbbi él
+        }
+    }
+    ksort($drives);
+
+    // Ugyanaz a fájlrendszer több helyre is be lehet csatolva (pl. a szolgáltatás saját /tmp-je): egyszer elég.
+    $unique = [];
+    foreach ($drives as $path => $drive) {
+        $unique[stat($path)['dev'] ?? $path] ??= $drive;
+    }
+
+    return array_values($unique);
+}
+
+/** Az Info panel adatai. @return array<string, mixed> */
+function systemInfo(string $path): array
+{
+    $mount = mountOf($path);
+    preg_match_all('/^(MemTotal|MemAvailable):\s+(\d+)/m', (string) @file_get_contents('/proc/meminfo'), $m);
+    $memory = array_combine($m[1], $m[2]);
+    $note = rtrim($path, '/') . '/dirinfo';
+
+    return [
+        'device' => $mount['device'],
+        'mount' => $mount['path'],
+        'total' => @disk_total_space($path) ?: 0,
+        'free' => @disk_free_space($path) ?: 0,
+        'memory' => 1024 * (int) ($memory['MemTotal'] ?? 0),
+        'memoryFree' => 1024 * (int) ($memory['MemAvailable'] ?? 0),
+        'dirinfo' => is_file($note) ? (string) @file_get_contents($note, length: 4096) : null,
+    ];
+}
+
+/** Innentől a válasz soronként egy JSON-üzenet, és a művelet a kapcsolat bontásáról is tudni fog. */
+function startStream(): void
+{
+    set_time_limit(0);
+    ignore_user_abort(true);
+    header('Content-Type: application/x-ndjson; charset=utf-8');
+}
+
+/** Egy üzenet a menet közben küldött válaszban. @param array<string, mixed> $message */
+function send(array $message): void
+{
+    // Az Apache az utolsó, 4 KB-nál kisebb darabot visszatartja; így abban mindig csak a kitöltés van.
+    echo json_encode((object) $message, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), "\n", str_repeat(' ', 4096);
+    flush();
+}
+
+/**
+ * Lefuttat egy parancsot, és menet közben küldi a kimenetét:
+ * {"pid":…}, {"out":"base64"}…, végül {"cwd":"…"}. Az üres {} csak életjel.
+ */
+function runCommand(string $path, string $command, int $cols, int $rows): void
+{
+    if (!is_dir($path)) {
+        throw new ApiError('Directory not found');
+    }
+    $user = currentUser();
+    $env = [
+        'HOME' => $user['dir'], 'USER' => $user['name'], 'LOGNAME' => $user['name'], 'SHELL' => '/bin/bash',
+        'PATH' => '/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin', 'LANG' => 'C.UTF-8',
+        'TERM' => 'linux', 'PWD' => $path, 'PAGER' => 'cat', 'GIT_PAGER' => 'cat', 'SYSTEMD_PAGER' => 'cat',
+    ];
+    $process = proc_open(
+        ['setsid', '-w', 'bash', '-lc', SHELL, 'commander', $command, (string) $cols, (string) $rows],
+        // A kimenet terminál, hogy az ls oszlopos és színes legyen; a bemenet üres, hogy a sudo se várjon jelszóra.
+        [['file', '/dev/null', 'r'], ['pty'], ['pty'], ['pipe', 'w']],
+        $pipes, $path, $env,
+    );
+    if (!$process) {
+        throw new ApiError("Can't start the shell");
+    }
+
+    startStream();
+    stream_set_blocking($pipes[1], false);
+    stream_set_blocking($pipes[3], false);
+    $report = ''; // "pid\nmappa"
+    $group = 0;
+    $deadline = null;
+
+    while (true) {
+        // Még olvasás előtt nézzük meg, hogy él-e, így a végén kiírt sorok sem vesznek el.
+        $running = proc_get_status($process)['running'];
+        $deadline ??= $running ? null : microtime(true) + 1; // háttérben maradt folyamat ne tartsa fel
+        $ending = !str_ends_with($report, "\n") && $report !== '';
+        $read = [$pipes[1], $pipes[3]];
+        $none = null;
+        @stream_select($read, $none, $none, $running && !$ending ? 1 : 0, $running ? 20000 : 0);
+        $output = (string) @fread($pipes[1], 65536);
+        $report .= (string) @fread($pipes[3], 8192);
+
+        if (!$group && str_contains($report, "\n")) {
+            $group = (int) $report;
+            send(['pid' => $group]);
+        }
+        send($output === '' ? [] : ['out' => base64_encode($output)]);
+        if (connection_aborted()) { // bezárták vagy újratöltötték az oldalt
+            if ($group) {
+                signalGroup($group, HANGUP);
+            }
+            return;
+        }
+        if (!$running && ($output === '' || microtime(true) > $deadline)) {
+            break;
+        }
+    }
+    send(['cwd' => explode("\n", $report, 2)[1] ?? '']);
+}
+
+/** Jelzés egy egész folyamatcsoportnak. A posix bővítmény nincs mindenhol telepítve, ezért a kill paranccsal. */
+function signalGroup(int $group, int $signal): bool
+{
+    $null = ['file', '/dev/null', 'w'];
+    $process = proc_open(['/usr/bin/kill', "-$signal", '--', "-$group"], [1 => $null, 2 => $null], $pipes);
+
+    return $process && proc_close($process) === 0;
+}
+
+/** Ctrl+C, másodszorra erővel. @return array<string, mixed> */
+function stopCommand(int $group, bool $force): array
+{
+    return ['stopped' => $group > 1 && signalGroup($group, $force ? KILL : INTERRUPT)];
+}
+
+/**
+ * Idegen weboldal a böngészőn át se adhasson parancsot: saját fejlécet más oldal nem küldhet,
+ * a Host ellenőrzése pedig azt zárja ki, hogy egy idegen domain mutasson erre a gépre.
+ */
+function checkOrigin(): void
+{
+    $host = preg_replace('/:\d+$/', '', strtolower($_SERVER['HTTP_HOST'] ?? ''));
+    if (!in_array($host, ALLOWED_HOSTS, true) || ($_SERVER['HTTP_X_COMMANDER'] ?? '') !== '1') {
+        http_response_code(403);
+        exit('{"error":"Forbidden"}');
+    }
+}
+
+function param(string $name): string
+{
+    $value = $_POST[$name] ?? $_GET[$name] ?? '';
+    if (!is_string($value) || str_contains($value, "\0")) {
+        throw new ApiError("Invalid parameter: $name");
+    }
+
+    return $value;
+}
+
+/** A data paraméter JSON-listája. @return list<mixed> */
+function listParam(): array
+{
+    $list = json_decode(param('data'), true);
+    if (!is_array($list) || !array_is_list($list) || str_contains(param('data'), '\u0000')) {
+        throw new ApiError('Invalid parameter: data');
+    }
+
+    return $list;
+}
+
+header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store');
+checkOrigin();
+
+try {
+    $mode = param('mode') ?: 'ask';
+    $modeOf = fn(int $index) => $index === 0 && param('first') ? param('first') : $mode;
+    $result = match (param('action')) {
+        'run' => runCommand(param('path'), param('command'), (int) param('cols'), (int) param('rows')),
+        'copy' => processItems(listParam(), fn(array $item, int $index, Closure $report) =>
+            copyItem($item['from'], $item['to'], $modeOf($index), $report)),
+        'move' => processItems(listParam(), fn(array $item, int $index, Closure $report) => ($item['remove'] ?? false)
+            ? removeEmptied($item['from'])
+            : moveItem($item['from'], $item['to'], $modeOf($index), $report)),
+        'delete' => processItems(listParam(), fn(array $item) => deleteItem($item['from'])),
+        'read' => readPart(param('path'), (int) param('offset'), (int) param('length')),
+        'scan' => ['items' => scanItems(param('path'), listParam(), param('target'), param('move') === '1')],
+        'mkdir' => makeDirectory(param('path'), param('name')),
+        'find' => findInFile(param('path'), (int) param('offset'), (string) base64_decode(param('text'))),
+        'list' => ['items' => listDirectory(param('path'))],
+        'info' => systemInfo(param('path')),
+        'drives' => ['drives' => drives()],
+        'sizes' => directorySizes(listParam()),
+        'findfiles' => findFiles(param('path'), param('mask'), (string) base64_decode(param('text'))),
+        'image' => sendImage(param('path')),
+        'load' => loadFile(param('path')),
+        'save' => saveFile(param('path'), (string) file_get_contents('php://input'), param('time'), param('size'), param('force') === '1'),
+        'attributes' => setAttributes(param('path'), listParam(), (int) param('set'), (int) param('clear'), param('time')),
+        'memory' => memoryInfo(),
+        'setup' => setup(),
+        'stat' => statPath(param('path')),
+        'download' => downloadFile(param('path')),
+        'upload' => uploadPart(param('path'), param('token'), (int) param('offset'), param('mode'), param('last') === '1',
+            param('time'), (string) file_get_contents('php://input')),
+        'uploadabort' => abortUpload(param('path'), param('token')),
+        'mkdirs' => ensureDirectory(param('path')),
+        'remove' => removePath(param('path'), param('emptied') === '1'),
+        'stop' => stopCommand((int) param('pid'), param('force') === '1'),
+        default => throw new ApiError('Unknown action'),
+    };
+} catch (ApiError $e) {
+    http_response_code(400);
+    $result = ['error' => $e->getMessage()];
+}
+
+if ($result !== null) { // a null már elküldte a saját válaszát
+    echo json_encode($result, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+}

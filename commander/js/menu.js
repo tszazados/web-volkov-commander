@@ -1,0 +1,149 @@
+// @ts-check
+/**
+ * Az F9 legördülő menüje, a Volkov Commander kiosztásával (VCMENU.INC).
+ * @typedef {import("./screen.js").Screen} Screen
+ * @typedef {{ text: string, action?: () => void, checked?: boolean }} MenuItem akció nélkül a tétel kikapcsolt
+ * @typedef {{ title: string, items: (MenuItem | null)[] }} MenuColumn a null elválasztó vonal
+ */
+
+const BAR = 0x30;
+const BAR_CURSOR = 0x0f;
+const BORDER = 0x30;
+const TEXT = 0x3f;
+const HOT = 0x3e;
+const CURSOR = 0x0f;
+const CURSOR_HOT = 0x0e;
+const DISABLED = 0x30;
+
+export class Menu {
+  active = false;
+  #column = 0;
+  /** A kiválasztott tétel, vagy -1, ha csak a felső sor aktív. */
+  #item = -1;
+  #build;
+
+  /** @param {() => MenuColumn[]} build az aktuális állapotnak megfelelő menü */
+  constructor(build) {
+    this.#build = build;
+  }
+
+  /** @param {number} column */
+  open(column) {
+    this.active = true;
+    this.#column = column;
+    this.#item = -1;
+  }
+
+  /** @param {string} key */
+  key(key) {
+    const columns = this.#build();
+    const items = columns[this.#column].items;
+    const opened = this.#item >= 0;
+
+    switch (key) {
+      case "ArrowLeft":
+      case "ArrowRight": {
+        const step = key === "ArrowLeft" ? columns.length - 1 : 1;
+        this.#column = (this.#column + step) % columns.length;
+        if (opened) this.#item = next(columns[this.#column].items, -1, 1);
+        return;
+      }
+      case "ArrowDown":
+        this.#item = next(items, this.#item, 1);
+        return;
+      case "ArrowUp":
+        if (opened) this.#item = next(items, this.#item, -1);
+        return;
+      case "Home":
+      case "PageUp":
+        if (opened) this.#item = next(items, -1, 1);
+        return;
+      case "End":
+      case "PageDown":
+        if (opened) this.#item = next(items, items.length, -1);
+        return;
+      case "Enter":
+        if (opened) this.#run(items[this.#item]);
+        else this.#item = next(items, -1, 1);
+        return;
+      case "Escape":
+      case "F9":
+      case "F10":
+        this.active = false;
+        return;
+    }
+
+    const letter = key.toUpperCase();
+    if (letter.length !== 1) return;
+    if (opened) {
+      const item = items.find((candidate) => candidate?.action && hotLetter(candidate.text) === letter);
+      if (item) this.#run(item);
+    } else {
+      const column = columns.findIndex(({ title }) => title[0] === letter);
+      if (column < 0) return;
+      this.#column = column;
+      this.#item = next(columns[column].items, -1, 1);
+    }
+  }
+
+  /** @param {MenuItem | null} item */
+  #run(item) {
+    this.active = false;
+    item?.action?.();
+  }
+
+  /** @param {Screen} screen */
+  draw(screen) {
+    const columns = this.#build();
+    screen.attr(BAR);
+    screen.fill(0, 0, screen.cols, 1, " ");
+    let x = 4;
+    let boxX = 0;
+    columns.forEach(({ title }, i) => {
+      screen.attr(i === this.#column ? BAR_CURSOR : BAR);
+      screen.printAt(x - 2, 0, `  ${title}  `);
+      if (i === this.#column) boxX = x - 2;
+      x += title.length + 4;
+    });
+    if (this.#item >= 0) this.#drawBox(screen, boxX, columns[this.#column].items);
+  }
+
+  /** @param {Screen} screen @param {number} x @param {(MenuItem | null)[]} items */
+  #drawBox(screen, x, items) {
+    const inner = Math.max(...items.map((item) => item?.text.length ?? 0));
+    const width = inner + 4;
+    screen.attr(BORDER);
+    screen.printAt(x, 1, `┌${"─".repeat(width - 2)}┐`);
+    items.forEach((item, i) => {
+      const y = i + 2;
+      screen.attr(BORDER);
+      screen.printAt(x, y, `│ ${(item ? "" : "─".repeat(inner)).padEnd(inner)} │`);
+      screen.shadow(x + width, y, 2);
+      if (!item) return;
+      const current = i === this.#item;
+      screen.attr(!item.action ? DISABLED : current ? CURSOR : TEXT);
+      screen.printAt(x + 1, y, `${item.checked ? "√" : " "}${item.text.padEnd(inner)} `);
+      if (!item.action) return;
+      screen.attr(current ? CURSOR_HOT : HOT);
+      const hot = item.text.search(/[A-Z]/);
+      screen.printAt(x + 2 + hot, y, item.text[hot]);
+    });
+    const bottom = items.length + 2;
+    screen.attr(BORDER);
+    screen.printAt(x, bottom, `└${"─".repeat(width - 2)}┘`);
+    screen.shadow(x + width, bottom, 2);
+    screen.shadow(x + 2, bottom + 1, width);
+  }
+}
+
+/** @param {string} text */
+const hotLetter = (text) => text.match(/[A-Z]/)?.[0];
+
+/** A következő választható tétel körbeforgással. @param {(MenuItem | null)[]} items @param {number} from @param {1 | -1} step */
+function next(items, from, step) {
+  for (let i = 1; i <= items.length; i++) {
+    const index = (from + step * i + items.length * 2) % items.length;
+    if (items[index]?.action) return index;
+  }
+  return 0;
+}

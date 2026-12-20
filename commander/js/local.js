@@ -1,0 +1,837 @@
+// @ts-check
+import { serverCall, serverRequest } from "./api.js";
+import { baseName, dirName, isLocal, isRoot, joinPath, normalize, resolvePath, splitDrive } from "./paths.js";
+/**
+ * A böngésző gépének helyi mappái (File System Access API, Chrome és Edge). A felhasználó választja ki őket,
+ * L:, M:, N:, O:, P: meghajtóként látszanak, és ugyanazt tudják, mint a szerver mappái. A szerver és a helyi
+ * mappák közti másolást (feltöltést, letöltést) is ez a modul vezényli.
+ * @typedef {{ letter: string, name: string, handle: FileSystemDirectoryHandle }} LocalDrive
+ * @typedef {{ name: string, dir: boolean, size: number, time: number, mode: number }} RawItem
+ * @typedef {{ from: string, to?: string, dir: boolean, size: number, remove?: boolean }} Entry
+ * @typedef {(message: Record<string, unknown>) => void} Send
+ */
+
+const LETTERS = ["L", "M", "N", "O", "P"];
+export const MAX_LOCAL_DRIVES = LETTERS.length;
+const READ_LIMIT = 1 << 20;
+const EDIT_LIMIT = 10 << 20;
+const IMAGE_LIMIT = 64 << 20;
+const FOUND_LIMIT = 5000;
+const UPLOAD_CHUNK = 1 << 20; // kis darabok: lassú feltöltésnél is mozogjon a folyamatjelző
+const REPORT_MS = 50;
+const HEARTBEAT_MS = 150;
+const PERMISSION = /** @type {const} */ ({ mode: "readwrite" });
+
+class FileExists extends Error {}
+
+/** A böngésző hibái a szerverével azonos szövegekkel. @param {unknown} error */
+function explain(error) {
+  const { name, message } = /** @type {DOMException} */ (error);
+  if (name === "NotFoundError") return "File not found";
+  if (name === "NotAllowedError" || name === "SecurityError") return "Permission denied";
+  if (name === "TypeMismatchError") return "A file or directory with this name already exists";
+  if (name === "InvalidModificationError") return "The directory is not empty";
+  if (name === "NoModificationAllowedError") return "The file is in use";
+  if (name === "QuotaExceededError") return "There is no space left on the device";
+  return message || String(error);
+}
+
+/** A hibát a szerverével azonos szövegű hibára cseréli. @template T @param {() => Promise<T>} work @returns {Promise<T>} */
+async function guard(work) {
+  try {
+    return await work();
+  } catch (error) {
+    if (/** @type {Error} */ (error).name === "AbortError" || error instanceof FileExists) throw error;
+    throw new Error(explain(error));
+  }
+}
+
+// ------------------------------------------------------------------ A meghajtók listája
+
+/** @returns {Promise<IDBDatabase>} */
+function database() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("commander", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("drives", { keyPath: "letter" });
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+/** @param {IDBTransactionMode} mode @param {(store: IDBObjectStore) => IDBRequest | void} work @returns {Promise<any>} */
+async function transact(mode, work) {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction("drives", mode);
+    const request = work(transaction.objectStore("drives"));
+    transaction.oncomplete = () => {
+      db.close();
+      resolve(request?.result);
+    };
+    transaction.onerror = () => {
+      db.close();
+      reject(transaction.error);
+    };
+  });
+}
+
+let cached = /** @type {LocalDrive[] | null} */ (null);
+
+/** A felvett helyi mappák betűrendben. @returns {Promise<LocalDrive[]>} */
+export async function localDrives() {
+  if (!globalThis.indexedDB) return [];
+  cached ??= /** @type {LocalDrive[]} */ (await transact("readonly", (store) => store.getAll()))
+    .sort((a, b) => a.letter.localeCompare(b.letter));
+  return cached;
+}
+
+/** Miért nem lehet itt helyi mappát használni; üres, ha lehet. */
+export function unsupportedReason() {
+  if (!isSecureContext) return "The page isn't a secure (HTTPS) context";
+  if (typeof (/** @type {any} */ (window)).showDirectoryPicker !== "function") return "This browser can't open local folders (use Chrome or Edge)";
+  return "";
+}
+
+/**
+ * Helyi mappa felvétele a böngésző mappaválasztójával. Billentyűleütés után kell hívni, különben a böngésző nem engedi.
+ * @returns {Promise<LocalDrive | null>} null, ha a felhasználó mégsem választott
+ */
+export async function addLocalDrive() {
+  const reason = unsupportedReason();
+  if (reason) throw new Error(reason);
+  const drives = await localDrives();
+  const letter = LETTERS.find((candidate) => !drives.some((drive) => drive.letter === candidate));
+  if (!letter) throw new Error(`You can add at most ${MAX_LOCAL_DRIVES} local folders`);
+  /** @type {FileSystemDirectoryHandle} */
+  let handle;
+  try {
+    handle = await (/** @type {any} */ (window)).showDirectoryPicker({ id: "commander", mode: "readwrite", startIn: "downloads" });
+  } catch (error) {
+    if (/** @type {Error} */ (error).name === "AbortError") return null;
+    throw new Error(explain(error));
+  }
+  for (const drive of drives) if (await drive.handle.isSameEntry(handle)) return drive; // ez már megvan
+  const drive = { letter, name: handle.name, handle };
+  await transact("readwrite", (store) => store.put(drive));
+  cached = null;
+  return drive;
+}
+
+/** @param {string} letter */
+export async function removeLocalDrive(letter) {
+  await transact("readwrite", (store) => store.delete(letter));
+  cached = null;
+}
+
+/**
+ * A main.js állítja be. Ha a böngésző újra engedélyt kér (pl. újratöltés után), ez kérdezi meg a felhasználót;
+ * a válaszát jelentő billentyű után már megnyílhat a böngésző engedélyablaka.
+ * @type {{ askPermission: (drive: LocalDrive) => Promise<boolean> }}
+ */
+export const hooks = { askPermission: async () => false };
+
+/** Egyszerre csak egy kérdés látszik. */
+let asking = Promise.resolve(true);
+const pending = new Map();
+
+/** @param {LocalDrive} drive */
+async function ensurePermission(drive) {
+  const handle = /** @type {any} */ (drive.handle);
+  if ((await handle.queryPermission(PERMISSION)) === "granted") return;
+  let request = pending.get(drive.letter);
+  if (!request) {
+    request = (async () => {
+      if (!navigator.userActivation?.isActive) {
+        const allowed = asking.then(() => hooks.askPermission(drive));
+        asking = allowed.catch(() => false);
+        if (!(await allowed)) return "denied";
+      }
+      return handle.requestPermission(PERMISSION);
+    })().finally(() => pending.delete(drive.letter));
+    pending.set(drive.letter, request);
+  }
+  if ((await request) !== "granted") throw new Error(`No access to ${drive.letter}: (${drive.name})`);
+}
+
+// ------------------------------------------------------------------ Behúzott fájlok
+
+/** A behúzott fájlok és mappák egy rejtett meghajtó gyökerében; innen a szokásos másolás viszi őket tovább. */
+export const DROP_DRIVE = "Z:/";
+let dropped = /** @type {Map<string, FileSystemHandle>} */ (new Map());
+
+const missing = (/** @type {string} */ name) => new DOMException(name, "NotFoundError");
+const mismatch = (/** @type {string} */ name) => new DOMException(name, "TypeMismatchError");
+
+/** Egy mappának látszó lista a behúzott elemekből: a bejáráshoz és a másoláshoz ennyi kell. */
+const dropRoot = /** @type {FileSystemDirectoryHandle} */ (/** @type {unknown} */ ({
+  kind: "directory",
+  name: "",
+  async getDirectoryHandle(/** @type {string} */ name) {
+    const found = dropped.get(name);
+    if (!found) throw missing(name);
+    if (found.kind !== "directory") throw mismatch(name);
+    return found;
+  },
+  async getFileHandle(/** @type {string} */ name) {
+    const found = dropped.get(name);
+    if (!found) throw missing(name);
+    if (found.kind !== "file") throw mismatch(name);
+    return found;
+  },
+  async* entries() {
+    yield* dropped.entries();
+  },
+  async* keys() {
+    yield* dropped.keys();
+  },
+  async isSameEntry(/** @type {unknown} */ other) {
+    return other === dropRoot;
+  },
+  async resolve() {
+    return null;
+  },
+  async removeEntry() {
+    throw new DOMException("Dropped items are only copied", "NotAllowedError");
+  },
+}));
+
+/**
+ * A behúzott elemek a rejtett meghajtón; az azonos nevűek közül az első marad.
+ * @param {FileSystemHandle[]} handles @returns {Promise<{ name: string, dir: boolean, size: number }[]>}
+ */
+export async function setDropped(handles) {
+  dropped = new Map();
+  for (const handle of handles) if (!dropped.has(handle.name)) dropped.set(handle.name, handle);
+  return Promise.all([...dropped.values()].map(async (handle) => ({
+    name: handle.name,
+    dir: handle.kind === "directory",
+    size: handle.kind === "file" ? (await /** @type {FileSystemFileHandle} */ (handle).getFile()).size : 0,
+  })));
+}
+
+/** @param {string} path @returns {Promise<LocalDrive>} */
+async function driveOf(path) {
+  const { drive } = splitDrive(path);
+  if (`${drive}/` === DROP_DRIVE) return { letter: "Z", name: "dropped", handle: dropRoot };
+  const found = (await localDrives()).find((candidate) => `${candidate.letter}:` === drive);
+  if (!found) throw new Error(`The drive ${drive} is not available in this browser`);
+  await ensurePermission(found);
+  return found;
+}
+
+/** A meghajtó neve a listában és az Info panelen. @param {string} path */
+export async function driveLabel(path) {
+  const { drive } = splitDrive(path);
+  const found = (await localDrives()).find((candidate) => `${candidate.letter}:` === drive);
+  return found ? `${drive} ${found.name}` : drive;
+}
+
+// ------------------------------------------------------------------ Útvonalak feloldása
+
+/** @param {string} path */
+const partsOf = (path) => splitDrive(path).rest.split("/").filter(Boolean);
+
+/** @param {string} path @param {boolean} [create] a hiányzó mappákat létrehozza @returns {Promise<FileSystemDirectoryHandle>} */
+async function directory(path, create = false) {
+  let handle = (await driveOf(path)).handle;
+  for (const part of partsOf(path)) handle = await handle.getDirectoryHandle(part, { create });
+  return handle;
+}
+
+/** @param {string} path @returns {Promise<FileSystemFileHandle>} */
+async function fileHandle(path) {
+  if (isRoot(path)) throw new Error("Not a regular file");
+  const parent = await directory(dirName(path));
+  try {
+    return await parent.getFileHandle(baseName(path));
+  } catch (error) {
+    if (/** @type {Error} */ (error).name === "TypeMismatchError") throw new Error("Not a regular file");
+    throw error;
+  }
+}
+
+/** @param {string} path @returns {Promise<File>} */
+const fileAt = async (path) => (await fileHandle(path)).getFile();
+
+/**
+ * Ami az útvonalon van, vagy null, ha nincs ott semmi.
+ * @param {string} path @returns {Promise<{ kind: "file", handle: FileSystemFileHandle } | { kind: "directory", handle: FileSystemDirectoryHandle } | null>}
+ */
+async function entryAt(path) {
+  if (isRoot(path)) return { kind: "directory", handle: await directory(path) };
+  let parent;
+  try {
+    parent = await directory(dirName(path));
+  } catch (error) {
+    if (["NotFoundError", "TypeMismatchError"].includes(/** @type {Error} */ (error).name)) return null;
+    throw error;
+  }
+  const name = baseName(path);
+  try {
+    return { kind: "directory", handle: await parent.getDirectoryHandle(name) };
+  } catch (error) {
+    const reason = /** @type {Error} */ (error).name;
+    if (reason === "NotFoundError") return null;
+    if (reason !== "TypeMismatchError") throw error;
+  }
+  return { kind: "file", handle: await parent.getFileHandle(name) };
+}
+
+/** @param {FileSystemDirectoryHandle} handle @returns {Promise<[string, FileSystemHandle][]>} */
+async function children(handle) {
+  /** @type {[string, FileSystemHandle][]} */
+  const list = [];
+  for await (const pair of /** @type {any} */ (handle).entries()) list.push(pair);
+  return list.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+}
+
+// ------------------------------------------------------------------ A panelek kérései
+
+/** Egy mappa tartalma, a szerverével azonos alakban. A mappáknak itt nincs ideje. @param {string} path @returns {Promise<RawItem[]>} */
+export const list = (path) => guard(async () => {
+  const handle = await directory(path);
+  /** @type {RawItem[]} */
+  const items = isRoot(path) ? [] : [{ name: "..", dir: true, size: 0, time: 0, mode: 0o755 }];
+  /** @type {FileSystemFileHandle[]} */
+  const files = [];
+  for await (const [name, child] of /** @type {any} */ (handle).entries()) {
+    if (name.endsWith(".crswap")) continue; // a böngésző írás közbeni átmeneti fájlja
+    if (child.kind === "directory") items.push({ name, dir: true, size: 0, time: 0, mode: 0o755 });
+    else files.push(child);
+  }
+  const details = await Promise.all(files.map((file) => file.getFile().then(
+    (data) => ({ name: file.name, dir: false, size: data.size, time: data.lastModified / 1000, mode: 0o644 }),
+    () => ({ name: file.name, dir: false, size: 0, time: 0, mode: 0 }))));
+  return items.concat(details);
+});
+
+/** Az Info panel adatai; a memória a szerveré. @param {string} path */
+export const info = (path) => guard(async () => {
+  await driveOf(path);
+  let dirinfo = null;
+  try {
+    const file = await fileAt(joinPath(path, "dirinfo"));
+    dirinfo = new TextDecoder().decode(await file.slice(0, 4096).arrayBuffer());
+  } catch {
+    // nincs ilyen fájl
+  }
+  let memory = 0;
+  let memoryFree = 0;
+  try {
+    ({ memory, memoryFree } = await serverCall({ action: "info", path: "/" }));
+  } catch {
+    // a szerver nélkül is látszik a többi
+  }
+  return { device: "local", mount: await driveLabel(path), total: 0, free: 0, memory, memoryFree, dirinfo, local: true };
+});
+
+/** A nézőkének: a fájl egy darabja és a teljes mérete. @param {string} path @param {number} offset @param {number} length */
+export const readPart = (path, offset, length) => guard(async () => {
+  const file = await fileAt(path);
+  const end = offset + Math.min(length, READ_LIMIT);
+  return { size: file.size, data: new Uint8Array(await file.slice(offset, end).arrayBuffer()) };
+});
+
+/** @param {Uint8Array} bytes */
+const lowerAscii = (bytes) => bytes.map((byte) => (byte >= 65 && byte <= 90 ? byte + 32 : byte));
+
+/** @param {Uint8Array} haystack @param {Uint8Array} needle @returns {number} */
+function indexOf(haystack, needle) {
+  if (!needle.length) return 0;
+  const first = needle[0];
+  outer: for (let i = haystack.indexOf(first); i >= 0 && i <= haystack.length - needle.length; i = haystack.indexOf(first, i + 1)) {
+    for (let j = 1; j < needle.length; j++) if (haystack[i + j] !== needle[j]) continue outer;
+    return i;
+  }
+  return -1;
+}
+
+/**
+ * A szöveg első előfordulása az offset után, kis- és nagybetűtől függetlenül (ASCII), darabokban olvasva.
+ * @param {File} file @param {number} offset @param {Uint8Array} needle @param {AbortSignal} [signal] @returns {Promise<number>}
+ */
+async function findIn(file, offset, needle, signal) {
+  const wanted = lowerAscii(needle);
+  const overlap = Math.max(0, wanted.length - 1);
+  while (offset < file.size) {
+    signal?.throwIfAborted();
+    const end = Math.min(file.size, offset + READ_LIMIT + overlap);
+    const chunk = lowerAscii(new Uint8Array(await file.slice(offset, end).arrayBuffer()));
+    const found = indexOf(chunk, wanted);
+    if (found >= 0) return offset + found;
+    if (end >= file.size) break;
+    offset = end - overlap;
+  }
+  return -1;
+}
+
+/** F7 a nézőkében. @param {string} path @param {number} offset @param {Uint8Array} needle */
+export const find = (path, offset, needle) => guard(async () => ({ offset: await findIn(await fileAt(path), offset, needle) }));
+
+/** Ctrl+Q egy képen. @param {string} path @returns {Promise<Blob>} */
+export const image = (path) => guard(async () => {
+  const file = await fileAt(path);
+  if (file.size > IMAGE_LIMIT) throw new Error("The image is too large");
+  return file;
+});
+
+/** A szerkesztőnek. A time itt ezredmásodperc, de csak a mentéskori összevetéshez kell. @param {string} path */
+export const load = (path) => guard(async () => {
+  const file = await fileAt(path);
+  if (file.size > EDIT_LIMIT) throw new Error("The file is too large");
+  return { data: new Uint8Array(await file.arrayBuffer()), time: String(file.lastModified), size: String(file.size), writable: true };
+});
+
+/**
+ * Mentés. A böngésző maga is átmeneti fájlba ír, és csak a végén cseréli le a régit.
+ * @param {string} path @param {Uint8Array} data @param {string} time @param {string} size @param {boolean} force
+ */
+export const save = (path, data, time, size, force) => guard(async () => {
+  let parent;
+  try {
+    parent = await directory(dirName(path));
+  } catch {
+    throw new Error("Directory not found");
+  }
+  const name = baseName(path);
+  let existing = null;
+  try {
+    existing = await (await parent.getFileHandle(name)).getFile();
+  } catch (error) {
+    if (/** @type {Error} */ (error).name === "TypeMismatchError") throw new Error("Not a regular file");
+    if (/** @type {Error} */ (error).name !== "NotFoundError") throw error;
+  }
+  if (existing && !force && time !== "" && (String(existing.lastModified) !== time || String(existing.size) !== size)) {
+    return { changed: true, time: 0, size: 0 };
+  }
+  if (!existing && !force && time !== "") throw new Error("The file has been deleted");
+  const handle = await parent.getFileHandle(name, { create: true });
+  const writable = await handle.createWritable();
+  try {
+    await writable.write(/** @type {BufferSource} */ (data));
+    await writable.close();
+  } catch (error) {
+    await writable.abort().catch(() => {});
+    throw error;
+  }
+  const saved = await handle.getFile();
+  return { time: saved.lastModified, size: saved.size };
+});
+
+/** F7: új mappa; a név lehet több szintű is. @param {string} base @param {string} name */
+export const makeDirectory = (base, name) => guard(async () => {
+  const path = resolvePath(base, name);
+  if (!isLocal(path) || splitDrive(path).drive !== splitDrive(base).drive) throw new Error("Invalid directory name");
+  if (await entryAt(path)) throw new Error("A file or directory with this name already exists");
+  await directory(path, true);
+  return { path };
+});
+
+/**
+ * Hosszú művelet üzenetei menet közben, ugyanúgy, ahogy a szerver küldi őket.
+ * @param {(send: Send) => Promise<void>} work @returns {AsyncGenerator<any>}
+ */
+async function* channel(work) {
+  /** @type {Record<string, unknown>[]} */
+  const queue = [];
+  let wake = () => {};
+  let finished = false;
+  let failure = /** @type {unknown} */ (null);
+  work((message) => {
+    queue.push(message);
+    wake();
+  }).catch((error) => { failure = error; }).finally(() => {
+    finished = true;
+    wake();
+  });
+  for (;;) {
+    if (queue.length) {
+      yield queue.shift();
+      continue;
+    }
+    if (finished) {
+      if (failure) throw failure;
+      return;
+    }
+    await new Promise((resolve) => { wake = () => resolve(null); });
+  }
+}
+
+/** Időnként küldendő üzenetekhez. @param {number} ms */
+function every(ms) {
+  let last = 0;
+  return () => {
+    if (performance.now() - last < ms) return false;
+    last = performance.now();
+    return true;
+  };
+}
+
+/** Alt+F6 és Ctrl+Q mappán: a mappák teljes mérete. @param {string[]} paths @param {AbortSignal} [signal] */
+export const sizes = (paths, signal) => channel(async (send) => {
+  const due = every(HEARTBEAT_MS);
+  const results = [];
+  for (const [index, path] of paths.entries()) {
+    const total = { files: 0, dirs: 0, bytes: 0, denied: 0 };
+    const stack = [await guard(() => directory(path))];
+    while (stack.length) {
+      signal?.throwIfAborted();
+      const dir = /** @type {FileSystemDirectoryHandle} */ (stack.pop());
+      try {
+        for await (const [, child] of /** @type {any} */ (dir).entries()) {
+          if (child.kind === "directory") {
+            total.dirs++;
+            stack.push(child);
+          } else {
+            total.files++;
+            total.bytes += await child.getFile().then((/** @type {File} */ file) => file.size, () => 0);
+          }
+        }
+      } catch {
+        total.denied++;
+      }
+      if (due()) send({ at: index, ...total });
+    }
+    results.push(total);
+  }
+  send({ sizes: results, done: true });
+});
+
+/** A DOS-os maszk, több maszk szóközzel vagy vesszővel elválasztva. @param {string} mask */
+function maskPattern(mask) {
+  const parts = mask.trim().split(/[\s,;]+/).filter(Boolean);
+  if (!parts.length || parts.some((part) => part === "*" || part === "*.*")) return /^/;
+  const source = parts.map((part) => part.replace(/[\\^$.+()[\]{}|/]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, "."));
+  return new RegExp(`^(?:${source.join("|")})$`, "iu");
+}
+
+/** Alt+F7. @param {string} path @param {string} mask @param {Uint8Array} text @param {AbortSignal} [signal] */
+export const findFiles = (path, mask, text, signal) => channel(async (send) => {
+  const pattern = maskPattern(mask);
+  const due = every(HEARTBEAT_MS);
+  let found = 0;
+  /** @type {[string, FileSystemDirectoryHandle][]} */
+  const stack = [[normalize(path), await guard(() => directory(path))]];
+  while (stack.length) {
+    signal?.throwIfAborted();
+    const [dir, handle] = /** @type {[string, FileSystemDirectoryHandle]} */ (stack.pop());
+    if (due()) send({ scan: dir });
+    let list;
+    try {
+      list = await children(handle);
+    } catch {
+      continue;
+    }
+    /** @type {[string, FileSystemDirectoryHandle][]} */
+    const subdirs = [];
+    for (const [name, child] of list) {
+      const full = joinPath(dir, name);
+      const isDir = child.kind === "directory";
+      if (isDir) subdirs.push([full, /** @type {FileSystemDirectoryHandle} */ (child)]);
+      if (!pattern.test(name)) continue;
+      if (text.length) {
+        if (isDir) continue;
+        const file = await /** @type {FileSystemFileHandle} */ (child).getFile().catch(() => null);
+        if (!file || (await findIn(file, 0, text, signal)) < 0) continue;
+      }
+      send({ found: full, dir: isDir });
+      if (++found >= FOUND_LIMIT) {
+        send({ done: true, limit: true });
+        return;
+      }
+    }
+    stack.push(...subdirs.reverse()); // így ábécérendben jönnek ki
+  }
+  send({ done: true });
+});
+
+// ------------------------------------------------------------------ Másolás, áthelyezés, törlés
+
+/**
+ * Egy útvonal állapota, akár helyi, akár a szerveren van.
+ * @param {string} path @returns {Promise<{ exists: boolean, dir: boolean, size: number }>}
+ */
+async function stat(path) {
+  if (!isLocal(path)) return serverCall({ action: "stat", path });
+  const found = await entryAt(path);
+  if (!found) return { exists: false, dir: false, size: 0 };
+  if (found.kind === "directory") return { exists: true, dir: true, size: 0 };
+  return { exists: true, dir: false, size: (await found.handle.getFile()).size };
+}
+
+/** @param {string} path */
+async function makeDirectories(path) {
+  if (!isLocal(path)) return void (await serverCall({ action: "mkdirs", path }));
+  try {
+    await directory(path, true);
+  } catch (error) {
+    if (/** @type {Error} */ (error).name === "TypeMismatchError") throw new Error("A file with this name already exists");
+    throw error;
+  }
+}
+
+/** Egy fájl vagy üres mappa törlése; emptied: csak ha a mappa kiürült. @param {string} path @param {boolean} emptied */
+async function removePath(path, emptied) {
+  if (!isLocal(path)) return void (await serverCall({ action: "remove", path, emptied: emptied ? 1 : 0 }));
+  if (isRoot(path)) throw new Error("The root of a drive can't be deleted");
+  const parent = await directory(dirName(path));
+  if (emptied) {
+    const found = await entryAt(path);
+    if (found?.kind !== "directory") return;
+    for await (const _ of /** @type {any} */ (found.handle).keys()) return; // nem ürült ki: valamit kihagytak belőle
+  }
+  await parent.removeEntry(baseName(path));
+}
+
+/** A forrás tartalma darabokban, és az ideje másodpercben. @param {string} path @param {AbortSignal} signal */
+async function openSource(path, signal) {
+  if (isLocal(path)) {
+    const file = await fileAt(path);
+    return {
+      time: Math.floor(file.lastModified / 1000),
+      async* chunks() {
+        for (let offset = 0; offset < file.size; offset += UPLOAD_CHUNK) {
+          yield new Uint8Array(await file.slice(offset, offset + UPLOAD_CHUNK).arrayBuffer());
+        }
+      },
+    };
+  }
+  const response = await serverRequest({ action: "download", path }, signal);
+  const reader = /** @type {ReadableStream<Uint8Array>} */ (response.body).getReader();
+  return {
+    time: Number(response.headers.get("X-File-Time") ?? 0),
+    async* chunks() {
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) return;
+          yield value;
+        }
+      } finally {
+        reader.releaseLock();
+      }
+    },
+  };
+}
+
+/**
+ * Egy fájl átvitele bárhonnan bárhová (ahol legalább az egyik oldal helyi). A kész fájl csak a végén
+ * kapja meg a nevét, így megszakadáskor a régi ép marad.
+ * @param {string} from @param {string} to @param {boolean} append a meglévő fájl végére
+ * @param {number} existingSize @param {(bytes: number) => void} report @param {AbortSignal} signal
+ */
+async function transferFile(from, to, append, existingSize, report, signal) {
+  const source = await openSource(from, signal);
+  let copied = 0;
+  report(0);
+
+  if (isLocal(to)) {
+    const parent = await directory(dirName(to), true);
+    const name = baseName(to);
+    const created = !(await stat(to)).exists;
+    const handle = await parent.getFileHandle(name, { create: true });
+    const writable = await handle.createWritable({ keepExistingData: append });
+    try {
+      if (append) await writable.seek(existingSize);
+      for await (const chunk of source.chunks()) {
+        signal.throwIfAborted();
+        await writable.write(/** @type {BufferSource} */ (chunk));
+        copied += chunk.length;
+        report(copied);
+      }
+      await writable.close();
+    } catch (error) {
+      await writable.abort().catch(() => {});
+      if (created) await parent.removeEntry(name).catch(() => {}); // a getFileHandle üresen már létrehozta
+      throw error;
+    }
+    return;
+  }
+
+  // A szerverre darabokban; az utolsó darab adja meg a végleges nevet.
+  const token = Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const mode = append ? "append" : "new";
+  /** @type {Uint8Array[]} */
+  let buffered = [];
+  let bufferedSize = 0;
+  const flush = async (/** @type {boolean} */ last) => {
+    const body = new Uint8Array(bufferedSize);
+    let at = 0;
+    for (const part of buffered) {
+      body.set(part, at);
+      at += part.length;
+    }
+    await serverRequest({ action: "upload", path: to, token, offset: copied, mode, last: last ? 1 : 0, time: source.time || "" }, signal, body);
+    copied += body.length;
+    buffered = [];
+    bufferedSize = 0;
+    report(copied);
+  };
+  try {
+    for await (const chunk of source.chunks()) {
+      signal.throwIfAborted();
+      buffered.push(chunk);
+      bufferedSize += chunk.length;
+      if (bufferedSize >= UPLOAD_CHUNK) await flush(false);
+    }
+    await flush(true);
+  } catch (error) {
+    if (!append) void serverCall({ action: "uploadabort", path: to, token }).catch(() => {});
+    throw error;
+  }
+}
+
+/** @param {Entry} entry @param {string} mode @param {(bytes: number) => void} report @param {AbortSignal} signal */
+async function copyEntry(entry, mode, report, signal) {
+  const to = /** @type {string} */ (entry.to);
+  if (entry.dir) return makeDirectories(to);
+  const target = await stat(to);
+  if (target.dir) throw new Error("A directory with this name already exists");
+  if (mode === "ask" && target.exists) throw new FileExists();
+  await transferFile(entry.from, to, mode === "append" && target.exists, target.size, report, signal);
+}
+
+/** @param {Entry} entry @param {string} mode @param {(bytes: number) => void} report @param {AbortSignal} signal */
+async function moveEntry(entry, mode, report, signal) {
+  const to = /** @type {string} */ (entry.to);
+  if (entry.dir) return makeDirectories(to); // a mappa maga a tartalma után, a remove tétellel megy
+  const target = await stat(to);
+  if (target.dir) throw new Error("A directory with this name already exists");
+  if (mode === "ask" && target.exists) throw new FileExists();
+  // Helyben a böngésző át tudja nevezni; ha nem megy, marad a másolás és törlés.
+  if (isLocal(entry.from) && isLocal(to) && mode !== "append" && !target.exists) {
+    try {
+      const handle = /** @type {any} */ (await fileHandle(entry.from));
+      if (typeof handle.move === "function") {
+        await handle.move(await directory(dirName(to), true), baseName(to));
+        report(entry.size);
+        return;
+      }
+    } catch {
+      // másolással próbáljuk
+    }
+  }
+  await transferFile(entry.from, to, mode === "append" && target.exists, target.size, report, signal);
+  await removePath(entry.from, false);
+}
+
+/**
+ * F5, F6, F8, ha legalább az egyik oldal helyi. Ugyanúgy jelent, mint a szerver: {"at","bytes"} menet közben,
+ * a végén {"done"}, vagy {"stop","exists"} illetve {"stop","error"}, ha egy tételről a felhasználónak kell döntenie.
+ * @param {"copy" | "move" | "delete"} action @param {Entry[]} entries @param {string} mode @param {string} first @param {AbortSignal} [signal]
+ */
+export const processEntries = (action, entries, mode, first, signal = new AbortController().signal) => channel(async (send) => {
+  const due = every(REPORT_MS);
+  for (const [index, entry] of entries.entries()) {
+    const entryMode = index === 0 && first ? first : mode;
+    const report = (/** @type {number} */ bytes) => {
+      if (due()) send({ at: index, bytes });
+    };
+    send({ at: index, bytes: 0 });
+    try {
+      if (action === "delete") await removePath(entry.from, false);
+      else if (action === "move" && entry.remove) await removePath(entry.from, true);
+      else if (action === "move") await moveEntry(entry, entryMode, report, signal);
+      else await copyEntry(entry, entryMode, report, signal);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      if (error instanceof FileExists) send({ stop: index, exists: true });
+      else send({ stop: index, error: explain(error) });
+      return;
+    }
+  }
+  send({ done: true });
+});
+
+/**
+ * Helyi mappa bejárása: előbb a mappa, aztán a tartalma; áthelyezésnél a végén még egyszer, törlésre.
+ * @param {FileSystemHandle} handle @param {string} path @param {string} to @param {boolean} move @param {Entry[]} into
+ */
+async function walkLocal(handle, path, to, move, into) {
+  const target = to === "" ? {} : { to };
+  if (handle.kind === "file") {
+    const size = await /** @type {FileSystemFileHandle} */ (handle).getFile().then((file) => file.size, () => 0);
+    into.push({ from: path, dir: false, size, ...target });
+    return;
+  }
+  const item = { from: path, dir: true, size: 0, ...target };
+  into.push(item);
+  for (const [name, child] of await children(/** @type {FileSystemDirectoryHandle} */ (handle))) {
+    await walkLocal(child, joinPath(path, name), to === "" ? "" : joinPath(to, name), move, into);
+  }
+  if (move) into.push({ ...item, remove: true });
+}
+
+/**
+ * A művelet összes tétele, mint a szerver scan-je, ha a forrás vagy a cél helyi.
+ * @param {string} base a forrás mappája @param {string[]} names @param {string} target a beírt cél @param {boolean} move
+ * @returns {Promise<{ items: Entry[] }>}
+ */
+export const scan = (base, names, target, move) => guard(async () => {
+  const verb = move ? "move" : "copy";
+  const destination = target === "" ? "" : resolvePath(base, target);
+  const into = target !== "" && (names.length > 1 || target.endsWith("/") || (await stat(destination)).dir);
+  /** @type {Entry[]} */
+  const items = [];
+
+  // A szerveren lévő forrást a szerver járja be; a célokat itt tesszük hozzá.
+  /** @type {Map<string, Entry[]>} */
+  const remote = new Map();
+  if (!isLocal(base)) {
+    const { items: found } = await serverCall({ action: "scan", path: base, data: JSON.stringify(names), target: "", move: "" });
+    const prefix = joinPath(base, "");
+    for (const entry of /** @type {Entry[]} */ (found)) {
+      const name = entry.from.slice(prefix.length).split("/")[0];
+      if (!remote.has(name)) remote.set(name, []);
+      remote.get(name)?.push(entry);
+    }
+  }
+
+  for (const name of names) {
+    if (!name || name === "." || name === ".." || name.includes("/")) throw new Error("Invalid file name");
+    const root = joinPath(base, name);
+    const to = target === "" ? "" : into ? joinPath(destination, name) : destination;
+
+    if (isLocal(root)) {
+      const source = await entryAt(root);
+      if (!source) throw new Error(`File not found: ${root}`);
+      if (to !== "" && isLocal(to)) await checkNotItself(source.handle, to, verb);
+      await walkLocal(source.handle, root, to, move, items);
+      continue;
+    }
+
+    // Szerverről helyire: a tartalom után jön a mappák törlése, a legmélyebb előbb.
+    const open = /** @type {Entry[]} */ ([]);
+    for (const entry of remote.get(name) ?? []) {
+      while (move && open.length && !entry.from.startsWith(`${open[open.length - 1].from}/`)) items.push({ .../** @type {Entry} */ (open.pop()), remove: true });
+      const item = { from: entry.from, dir: entry.dir, size: entry.size, ...(to === "" ? {} : { to: to + entry.from.slice(root.length) }) };
+      items.push(item);
+      if (entry.dir) open.push(item);
+    }
+    while (move && open.length) items.push({ .../** @type {Entry} */ (open.pop()), remove: true });
+  }
+  return { items };
+});
+
+/** @param {FileSystemHandle} source @param {string} to @param {string} verb */
+async function checkNotItself(source, to, verb) {
+  const target = await entryAt(to);
+  if (target && (await source.isSameEntry(target.handle))) throw new Error(`You can't ${verb} a file to itself`);
+  if (source.kind !== "directory") return;
+  // A cél legközelebbi létező mappája nem lehet a forrás mappán belül.
+  let path = to;
+  /** @type {FileSystemHandle | null} */
+  let found = target?.kind === "directory" ? target.handle : null;
+  while (!found) {
+    if (isRoot(path)) {
+      found = await directory(path);
+      break;
+    }
+    path = dirName(path);
+    const candidate = await entryAt(path);
+    if (candidate?.kind === "directory") found = candidate.handle;
+  }
+  if ((await /** @type {FileSystemDirectoryHandle} */ (source).resolve(found)) !== null) {
+    throw new Error(`You can't ${verb} a directory into itself`);
+  }
+}

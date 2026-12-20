@@ -1,0 +1,431 @@
+// @ts-check
+import { maskToRegExp, sortItems } from "./files.js";
+import { clamp, groupDigits, humanSize, printCentered, shorten } from "./text.js";
+/**
+ * @typedef {{ mode: "all" | "exec" | "custom", mask: string }} Filter
+ * @typedef {{ files: number, dirs: number, bytes: number, denied: number, done: boolean }} Summary
+ * @typedef {{ viewer: import("./viewer.js").Viewer | null, error: string, summary: Summary | null, image: { width: number, height: number } | null }} Quick
+ * @typedef {import("./screen.js").Screen} Screen
+ * @typedef {import("./files.js").Item} Item
+ * @typedef {import("./files.js").Info} Info
+ * @typedef {import("./files.js").Sort} Sort
+ */
+
+// A Volkov Commander színbájtjai (VC.ASM, Palets).
+const NORMAL = 0x1b;
+const CURSOR = 0x30;
+const SELECTED = 0x1e;
+const CURSOR_SELECTED = 0x3e;
+const TITLE = 0x1e;
+
+export class Panel {
+  path = "/";
+  kind = /** @type {"files" | "info" | "view" | "tree"} */ ("files");
+  /** @type {import("./tree.js").DirTree | null} */
+  tree = null;
+  /** @type {Filter} */
+  filter = { mode: "all", mask: "*.*" };
+  showHidden = true;
+  brief = false;
+  visible = true;
+  sort = /** @type {Sort} */ ("name");
+  items = /** @type {Item[]} */ ([]);
+  current = 0;
+  top = 0;
+  info = /** @type {Info | null} */ (null);
+  /** A legutóbbi művelet előtti kijelölés (reStore selection). @type {Set<string>} */
+  previousSelection = new Set();
+  /** A legutóbb indított betöltés sorszáma; a régebbi válaszokat eldobjuk. */
+  request = 0;
+
+  #rows = 1; // egy oszlop magassága az utolsó rajzoláskor
+  #all = /** @type {Item[]} */ ([]); // a szűrés előtt
+  #files = { count: 0, bytes: 0 };
+  #selected = { count: 0, bytes: 0 };
+
+  get currentItem() {
+    return this.kind === "files" ? this.items[this.current] : undefined;
+  }
+
+  /** @param {string} path @param {Item[]} items @param {string} [select] erre a névre áll a kurzor, ha megvan */
+  show(path, items, select) {
+    if (path === this.path) {
+      const marks = this.items.filter((item) => item.selected).map((item) => item.fullName);
+      if (marks.length) this.previousSelection = new Set(marks);
+    } else {
+      this.previousSelection = new Set();
+      this.top = 0;
+    }
+    // Ha a fájl eltűnt, a kurzor ott marad, ahol volt.
+    const fallback = path === this.path && select !== undefined ? this.current : 0;
+    this.path = path;
+    this.#all = items;
+    this.items = this.#filtered();
+    this.#files = sum(this.items.filter((item) => !item.dir));
+    this.#selected = { count: 0, bytes: 0 };
+    sortItems(this.items, this.sort);
+    this.#goTo(select, fallback);
+  }
+
+  /** A szűrő és a rejtett fájlok beállítása szerint. A mappák mindig látszanak. */
+  #filtered() {
+    const mask = this.filter.mode === "custom" ? maskToRegExp(this.filter.mask) : null;
+    return this.#all.filter((item) => item.fullName === ".." || (
+      (this.showHidden || !item.fullName.startsWith(".")) &&
+      (item.dir || (this.filter.mode === "exec" ? (item.mode & 0o111) !== 0 : !mask || mask.test(item.fullName)))));
+  }
+
+  /** Új szűrő vagy rejtettfájl-beállítás után; a kijelölés és a kurzor megmarad, ha lehet. */
+  refilter() {
+    const name = this.items[this.current]?.fullName;
+    this.items = this.#filtered();
+    this.#files = sum(this.items.filter((item) => !item.dir));
+    sortItems(this.items, this.sort);
+    this.#selectionChanged();
+    this.#goTo(name);
+  }
+
+  /** Alt+F6 után: a mappák mérete a méretoszlopba kerül. @param {Map<string, number>} sizes */
+  setSizes(sizes) {
+    for (const item of this.items) {
+      const size = sizes.get(item.fullName);
+      if (size === undefined) continue;
+      item.size = size;
+      item.sized = true;
+    }
+    this.#selectionChanged();
+  }
+
+  /** @param {Sort} sort */
+  setSort(sort) {
+    const name = this.items[this.current]?.fullName;
+    this.sort = sort;
+    sortItems(this.items, sort);
+    this.#goTo(name);
+  }
+
+  /** @param {string | undefined} name @param {number} [fallback] */
+  #goTo(name, fallback = 0) {
+    const index = this.items.findIndex((item) => item.fullName === name);
+    this.current = index < 0 ? fallback : index;
+    this.#scroll();
+  }
+
+  // ------------------------------------------------------------- Kijelölés
+
+  /** Insert: átbillenti az aktuálisat, és lejjebb lép. */
+  toggleCurrent() {
+    const item = this.currentItem;
+    if (!item) return;
+    if (item.fullName !== "..") item.selected = !item.selected;
+    this.#selectionChanged();
+    this.move(1);
+  }
+
+  /**
+   * Mint a VC-ben: kijelölni és megfordítani csak fájlokat lehet maszkkal, törölni mappákról is.
+   * @param {"select" | "unselect" | "invert"} mode @param {RegExp} mask @returns {boolean} volt-e találat
+   */
+  selectGroup(mode, mask) {
+    let found = false;
+    for (const item of this.items) {
+      if (item.fullName === ".." || (item.dir && mode !== "unselect") || !mask.test(item.fullName)) continue;
+      found = true;
+      item.selected = mode === "select" || (mode === "invert" && !item.selected);
+    }
+    this.#selectionChanged();
+    return found;
+  }
+
+  restoreSelection(names = this.previousSelection) {
+    for (const item of this.items) if (names.has(item.fullName)) item.selected = true;
+    this.#selectionChanged();
+  }
+
+  #selectionChanged() {
+    this.#selected = sum(this.items.filter((item) => item.selected && (!item.dir || item.sized)));
+  }
+
+  /** A kijelöltek, ha nincs, akkor a kurzor alatti. */
+  get operands() {
+    const selected = this.items.filter((item) => item.selected);
+    if (selected.length) return selected;
+    const item = this.currentItem;
+    return item && item.fullName !== ".." ? [item] : [];
+  }
+
+  // --------------------------------------------------------------- Mozgás
+
+  get #page() {
+    return this.brief ? this.#rows * 3 : this.#rows;
+  }
+
+  #scroll() {
+    this.current = clamp(this.current, 0, Math.max(0, this.items.length - 1));
+    this.top = clamp(this.top, this.current - this.#page + 1, this.current);
+    this.top = clamp(this.top, 0, Math.max(0, this.items.length - this.#page));
+  }
+
+  /** @param {number} delta */
+  move(delta) {
+    this.current += delta;
+    this.#scroll();
+  }
+
+  home() {
+    this.current = this.top = 0;
+  }
+
+  end() {
+    this.current = this.items.length - 1;
+    this.#scroll();
+  }
+
+  pageUp() {
+    if (this.top === 0) return this.home();
+    const step = this.#page - 1;
+    this.top = Math.max(0, this.top - step);
+    this.current = Math.min(this.current, this.top + step);
+    this.#scroll();
+  }
+
+  pageDown() {
+    const before = this.top;
+    this.top = clamp(this.top + this.#page - 1, 0, Math.max(0, this.items.length - this.#page));
+    if (this.top <= before) return this.end();
+    this.current = Math.max(this.current, this.top);
+    this.#scroll();
+  }
+
+  /** Brief nézetben egy oszloppal balra. */
+  left() {
+    if (!this.brief) return;
+    if (this.current - this.top < this.#rows) {
+      if (this.top < this.#rows) return this.home();
+      this.top -= this.#rows;
+    }
+    this.move(-this.#rows);
+  }
+
+  /** Brief nézetben egy oszloppal jobbra. */
+  right() {
+    if (!this.brief) return;
+    if (this.current - this.top >= 2 * this.#rows) this.top += this.#rows;
+    this.move(this.#rows);
+  }
+
+  // ------------------------------------------------------------- Rajzolás
+
+  /**
+   * @param {Screen} screen @param {number} x @param {number} width @param {number} height
+   * @param {{ active: boolean, miniStatus: boolean, other: Panel, quick: Quick }} options
+   */
+  draw(screen, x, width, height, { active, miniStatus, other, quick }) {
+    screen.attr(NORMAL);
+    screen.printAt(x, 0, `╔${"═".repeat(width - 2)}╗`);
+    for (let y = 1; y < height - 1; y++) screen.printAt(x, y, `║${" ".repeat(width - 2)}║`);
+    screen.printAt(x, height - 1, `╚${"═".repeat(width - 2)}╝`);
+
+    if (this.kind === "info") this.#drawInfo(screen, x, width, height, other);
+    else if (this.kind === "view") this.#drawView(screen, x, width, height, other, quick);
+    else if (this.kind === "tree") this.tree?.draw(screen, x + 2, 1, width - 4, height - 2, { normal: NORMAL, cursor: CURSOR }, active);
+    else this.#drawFiles(screen, x, width, height, active, miniStatus);
+
+    const filtered = this.kind === "files" && this.filter.mode !== "all" ? `${this.filter.mode === "exec" ? "*" : this.filter.mask}  ` : "";
+    const title = this.kind === "info" ? " Info " : this.kind === "view" ? " Quick view " : this.kind === "tree" ? " Tree "
+      : ` ${filtered}${shorten(this.path, width - 4 - filtered.length)} `;
+    screen.attr(active ? CURSOR : NORMAL);
+    printCentered(screen, x + width / 2, 0, title);
+  }
+
+  /** @param {Screen} screen @param {number} x @param {number} width @param {number} height @param {boolean} active @param {boolean} miniStatus */
+  #drawFiles(screen, x, width, height, active, miniStatus) {
+    const full = fullColumns(width);
+    const widths = this.brief ? briefColumns(width) : full;
+    const starts = columnStarts(x, widths);
+    this.#rows = height - (miniStatus ? 5 : 3);
+    this.#scroll();
+
+    for (const start of starts.slice(1)) {
+      screen.printAt(start - 1, 0, "╤");
+      for (let y = 1; y < this.#rows + 2; y++) screen.printAt(start - 1, y, "│");
+    }
+    const bottom = this.#rows + 2;
+    if (miniStatus) screen.printAt(x, bottom, `╟${"─".repeat(width - 2)}╢`);
+    for (const start of starts.slice(1)) screen.printAt(start - 1, bottom, miniStatus ? "┴" : "╧");
+
+    screen.attr(TITLE);
+    const titles = this.brief ? ["Name", "Name", "Name"] : ["Name", "Size", "Date", "Time"];
+    titles.forEach((title, i) => screen.printAt(starts[i] + Math.ceil(widths[i] / 2) - 2, 1, title));
+
+    for (let i = 0; i < this.#page; i++) {
+      const item = this.items[this.top + i];
+      if (!item) break;
+      const column = this.brief ? Math.floor(i / this.#rows) : 0;
+      const y = 2 + (i % this.#rows);
+      const cursor = active && this.top + i === this.current;
+      screen.attr(cursor ? (item.selected ? CURSOR_SELECTED : CURSOR) : item.selected ? SELECTED : NORMAL);
+      screen.printAt(starts[column], y, nameCell(item, widths[column]));
+      if (!this.brief) printDetails(screen, starts, full, y, item);
+      screen.colorize(starts[column], y, this.brief ? widths[column] : width - 2);
+    }
+
+    if (miniStatus) this.#drawStatus(screen, x, width, height - 2, full);
+  }
+
+  /** @param {Screen} screen @param {number} x @param {number} width @param {number} y @param {number[]} full */
+  #drawStatus(screen, x, width, y, full) {
+    const { count, bytes } = this.#selected;
+    if (count) {
+      screen.attr(SELECTED);
+      const text = `${groupDigits(bytes)} byte${bytes === 1 ? "" : "s"} in ${count} selected file${count === 1 ? "" : "s"}`;
+      printCentered(screen, x + width / 2, y, shorten(text, width - 4));
+      return;
+    }
+    const item = this.currentItem;
+    if (!item) return;
+    screen.attr(NORMAL);
+    screen.printAt(x + 1, y, shorten(item.fullName, full[0]));
+    printDetails(screen, columnStarts(x, full), full, y, item);
+  }
+
+  /** Ctrl+Q: a másik panel aktuális fájlja, képe, vagy mappájának összesítése. @param {Screen} screen @param {number} x @param {number} width @param {number} height @param {Panel} other @param {Quick} quick */
+  #drawView(screen, x, width, height, other, quick) {
+    quick.viewer?.draw(screen, x + 1, 1, width - 2, height - 4);
+    screen.attr(NORMAL);
+    screen.printAt(x, height - 3, `╟${"─".repeat(width - 2)}╢`);
+    const center = x + width / 2;
+    if (quick.error) {
+      printCentered(screen, center, 3, "Can't read the file");
+      screen.attr(TITLE);
+      printCentered(screen, center, 4, shorten(quick.error, width - 4));
+      screen.attr(NORMAL);
+    }
+    if (quick.image) {
+      const size = ` ${quick.image.width} × ${quick.image.height} `;
+      printCentered(screen, center, height - 3, size);
+    }
+    const item = other.currentItem;
+    if (!item) return;
+    if (item.dir) this.#drawSummary(screen, center, width, item.fullName === ".." ? "" : item.fullName, quick.summary);
+    const full = fullColumns(width);
+    screen.printAt(x + 1, height - 2, shorten(item.fullName, full[0]));
+    printDetails(screen, columnStarts(x, full), full, height - 2, item);
+  }
+
+  /** Egy mappa tartalmának összesítése. @param {Screen} screen @param {number} center @param {number} width @param {string} name @param {Summary | null} summary */
+  #drawSummary(screen, center, width, name, summary) {
+    printCentered(screen, center, 2, name ? "Directory" : "Parent directory");
+    screen.attr(TITLE);
+    if (name) printCentered(screen, center, 3, shorten(name, width - 4));
+    if (!summary) return;
+    const rows = [
+      ["Files", groupDigits(summary.files)],
+      ["Directories", groupDigits(summary.dirs)],
+      ["Bytes", groupDigits(summary.bytes)],
+      ["", humanSize(summary.bytes)],
+    ];
+    rows.forEach(([label, value], i) => {
+      screen.attr(NORMAL);
+      screen.printAt(center - 16, 5 + i, label);
+      screen.attr(TITLE);
+      screen.printAt(center + 16 - value.length, 5 + i, value);
+    });
+    screen.attr(NORMAL);
+    if (!summary.done) printCentered(screen, center, 10, "Scanning…");
+    else if (summary.denied) printCentered(screen, center, 10, `${summary.denied} director${summary.denied === 1 ? "y" : "ies"} could not be read`);
+  }
+
+  /** @param {Screen} screen @param {number} x @param {number} width @param {number} height @param {Panel} other */
+  #drawInfo(screen, x, width, height, other) {
+    const center = x + width / 2;
+    const separator = `╟${"─".repeat(width - 2)}╢`;
+    printCentered(screen, center, 1, "Commander, Version 0.4");
+    screen.printAt(x, 2, separator);
+    screen.printAt(x, 10, separator);
+    const info = this.info;
+    if (!info) return;
+
+    /** A páros indexű darabok sárgák. @param {number} y @param {string[]} parts */
+    const line = (y, ...parts) => {
+      let column = center - Math.floor((parts.join("").length + 1) / 2);
+      parts.forEach((part, i) => {
+        screen.attr(i % 2 ? NORMAL : TITLE);
+        screen.printAt(column, y, part);
+        column += part.length;
+      });
+    };
+    line(3, groupDigits(info.memory), " Bytes Memory");
+    line(4, groupDigits(info.memoryFree), " Bytes Free");
+    if (info.local) {
+      // A böngésző nem árulja el a helyi lemez méretét.
+      line(5, "", "Local folder ", shorten(info.mount, width - 20));
+      line(6, "", "on the computer running this browser");
+    } else {
+      line(5, "", "Volume in drive ", shorten(info.mount, width - 34), " is ", shorten(info.device, 12));
+      line(6, groupDigits(info.total), " total bytes on drive ", shorten(info.mount, width - 40));
+      line(7, groupDigits(info.free), " bytes free on drive ", shorten(info.mount, width - 40));
+    }
+    if (other.kind === "files") {
+      const { count, bytes } = other.#files;
+      line(8, groupDigits(count), count === 1 ? " file uses " : " files use ", groupDigits(bytes), bytes === 1 ? " byte in" : " bytes in");
+      line(9, "", shorten(other.path, width - 4));
+    }
+    screen.attr(NORMAL);
+    if (info.dirinfo === null) printCentered(screen, center, 12, "No `dirinfo' file in this directory");
+    else info.dirinfo.split(/\r?\n/).slice(0, Math.max(0, height - 12)).forEach((text, i) =>
+      screen.printAt(x + 2, 11 + i, text.replaceAll("\t", "    ").slice(0, width - 4)));
+  }
+}
+
+/** @param {Item[]} items */
+const sum = (items) => ({ count: items.length, bytes: items.reduce((total, item) => total + item.size, 0) });
+
+/** A DOS-os 40 szélesnél 12/9/8/6, mint az eredetiben; szélesebb panelen a hely a névé. @param {number} width */
+function fullColumns(width) {
+  const size = width < 60 ? 9 : 12;
+  return [width - 5 - size - 8 - 6, size, 8, 6];
+}
+
+/** Három névoszlop; 40 szélesnél 12/12/12. @param {number} width */
+function briefColumns(width) {
+  const base = Math.floor((width - 4) / 3);
+  return [base, base, width - 4 - 2 * base];
+}
+
+/** @param {number} x @param {number[]} widths */
+const columnStarts = (x, widths) => widths.map((_, i) => x + 1 + i + widths.slice(0, i).reduce((a, b) => a + b, 0));
+
+/** A legfeljebb 3 betűs kiterjesztés külön oszlopba kerül, a hosszabb a névvel együtt marad. @param {Item} item @param {number} width */
+function nameCell(item, width) {
+  if (item.ext && item.ext.length <= 3) return `${shorten(item.name, width - 4).padEnd(width - 4)} ${item.ext.padEnd(3)}`;
+  return shorten(item.fullName, width).padEnd(width);
+}
+
+/** Méret, dátum, idő. @param {Screen} screen @param {number[]} starts @param {number[]} widths @param {number} y @param {Item} item */
+function printDetails(screen, starts, widths, y, item) {
+  const size = item.dir && !item.sized ? (item.fullName === ".." ? "▶UP--DIR◀" : "▶SUB-DIR◀") : formatSize(item.size, widths[1]);
+  screen.printAt(starts[1], y, size.padStart(widths[1]));
+  // A helyi mappáknak nincs ideje; az üres marad.
+  const known = item.date.getTime() !== 0;
+  screen.printAt(starts[2], y, known ? formatDate(item.date) : " ".repeat(8));
+  screen.printAt(starts[3], y, (known ? formatTime(item.date) : "").padStart(widths[3]));
+}
+
+/** @param {number} size @param {number} width */
+function formatSize(size, width) {
+  let text = String(size);
+  for (const unit of ["K", "M", "G", "T"]) {
+    if (text.length <= width) break;
+    size = Math.floor(size / 1024);
+    text = size + unit;
+  }
+  return text;
+}
+
+/** @param {Date} d */
+const formatDate = (d) => [d.getFullYear() % 100, d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+
+/** @param {Date} d */
+const formatTime = (d) =>
+  `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")}${d.getHours() < 12 ? "a" : "p"}`;

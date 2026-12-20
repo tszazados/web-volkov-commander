@@ -1,0 +1,1823 @@
+// @ts-check
+import { Screen } from "./screen.js";
+import { Panel } from "./panel.js";
+import { Menu } from "./menu.js";
+import { Dialog } from "./dialog.js";
+import { Form } from "./form.js";
+import { Terminal } from "./terminal.js";
+import { CommandLine } from "./commandline.js";
+import { Viewer } from "./viewer.js";
+import { Editor } from "./editor.js";
+import { Help } from "./help.js";
+import { DirTree, TreeDialog } from "./tree.js";
+import { FindWindow } from "./finder.js";
+import { Saver, drawClock } from "./saver.js";
+import { copyOrMove, deleteItems, makeDirectory } from "./operations.js";
+import { call, loadFile, loadImage, saveFile, stream } from "./api.js";
+import { groupDigits, humanSize, shorten } from "./text.js";
+import { baseName, dirName, isInside, isLocal, isRoot, joinPath, listDirectory, loadDrives, loadInfo, maskToRegExp, prefixOf, resolvePath } from "./files.js";
+import { DROP_DRIVE, addLocalDrive, hooks as localHooks, localDrives, removeLocalDrive, setDropped } from "./local.js";
+/** @typedef {import("./files.js").Sort} Sort */
+/** @typedef {import("./files.js").Item} Item */
+/** @typedef {{ pid: number, stops: number, visible: boolean }} Job */
+/** @typedef {{ key: (key: string) => void | Promise<void>, draw: (screen: Screen) => void, hasCursor: boolean, paste?: (text: string) => void }} Overlay */
+
+const FONT = '"Victor Mono"';
+const STORAGE_KEY = "commander";
+const SHOW_OUTPUT_MS = 150;
+const QUICK_VIEW_MS = 80;
+const TREE_FOLLOW_MS = 150;
+const IMAGE = /\.(png|jpe?g|gif|webp|bmp|ico|svg|avif)$/i;
+/** @type {[number, number | "auto"][]} */
+const MODES = [[160, "auto"], [80, 25], [160, 25]];
+/** @type {Sort[]} */
+const SORTS = ["name", "ext", "time", "size", "unsorted"];
+const BLANK_DELAYS = [0, 1, 5, 10, 30];
+
+// Az alsó sor feliratai, ahogy a VC-ben: lenyomott módosítóval mások.
+const KEY_LABELS = {
+  plain: ["Help", "Menu", "View", "Edit", "Copy", "RenMov", "Mkdir", "Delete", "PullDn", "Quit"],
+  shift: ["", "Main", "View", "Edit", "Copy", "RenMov", "Mkdir", "Delete", "SavSet", "PullDn"],
+  ctrl: ["Left", "Right", "", "Label", "Copy", "RenMov", "", "Delete", "", ""],
+  alt: ["Left", "Right", "View..", "Edit..", "Memory", "DirSiz", "Find", "Histry", "EGA Ln", "Tree"],
+  // A nézőkében: tördelve, tördelés nélkül, hexában.
+  wrap: ["Help", "Unwrap", "Quit", "Hex", "", "", "Search", "", "", "Quit"],
+  unwrap: ["Help", "Wrap", "Quit", "Hex", "", "", "Search", "", "", "Quit"],
+  hex: ["Help", "", "Quit", "ASCII", "", "", "Search", "", "", "Quit"],
+  viewShift: ["", "", "", "", "", "", "Search", "", "", ""],
+  edit: ["Help", "Save", "", "", "", "", "Search", "", "", "Quit"],
+  editShift: ["", "Save..", "", "", "", "", "Search", "", "", "Q&Save"],
+  modal: ["Help", "", "", "", "", "", "", "", "", "Quit"],
+};
+
+const MENU_TEMPLATE = `' User menu. A line "key: Label" starts an entry, the indented lines under it
+' are its commands. !.! is the file name, ! the name without extension,
+' !\\ the current directory, !@ the selected files.
+D: Disk usage of the current directory
+   du -sh !\\
+F: File type
+   file !.!
+L: Line count of the selected files
+   wc -l !@
+`;
+
+const EXTENSION_TEMPLATE = `' Extension file: Enter on a file runs the command of its extension.
+' !.! is the file name, ! the name without extension.
+sh: bash !.!
+php: php !.!
+py: python3 !.!
+`;
+
+// A betűknek a karakterképek elkészítése előtt be kell töltődniük (latin, ő, cirill, görög).
+await document.fonts.load(`100 16px ${FONT}`, "aőжα");
+
+const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("screen"));
+const statsBox = /** @type {HTMLElement} */ (document.getElementById("stats"));
+const picture = document.createElement("img");
+picture.id = "picture";
+picture.hidden = true;
+document.body.append(picture);
+
+const panels = [new Panel(), new Panel()];
+const state = loadState();
+const screen = new Screen(canvas, {
+  cols: MODES[state.mode][0], rows: MODES[state.mode][1], fontFamily: `${FONT}, monospace`, fontWeight: 100,
+});
+const menu = new Menu(buildMenu);
+const terminal = new Terminal();
+const commandLine = new CommandLine();
+const saver = new Saver(() => screen.invalidate());
+saver.minutes = state.blank;
+saver.activity(); // a konstruktor még az alapértelmezett idővel indította
+/** A futó parancs. Csak kis késéssel tűnnek el a panelek, hogy egy gyors cd-től ne villanjon a képernyő. */
+let running = /** @type {Job | null} */ (null);
+let dialog = /** @type {Dialog | null} */ (null);
+/** Több mezős ablak, súgó, fa, keresés: amíg látszik, minden billentyű az övé. */
+let overlay = /** @type {Overlay | null} */ (null);
+/** A futó másolás vagy törlés ablaka. */
+let progress = /** @type {Dialog | null} */ (null);
+/** F3: a teljes képernyős nézőke. */
+let viewer = /** @type {Viewer | null} */ (null);
+/** F4: a szerkesztő. */
+let editor = /** @type {Editor | null} */ (null);
+/**
+ * Ctrl+Q: a gyorsnézet, és a fájl, amelyikhez tartozik.
+ * @type {import("./panel.js").Quick & { file: string, timer: number, controller: AbortController | null, url: string }}
+ */
+let quick = { viewer: null, error: "", summary: null, image: null, file: "", timer: 0, controller: null, url: "" };
+/** Alt+betű: gyorskeresés a panelen. */
+let speed = /** @type {{ text: string } | null} */ (null);
+/** F10 után: a képernyő a parancsok kimenetét mutatja, és egy billentyűre újraindul. */
+let quitted = false;
+let searchText = "";
+let modifier = /** @type {"plain" | "shift" | "ctrl" | "alt"} */ ("plain");
+let selectMask = "*.*";
+let findQuery = { mask: "*.*", text: "" };
+/** Ahol a szerveren a Commander saját fájljai vannak. */
+let configDir = "";
+/** A Ctrl+O előtt látszott-e a másik panel is. */
+let otherWasVisible = true;
+let treeTimer = 0;
+const sizeRequests = new WeakMap();
+
+const activePanel = () => panels[state.active];
+const otherPanel = (panel = activePanel()) => panels[0] === panel ? panels[1] : panels[0];
+
+// ------------------------------------------------------------------ Ablakok
+
+/** @param {import("./dialog.js").Options} options @returns {Promise<import("./dialog.js").Result | null>} */
+function ask(options) {
+  return new Promise((resolve) => {
+    dialog = new Dialog(options, (result) => {
+      dialog = null;
+      resolve(result);
+    });
+    screen.invalidate();
+  });
+}
+
+/** @param {string[]} text */
+const showError = (...text) => ask({ title: " Error ", text: text.map((line) => shorten(line, 70)), buttons: [" Ok "], error: true });
+
+/** @param {unknown} error */
+const messageOf = (error) => /** @type {Error} */ (error).message;
+
+/** @param {import("./form.js").FormOptions} options @returns {Promise<import("./form.js").FormResult | null>} */
+function askForm(options) {
+  return new Promise((resolve) => {
+    overlay = new Form(options, (result) => {
+      overlay = null;
+      resolve(result);
+      screen.invalidate();
+    });
+    screen.invalidate();
+  });
+}
+
+/** @type {import("./operations.js").Ui} */
+const ui = {
+  ask,
+  progress(next) {
+    progress = next;
+    screen.invalidate();
+  },
+};
+
+// ------------------------------------------------------------------ Panelek
+
+/** @param {Panel} panel @param {string} path @param {string} [select] @returns {Promise<boolean>} */
+async function open(panel, path, select) {
+  const request = ++panel.request;
+  try {
+    const items = await listDirectory(path);
+    if (request !== panel.request) return true; // közben már máshová léptünk
+    panel.show(path, items, select);
+    saveState();
+    refreshInfo();
+    if (state.autoSizes) void measureDirectories(panel, panel.items.filter((item) => item.dir && item.fullName !== ".."), false);
+    return true;
+  } catch (error) {
+    if (request === panel.request) showError("Can't open the directory", path, messageOf(error));
+    return false;
+  } finally {
+    screen.invalidate();
+  }
+}
+
+/** Az Info panelek mindig a másik panel mappájáról szólnak. */
+function refreshInfo() {
+  for (const panel of panels) {
+    if (panel.kind !== "info") continue;
+    const { path } = otherPanel(panel);
+    loadInfo(path).then((info) => {
+      if (otherPanel(panel).path === path) panel.info = info;
+      screen.invalidate();
+    }, (error) => showError("Can't read the system information", error.message));
+  }
+}
+
+/** Enter: mappába lép, a futtatható fájlt vagy a kiterjesztéshez tartozó parancsot futtatja. */
+async function enter() {
+  const panel = activePanel();
+  const item = panel.currentItem;
+  if (!item) return;
+  if (item.dir) {
+    // Visszalépéskor a kurzor azon a mappán áll meg, ahonnan jöttünk.
+    open(panel, joinPath(panel.path, item.fullName), item.fullName === ".." ? baseName(panel.path) : undefined);
+    return;
+  }
+  if (isLocal(panel.path)) return; // helyi fájlt a szerver nem tud futtatni
+  const command = await extensionCommand(item);
+  if (command) runCommand(substitute(command, panel));
+  else if (item.mode & 0o111) runCommand(`./${quote(item.fullName)}`);
+}
+
+/** Ctrl+PgUp: a szülőmappa. */
+function parent() {
+  const panel = activePanel();
+  if (!isRoot(panel.path)) open(panel, joinPath(panel.path, ".."), baseName(panel.path));
+}
+
+/** @param {Panel} panel */
+function reread(panel) {
+  quick.file = ""; // a fájl tartalma is változhatott
+  return open(panel, panel.path, panel.items[panel.current]?.fullName);
+}
+
+/** @param {Panel} panel */
+function showPanel(panel) {
+  panel.visible = true;
+  if (!activePanel().visible) state.active = panels.indexOf(panel);
+}
+
+/** @param {Panel} panel */
+function togglePanel(panel) {
+  if (!panel.visible) showPanel(panel);
+  else {
+    panel.visible = false;
+    if (panel === activePanel() && otherPanel().visible) state.active = 1 - state.active;
+  }
+}
+
+function toggleBoth() {
+  const panel = activePanel();
+  const other = otherPanel();
+  if (panel.visible) {
+    otherWasVisible = other.visible;
+    panel.visible = other.visible = false;
+  } else {
+    panel.visible = true;
+    other.visible = otherWasVisible;
+  }
+}
+
+function swapPanels() {
+  if (!activePanel().visible) return;
+  panels.reverse();
+  state.active = 1 - state.active;
+}
+
+/** @param {Panel} panel @param {boolean} brief */
+function setView(panel, brief) {
+  panel.kind = "files";
+  panel.brief = brief;
+  showPanel(panel);
+}
+
+/** @param {Panel} panel */
+function setInfo(panel) {
+  panel.kind = "info";
+  showPanel(panel);
+  refreshInfo();
+}
+
+/** A Tree panel a másik panel mappájánál nyílik ki. @param {Panel} panel */
+async function setTree(panel) {
+  panel.kind = "tree";
+  panel.tree = new DirTree(state.showHidden);
+  showPanel(panel);
+  await panel.tree.show(otherPanel(panel).path);
+  screen.invalidate();
+}
+
+/** @param {Panel} panel @param {Sort} sort */
+function setSort(panel, sort) {
+  panel.kind = "files";
+  panel.setSort(sort);
+  showPanel(panel);
+}
+
+/** Ctrl+L: Info a másik panelen, még egyszer vissza a fájlokra. */
+const toggleInfo = () => toggleKind("info");
+
+/** @param {"info" | "view"} kind */
+function toggleKind(kind) {
+  if (!activePanel().visible) return;
+  const panel = activePanel().kind === kind ? activePanel() : otherPanel();
+  if (panel.kind === kind && panel.visible) panel.kind = "files";
+  else {
+    panel.kind = kind;
+    showPanel(panel);
+    refreshInfo();
+  }
+}
+
+/** @param {"select" | "unselect" | "invert"} action */
+async function selectGroup(action) {
+  const panel = activePanel();
+  if (!panel.visible || panel.kind !== "files") return;
+  const name = action[0].toUpperCase() + action.slice(1);
+  const result = await ask({ title: ` ${name} `, text: [`${name} the files`], input: { value: selectMask, width: 12 } });
+  if (!result?.value) return;
+  selectMask = result.value;
+  if (!panel.selectGroup(action, maskToRegExp(selectMask))) {
+    ask({ title: ` ${name} `, text: ["Could not find a match", `"${selectMask}"`], buttons: [" Ok "], error: true });
+  }
+}
+
+/** Ctrl+F: csak a maszkra illő (vagy a futtatható) fájlok látszanak. @param {Panel} panel */
+async function chooseFilter(panel) {
+  const { mode, mask } = panel.filter;
+  const result = await askForm({
+    title: " Filter ", colors: "config",
+    rows: [
+      [{ type: "radio", name: "mode", text: "All files", value: "all", checked: mode === "all" }],
+      [{ type: "radio", name: "mode", text: "Executable files", value: "exec", checked: mode === "exec" }],
+      [{ type: "radio", name: "mode", text: "Custom:", value: "custom", checked: mode === "custom" },
+        { type: "input", name: "mask", value: mask, width: 24 }],
+      [{ type: "label", text: "─" }],
+      [{ type: "button", text: "[ Ok ]", id: "ok" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
+    ],
+  });
+  if (!result || result.id === "cancel") return;
+  const typed = String(result.values.mask).trim() || "*.*";
+  const chosen = /** @type {"all" | "exec" | "custom"} */ (result.values.mode);
+  // Ha a maszkot átírták, nyilván azt kérik, akkor is, ha a rádiógomb nem arra áll.
+  panel.filter = { mode: typed !== mask ? "custom" : chosen, mask: typed };
+  if (panel.filter.mode === "custom" && typed === "*.*") panel.filter.mode = "all";
+  panel.kind = "files";
+  showPanel(panel);
+  panel.refilter();
+  saveState();
+}
+
+/** A szerver meghajtói legutóbb; így az Alt+F1 azonnal nyílik, és a gyorsan leütött betű sem a parancssorba megy. */
+let driveCache = /** @type {import("./files.js").Drive[] | null} */ (null);
+const fetchDrives = async () => (driveCache = await loadDrives());
+
+/**
+ * Alt+F1, Alt+F2: meghajtóválasztó. Elöl a szerver meghajtói 0-tól számozva, utánuk a böngésző gépének
+ * felvett helyi mappái (L:, M:, …), a végén egy új helyi mappa felvétele. Del: a helyi mappa kivétele a listából.
+ * @param {0 | 1} side
+ */
+async function chooseDrive(side) {
+  const panel = panels[side];
+  let drives;
+  let locals;
+  try {
+    const cached = driveCache;
+    [drives, locals] = await Promise.all([cached ?? fetchDrives(), localDrives().catch(() => [])]);
+    if (cached) fetchDrives().catch(() => {}); // a szabad hely a következő megnyitásra frissül
+  } catch (error) {
+    return showError("Can't read the drive list", messageOf(error));
+  }
+  if (dialog || overlay || progress || menu.active || running) return; // közben már mást csinálunk
+  drives = drives.slice(0, Math.max(1, Math.min(10, screen.rows - 12 - locals.length)));
+  const width = Math.max(...drives.map((drive) => drive.path.length), ...locals.map((drive) => drive.name.length));
+  const name = side ? "right" : "left";
+  const list = [
+    ...drives.map(({ path, type, free, total }, i) =>
+      `${i}  ${path.padEnd(width)}  ${type.padEnd(5)} ${humanSize(free).padStart(5)} free of ${humanSize(total).padStart(4)}`),
+    ...locals.map((drive) => `${drive.letter}  ${drive.name.padEnd(width)}  local folder`),
+    "+  Add local folder...",
+  ];
+  const adding = list.length - 1;
+  const localIndex = locals.findIndex((drive) => panel.path.startsWith(`${drive.letter}:`));
+  // A legmélyebb csatolási pont az, amin most állunk; a lista útvonal szerint rendezett.
+  const selected = localIndex >= 0 ? drives.length + localIndex : Math.max(0, drives.findLastIndex((drive) => isInside(panel.path, drive.path)));
+  const result = await ask({
+    title: " Drive letter ",
+    text: [`Choose ${name} drive:`],
+    bright: name,
+    list,
+    selected,
+    keys: ["Delete", "Insert", "+"],
+    centerX: Math.floor(screen.cols * (side ? 0.75 : 0.25)),
+  });
+  if (!result) return;
+  const index = result.button;
+  const chosenLocal = index >= drives.length && index < adding ? locals[index - drives.length] : null;
+
+  if (result.key === "Delete") {
+    if (!chosenLocal) return chooseDrive(side);
+    const answer = await ask({
+      title: " Local folder ", buttons: ["Remove", "Cancel"],
+      text: [`Remove ${chosenLocal.letter}: (${shorten(chosenLocal.name, 40)}) from the drive list?`, "The folder itself stays untouched."],
+    });
+    if (answer?.button === 0) {
+      try {
+        await removeLocalDrive(chosenLocal.letter);
+      } catch (error) {
+        return showError("Can't remove the local folder", messageOf(error));
+      }
+      for (const other of panels) if (other.path.startsWith(`${chosenLocal.letter}:`)) await open(other, "/");
+    }
+    return chooseDrive(side);
+  }
+
+  let path;
+  if (result.key === "Insert" || result.key === "+" || index === adding) {
+    let added;
+    try {
+      added = await addLocalDrive();
+    } catch (error) {
+      return showError("Can't add a local folder", messageOf(error));
+    }
+    if (!added) return; // a mappaválasztót bezárták
+    path = `${added.letter}:/`;
+  } else {
+    path = chosenLocal ? `${chosenLocal.letter}:/` : drives[index].path;
+  }
+  if (await open(panel, path)) {
+    panel.kind = "files";
+    showPanel(panel);
+    saveState();
+  }
+}
+
+// Ha a böngésző újra engedélyt kér egy helyi mappához (pl. újratöltés után), előbb mi kérdezünk:
+// a válasz billentyűje után már megnyílhat a böngésző engedélyablaka.
+localHooks.askPermission = async (drive) => {
+  const answer = await ask({
+    title: " Local folder ", buttons: ["Allow", "Cancel"],
+    text: ["The browser asks again for your permission", `to use ${drive.letter}: (${shorten(drive.name, 40)}).`],
+  });
+  return answer?.button === 0;
+};
+
+/** Alt+F10: mappaválasztó fa; a választott mappa az aktív panelbe kerül. */
+async function chooseDirectory() {
+  const panel = activePanel();
+  const tree = new DirTree(state.showHidden);
+  try {
+    await tree.show(panel.path);
+  } catch (error) {
+    return showError("Can't read the directory tree", messageOf(error));
+  }
+  const path = await new Promise((resolve) => {
+    overlay = new TreeDialog(tree, (chosen) => {
+      overlay = null;
+      resolve(chosen);
+    });
+    screen.invalidate();
+  });
+  if (!path) return;
+  if (panel.kind !== "files") panel.kind = "files";
+  showPanel(panel);
+  await open(panel, path);
+}
+
+/** A Tree panelen mozogva a másik panel követi. @param {Panel} panel */
+function followTree(panel) {
+  clearTimeout(treeTimer);
+  if (!state.autoTree || !panel.tree) return;
+  const path = panel.tree.path;
+  treeTimer = setTimeout(() => {
+    const other = otherPanel(panel);
+    if (other.path !== path) {
+      other.kind = other.kind === "tree" ? "files" : other.kind;
+      open(other, path);
+    }
+  }, TREE_FOLLOW_MS);
+}
+
+// ------------------------------------------------------------------ Fájlműveletek
+
+/** Az aktív fájlpanel és a művelet tételei. */
+function operation() {
+  const panel = activePanel();
+  const items = panel.visible && panel.kind === "files" ? panel.operands : [];
+  const names = new Set(items.map((item) => item.fullName));
+  return { panel, items, names, marks: items.some((item) => item.selected) ? names : new Set() };
+}
+
+/**
+ * Újraolvassa mindkét panelt. @param {Panel} panel @param {string | undefined} select
+ * @param {Set<string>} [marks] megszakítás után ezek maradjanak kijelölve @param {string} [otherPath]
+ */
+async function refresh(panel, select, marks, otherPath) {
+  const other = otherPanel(panel);
+  await Promise.all([open(panel, panel.path, select), otherPath ? open(other, otherPath) : reread(other)]);
+  if (marks) panel.restoreSelection(marks);
+  quick.file = "";
+  screen.invalidate();
+}
+
+/** A kurzor új helye, ha ezek eltűnnek: a következő megmaradó fájl, ha nincs, az előző. @param {Panel} panel @param {Set<string>} names */
+function survivor(panel, names) {
+  const stays = (/** @type {Item} */ item) => !names.has(item.fullName);
+  return (panel.items.slice(panel.current).find(stays) ?? panel.items.slice(0, panel.current).findLast(stays))?.fullName;
+}
+
+async function copy() {
+  const { panel, items, marks } = operation();
+  if (!items.length) return;
+  const result = await copyOrMove(ui, "copy", panel.path, items, otherPanel(panel).path);
+  if (result) await refresh(panel, panel.currentItem?.fullName, result.done ? undefined : marks);
+}
+
+/** F6; Ctrl+F6-ra csak a kurzor alatti fájl, a saját nevét felkínálva. @param {boolean} [rename] */
+async function move(rename = false) {
+  const { panel, items: operands, names, marks } = operation();
+  const current = panel.currentItem;
+  const items = rename && operands.length && current && current.fullName !== ".." ? [current] : rename ? [] : operands;
+  if (!items.length) return;
+  const other = otherPanel(panel);
+  const result = await copyOrMove(ui, "move", panel.path, items, rename ? items[0].fullName : other.path);
+  if (!result) return;
+
+  // Ha helyben kapott új nevet, a kurzor vele megy.
+  const { done, entries: [first] } = result;
+  const renamed = items.length === 1 && first.to === joinPath(panel.path, baseName(first.to ?? ""));
+  const select = !done ? current?.fullName : renamed ? baseName(first.to ?? "") : survivor(panel, rename ? new Set([items[0].fullName]) : names);
+  // Ha a másik panel az áthelyezett mappában állt, kövesse.
+  const around = done ? result.entries.find((entry) => entry.dir && entry.to && isInside(other.path, entry.from)) : undefined;
+  await refresh(panel, select, done ? undefined : marks, around && around.to + other.path.slice(around.from.length));
+}
+
+async function remove() {
+  const { panel, items, names, marks } = operation();
+  if (!items.length) return;
+  const select = survivor(panel, names);
+  const current = panel.currentItem;
+  const result = await deleteItems(ui, panel.path, items);
+  if (result !== null) await refresh(panel, result ? select : current?.fullName, result ? undefined : marks);
+}
+
+async function createDirectory() {
+  const panel = activePanel();
+  if (panel.kind !== "files") return;
+  const path = await makeDirectory(ui, panel.path);
+  if (!path) return;
+  const base = prefixOf(panel.path);
+  const name = path.startsWith(base) ? path.slice(base.length).split("/")[0] : panel.currentItem?.fullName;
+  await refresh(panel, name);
+}
+
+/** Ctrl+A: jogok és módosítási idő. */
+async function attributes() {
+  const { panel, items, marks } = operation();
+  if (!items.length) return;
+  if (isLocal(panel.path)) return showError("Attributes can't be changed on a local drive");
+  const first = items[0];
+  const pad = (/** @type {number} */ n) => String(n).padStart(2, "0");
+  const date = `${first.date.getFullYear()}-${pad(first.date.getMonth() + 1)}-${pad(first.date.getDate())}`;
+  const time = `${pad(first.date.getHours())}:${pad(first.date.getMinutes())}:${pad(first.date.getSeconds())}`;
+  const bit = (/** @type {number} */ mask) => (first.mode & mask) !== 0;
+  /** @param {string} who @param {number} shift @returns {import("./form.js").Field[]} */
+  const row = (who, shift) => [
+    { type: "label", text: who.padEnd(8) },
+    { type: "check", name: `r${shift}`, text: "Read", value: bit(4 << shift) },
+    { type: "check", name: `w${shift}`, text: "Write", value: bit(2 << shift) },
+    { type: "check", name: `x${shift}`, text: items.length === 1 && first.dir ? "Enter" : "Execute", value: bit(1 << shift) },
+  ];
+  const what = items.length === 1 ? shorten(first.fullName, 50) : `${items.length} files`;
+  const result = await askForm({
+    title: " Attributes ",
+    rows: [
+      [{ type: "label", text: `Change the attributes of ${what}` }],
+      [{ type: "label", text: "─" }],
+      row("Owner", 6), row("Group", 3), row("Others", 0),
+      [{ type: "label", text: "─" }],
+      [{ type: "label", text: "Date" }, { type: "input", name: "date", value: date, width: 10 },
+        { type: "label", text: "Time" }, { type: "input", name: "time", value: time, width: 8 }],
+      [{ type: "label", text: "─" }],
+      [{ type: "button", text: "[ Set ]", id: "set" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
+    ],
+  });
+  if (!result || result.id === "cancel") return;
+  let set = 0;
+  for (const shift of [6, 3, 0]) for (const [letter, value] of [["r", 4], ["w", 2], ["x", 1]]) {
+    if (result.values[`${letter}${shift}`]) set |= Number(value) << shift;
+  }
+  let stamp = "";
+  if (result.values.date !== date || result.values.time !== time) {
+    const parsed = new Date(`${result.values.date}T${result.values.time}`);
+    if (Number.isNaN(parsed.getTime())) return showError("Can't set the attributes.", "Illegal date or time.");
+    stamp = String(Math.floor(parsed.getTime() / 1000));
+  }
+  try {
+    const { errors } = await call({
+      action: "attributes", path: panel.path, data: JSON.stringify(items.map((item) => item.fullName)),
+      set, clear: 0o777 & ~set, time: stamp,
+    });
+    if (errors.length) await showError("Can't set attributes", ...errors.slice(0, 8));
+  } catch (error) {
+    await showError("Can't set attributes", messageOf(error));
+  }
+  await refresh(panel, panel.currentItem?.fullName, marks);
+}
+
+/**
+ * Alt+F6: a mappák teljes mérete a méretoszlopba. A kijelölt mappák, ha nincs, az összes.
+ * @param {Panel} panel @param {Item[]} dirs @param {boolean} visible ablakkal, megszakíthatóan
+ */
+async function measureDirectories(panel, dirs, visible) {
+  if (!dirs.length) return;
+  sizeRequests.get(panel)?.abort();
+  const controller = new AbortController();
+  sizeRequests.set(panel, controller);
+  const path = panel.path;
+  const window = visible ? new Dialog({ title: " Directory sizes ", text: ["Scanning the directory", "", ""], minWidth: 64 }, () => controller.abort()) : null;
+  if (window) ui.progress(window);
+  try {
+    const data = JSON.stringify(dirs.map((item) => joinPath(path, item.fullName)));
+    for await (const message of stream({ action: "sizes", data }, controller.signal)) {
+      if (window && message.at !== undefined) {
+        window.text = ["Scanning the directory", shorten(joinPath(path, dirs[message.at].fullName), 64), `${groupDigits(message.bytes ?? 0)} bytes`];
+        screen.invalidate();
+      }
+      const { sizes } = message;
+      if (sizes && panel.path === path) {
+        panel.setSizes(new Map(dirs.map((item, i) => [item.fullName, sizes[i].bytes])));
+        screen.invalidate();
+      }
+    }
+  } catch (error) {
+    if (visible && !controller.signal.aborted) showError("Can't count the directory sizes", messageOf(error));
+  } finally {
+    if (window) ui.progress(null);
+  }
+}
+
+function directorySizes() {
+  const panel = activePanel();
+  if (!panel.visible || panel.kind !== "files") return;
+  const selected = panel.items.filter((item) => item.dir && item.selected);
+  void measureDirectories(panel, selected.length ? selected : panel.items.filter((item) => item.dir && item.fullName !== ".."), true);
+}
+
+/** Ctrl+C: mindkét panelen kijelöli, ami a másikból hiányzik, vagy újabb. */
+function compareDirectories() {
+  const [left, right] = panels;
+  if (!left.visible || !right.visible || left.kind !== "files" || right.kind !== "files") {
+    return showError("Both panels must show directories to compare them");
+  }
+  let differences = 0;
+  for (const [panel, other] of [[left, right], [right, left]]) {
+    const files = new Map(other.items.filter((item) => !item.dir).map((item) => [item.fullName, item]));
+    for (const item of panel.items) {
+      if (item.dir) continue;
+      const pair = files.get(item.fullName);
+      item.selected = !pair || item.date.getTime() > pair.date.getTime() || (item.date.getTime() === pair.date.getTime() && item.size !== pair.size);
+      if (item.selected) differences++;
+    }
+    panel.restoreSelection(new Set());
+  }
+  if (!differences) ask({ title: " Compare ", text: ["The directories are identical"], buttons: [" Ok "] });
+}
+
+// ------------------------------------------------------------------ Kereső
+
+/** Alt+F7: a keresés feltételei, aztán a találatok ablaka. */
+async function findFile() {
+  const panel = activePanel();
+  const result = await askForm({
+    title: " Find File ", colors: "config", minWidth: 60,
+    rows: [
+      [{ type: "label", text: "File name:  " }, { type: "input", name: "mask", value: findQuery.mask, width: 44 }],
+      [{ type: "label", text: "Containing: " }, { type: "input", name: "text", value: findQuery.text, width: 44 }],
+      [{ type: "label", text: `Search in:  ${shorten(panel.path, 44)}` }],
+      [{ type: "label", text: "─" }],
+      [{ type: "button", text: "[ Find ]", id: "find" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
+    ],
+  });
+  if (!result || result.id === "cancel") return;
+  findQuery = { mask: String(result.values.mask).trim() || "*.*", text: String(result.values.text) };
+  const { choice, found } = await new Promise((resolve) => {
+    overlay = new FindWindow({ path: panel.path, ...findQuery }, () => screen.invalidate(), (choice, found) => {
+      overlay = null;
+      resolve({ choice, found });
+      screen.invalidate();
+    });
+  });
+  if (choice === "new") return findFile();
+  if (choice !== "goto" || !found) return;
+  panel.kind = "files";
+  showPanel(panel);
+  await open(panel, dirName(found.path), baseName(found.path));
+}
+
+/** A gyorskereső: az első név, ami így kezdődik. @param {string} text @returns {boolean} */
+function speedSearch(text) {
+  const panel = activePanel();
+  const needle = text.toLocaleLowerCase();
+  const index = panel.items.findIndex((item) => item.fullName.toLocaleLowerCase().startsWith(needle));
+  if (index < 0) return false;
+  panel.move(index - panel.current);
+  return true;
+}
+
+// ------------------------------------------------------------------ Nézőke
+
+/** @param {string} path */
+function createViewer(path) {
+  return new Viewer(path, () => screen.invalidate(), (error) => void showError("Can't read the file", path, error.message));
+}
+
+async function view() {
+  const panel = activePanel();
+  const item = panel.currentItem;
+  if (!panel.visible || !item || item.dir) return;
+  await openViewer(joinPath(panel.path, item.fullName));
+}
+
+/** @param {string} path */
+async function openViewer(path) {
+  const next = createViewer(path);
+  try {
+    await next.open();
+    viewer = next;
+  } catch (error) {
+    showError("Can't open the file", path, messageOf(error));
+  }
+  screen.invalidate();
+}
+
+/** F7 és Shift+F7 a nézőkében. @param {boolean} next */
+async function search(next) {
+  const target = viewer;
+  if (!target) return;
+  if (!next || !searchText) {
+    const result = await ask({ title: " View ", text: ["Search for the string".padEnd(64)], input: { value: searchText, width: 64 } });
+    if (!result?.value) return;
+    searchText = result.value;
+  }
+  try {
+    if (!(await target.search(searchText, next))) {
+      ask({ title: " View ", text: ["Could not find the string", `"${searchText}"`], buttons: [" Ok "], error: true });
+    }
+  } catch (error) {
+    showError("Can't read the file", messageOf(error));
+  }
+}
+
+/** @type {Record<string, (() => void) | undefined>} */
+const viewerActions = {
+  "Escape": () => { viewer = null; },
+  "F3": () => { viewer = null; },
+  "F10": () => { viewer = null; },
+  "F2": () => viewer?.toggleWrap(),
+  "F4": () => viewer?.toggleHex(),
+  "Enter": () => viewer?.toggleHex(),
+  "F7": () => void search(false),
+  "Shift+F7": () => void search(true),
+  "F1": () => void showHelp(),
+};
+
+/** A gyorsnézet követi a másik panel kurzorát; kis késéssel, hogy lapozáskor ne töltsön be mindent. */
+function updateQuickView() {
+  const panel = panels.find((candidate) => candidate.visible && candidate.kind === "view");
+  const source = panel && otherPanel(panel);
+  const item = source?.kind === "files" ? source.currentItem : undefined;
+  const file = source && item ? joinPath(source.path, item.fullName) + (item.dir ? "/" : "") : "";
+  if (file === quick.file) return;
+  clearTimeout(quick.timer);
+  quick.controller?.abort();
+  if (quick.url) URL.revokeObjectURL(quick.url);
+  quick = { viewer: null, error: "", summary: null, image: null, file, timer: 0, controller: null, url: "" };
+  if (!file || !item) return;
+  const request = quick;
+  const controller = new AbortController();
+  request.controller = controller;
+  quick.timer = setTimeout(async () => {
+    try {
+      if (item.dir) await quickSummary(request, file.slice(0, -1), controller.signal);
+      else if (IMAGE.test(item.fullName)) await quickImage(request, file, controller.signal);
+      else {
+        const next = createViewer(file);
+        await next.open();
+        request.viewer = next;
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) request.error = messageOf(error);
+    }
+    screen.invalidate();
+  }, QUICK_VIEW_MS);
+}
+
+/** @param {typeof quick} request @param {string} path @param {AbortSignal} signal */
+async function quickSummary(request, path, signal) {
+  if (baseName(path) === "..") return;
+  request.summary = { files: 0, dirs: 0, bytes: 0, denied: 0, done: false };
+  for await (const message of stream({ action: "sizes", data: JSON.stringify([path]) }, signal)) {
+    const counts = message.sizes?.[0] ?? message;
+    if (counts.files !== undefined) {
+      request.summary = { files: counts.files, dirs: counts.dirs ?? 0, bytes: counts.bytes ?? 0, denied: counts.denied ?? 0, done: Boolean(message.sizes) };
+    }
+    screen.invalidate();
+  }
+}
+
+/** @param {typeof quick} request @param {string} path @param {AbortSignal} signal */
+async function quickImage(request, path, signal) {
+  const blob = await loadImage(path, signal);
+  const url = URL.createObjectURL(blob);
+  const image = new Image();
+  image.src = url;
+  try {
+    await image.decode();
+  } catch {
+    URL.revokeObjectURL(url);
+    throw new Error("The image can't be displayed");
+  }
+  if (signal.aborted) return URL.revokeObjectURL(url);
+  request.url = url;
+  request.image = { width: image.naturalWidth, height: image.naturalHeight };
+  picture.src = url;
+}
+
+/**
+ * A kép a Quick view panel belsejében: ha nagyobb, arányosan kicsinyítve, ha kisebb, eredeti méretben középen.
+ * @param {number} panelHeight
+ */
+function placePicture(panelHeight) {
+  const index = panels.findIndex((panel) => panel.visible && panel.kind === "view");
+  const covered = dialog || overlay || progress || menu.active || viewer || editor || saver.active || quitted || (running?.visible ?? false);
+  if (index < 0 || !quick.image || !quick.url || covered) {
+    picture.hidden = true;
+    return;
+  }
+  const width = screen.cols / 2;
+  const box = screen.cellBox(index * width + 1, 1, width - 2, panelHeight - 4);
+  const scale = Math.min(1, box.width / quick.image.width, box.height / quick.image.height);
+  const shownWidth = quick.image.width * scale;
+  const shownHeight = quick.image.height * scale;
+  Object.assign(picture.style, {
+    left: `${box.left + (box.width - shownWidth) / 2}px`, top: `${box.top + (box.height - shownHeight) / 2}px`,
+    width: `${shownWidth}px`, height: `${shownHeight}px`,
+  });
+  picture.hidden = false;
+}
+
+function nextMode() {
+  state.mode = (state.mode + 1) % MODES.length;
+  screen.setMode(...MODES[state.mode]);
+}
+
+// ------------------------------------------------------------------ Szerkesztő
+
+/** F4. @param {string} path @param {{ create?: boolean, template?: string }} [options] */
+async function openEditor(path, { create = false, template = "" } = {}) {
+  const next = new Editor(path, { ask });
+  try {
+    await next.open(create);
+  } catch (error) {
+    const message = messageOf(error);
+    if (message === "The file is too large") {
+      const answer = await ask({ title: " Edit ", error: true, buttons: ["View", "Cancel"], text: ["The file", shorten(path, 64), "is too large for Edit."] });
+      if (answer?.button === 0) await openViewer(path);
+    } else showError("Can't open the file", path, message);
+    return;
+  }
+  if (template && next.lines.length === 1 && next.lines[0] === "") {
+    next.insert(template);
+    next.key("Ctrl+Home");
+  }
+  editor = next;
+  screen.invalidate();
+}
+
+function edit() {
+  const panel = activePanel();
+  const item = panel.currentItem;
+  if (!panel.visible || !item || item.dir) return;
+  void openEditor(joinPath(panel.path, item.fullName));
+}
+
+/** Shift+F4: új vagy megnevezett fájl szerkesztése. */
+async function editNamed() {
+  const panel = activePanel();
+  const result = await ask({ title: " Edit ", text: ["Edit the file:".padEnd(64)], input: { value: panel.currentItem?.dir === false ? panel.currentItem.fullName : "", width: 64 } });
+  if (!result?.value.trim()) return;
+  const name = result.value.trim();
+  await openEditor(resolvePath(panel.path, name), { create: true });
+}
+
+/** @param {boolean} [saveFirst] Shift+F10 */
+async function closeEditor(saveFirst = false) {
+  const target = editor;
+  if (!target) return;
+  if (saveFirst && !(await target.save())) return;
+  if (!saveFirst && target.modified) {
+    const answer = await ask({ title: " Edit ", buttons: ["Save", "Don't save", "Continue editing"], text: ["You've made changes since the last save."] });
+    if (!answer || answer.button === 2) return;
+    if (answer.button === 0 && !(await target.save())) return;
+  }
+  editor = null;
+  await refresh(activePanel(), activePanel().currentItem?.fullName);
+}
+
+async function saveEditorAs() {
+  const target = editor;
+  if (!target) return;
+  const result = await ask({ title: " Edit ", text: ["Save this file as".padEnd(64)], input: { value: target.path, width: 64 } });
+  if (!result?.value.trim()) return;
+  const name = result.value.trim();
+  await target.save(resolvePath(activePanel().path, name));
+}
+
+/** @param {boolean} next */
+async function editorSearch(next) {
+  const target = editor;
+  if (!target) return;
+  if (!next || !target.search.text) {
+    const result = await ask({ title: " Edit ", text: ["Search for the string".padEnd(64)], input: { value: target.search.text || target.selectedText, width: 64 } });
+    if (!result?.value) return;
+    target.search.text = result.value;
+  }
+  if (!target.find(target.search.text)) {
+    ask({ title: " Edit ", text: ["Could not find the string", `"${target.search.text}"`], buttons: [" Ok "], error: true });
+  }
+}
+
+/** Ctrl+H: csere, találatonként rákérdezve. */
+async function editorReplace() {
+  const target = editor;
+  if (!target) return;
+  const form = await askForm({
+    title: " Replace ", minWidth: 60,
+    rows: [
+      [{ type: "label", text: "Search for: " }, { type: "input", name: "text", value: target.search.text || target.selectedText, width: 44 }],
+      [{ type: "label", text: "Replace with:" }, { type: "input", name: "replace", value: target.search.replace, width: 44 }],
+      [{ type: "label", text: "─" }],
+      [{ type: "button", text: "[ Replace ]", id: "replace" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
+    ],
+  });
+  if (!form || form.id === "cancel" || !form.values.text) return;
+  target.search = { text: String(form.values.text), replace: String(form.values.replace) };
+  let count = 0;
+  let all = false;
+  while (target.find(target.search.text)) {
+    if (!all) {
+      screen.invalidate();
+      const answer = await ask({ title: " Replace ", buttons: ["Replace", "All", "Skip", "Cancel"], text: ["Replace this occurrence?"] });
+      if (!answer || answer.button === 3) break;
+      if (answer.button === 2) continue;
+      all = answer.button === 1;
+    }
+    target.replaceSelection(target.search.replace);
+    count++;
+    if (count > 100000) break;
+  }
+  if (all || !count) ask({ title: " Replace ", text: [count ? `${count} occurrence${count === 1 ? "" : "s"} replaced` : "Could not find the string"], buttons: [" Ok "], error: !count });
+}
+
+/** @type {Record<string, (() => void) | undefined>} */
+const editorActions = {
+  "F2": () => void editor?.save(),
+  "Ctrl+s": () => void editor?.save(),
+  "Shift+F2": () => void saveEditorAs(),
+  "F7": () => void editorSearch(false),
+  "Ctrl+f": () => void editorSearch(false),
+  "Shift+F7": () => void editorSearch(true),
+  "Ctrl+h": () => void editorReplace(),
+  "Escape": () => void closeEditor(),
+  "F10": () => void closeEditor(),
+  "Shift+F10": () => void closeEditor(true),
+  "F1": () => void showHelp(),
+};
+
+// ------------------------------------------------------------------ Parancsok
+
+/** @param {string} text */
+const quote = (text) => (/^[\p{L}\p{N}._/+:@%,-]+$/u.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
+
+/** A menü- és kiterjesztésfájl változói (VC: !.! ! !\ !@ !!). @param {string} command @param {Panel} panel */
+function substitute(command, panel) {
+  const item = panel.currentItem;
+  const name = item?.fullName ?? "";
+  const plain = item && !item.dir && item.ext ? item.name : name;
+  return command.replace(/!(\.!|\\|@|!|:)?/g, (_, token) => {
+    if (token === ".!") return quote(name);
+    if (token === "\\") return quote(panel.path);
+    if (token === "@") return panel.operands.map((operand) => quote(operand.fullName)).join(" ");
+    if (token === "!") return "!";
+    if (token === ":") return "";
+    return quote(plain);
+  });
+}
+
+/** @param {string} command */
+function runCommand(command) {
+  commandLine.text = command;
+  void execute();
+}
+
+async function execute() {
+  const panel = activePanel();
+  const { path } = panel;
+  if (isLocal(path)) {
+    showError("Commands run on the server.", "Change to a server drive (Alt+F1) to run them.");
+    return;
+  }
+  const command = commandLine.take();
+  /** @type {Job} */
+  const job = { pid: 0, stops: 0, visible: false };
+  running = job;
+  const timer = setTimeout(() => {
+    job.visible = true;
+    screen.invalidate();
+  }, SHOW_OUTPUT_MS);
+
+  terminal.cols = screen.cols;
+  terminal.rows = screen.rows;
+  terminal.reset();
+  terminal.write(`${path}>${command}\r\n`);
+  terminal.running = true;
+  let cwd = "";
+  try {
+    for await (const message of stream({ action: "run", path, command, cols: screen.cols, rows: screen.rows })) {
+      if (message.pid) job.pid = message.pid;
+      if (message.out) {
+        terminal.writeBytes(Uint8Array.from(atob(message.out), (char) => char.charCodeAt(0)));
+        screen.invalidate();
+      }
+      cwd = message.cwd || cwd;
+    }
+  } catch (error) {
+    showError("Can't run the command", messageOf(error));
+  } finally {
+    clearTimeout(timer);
+    running = null;
+    terminal.running = false;
+    screen.invalidate();
+  }
+  // A parancs bármelyik mappát megváltoztathatta, a cd pedig át is léphetett máshová.
+  if (cwd && cwd !== path) open(panel, cwd);
+  else reread(panel);
+  reread(otherPanel(panel));
+  if (state.autoMenus) void userMenu();
+}
+
+/** Ctrl+C: először szépen, másodszorra erővel. */
+function stop() {
+  if (!running?.pid) return;
+  call({ action: "stop", pid: running.pid, force: running.stops++ ? 1 : 0 }).catch((error) =>
+    showError("Can't stop the command", error.message));
+}
+
+/** A kurzor alatti fájl neve a parancssorba, ha kell, idézőjelek közt. */
+function insertFileName() {
+  const name = activePanel().visible && activePanel().currentItem?.fullName;
+  if (name) commandLine.insert(quote(name) + " ");
+}
+
+/** Alt+F8: a korábbi parancsok; a választott a parancssorba kerül. */
+async function history() {
+  const commands = commandLine.history.slice(-Math.max(5, screen.rows - 12));
+  if (!commands.length) return ask({ title: " History ", text: ["The history is empty"], buttons: [" Ok "] });
+  const result = await ask({ title: " History ", text: [], list: commands.map((command) => shorten(command, 70)), selected: commands.length - 1, minWidth: 50 });
+  if (result) commandLine.text = commands[result.button];
+}
+
+/** Alt+F5: a szerver memóriája és terhelése. */
+async function memoryInfo() {
+  let info;
+  try {
+    info = await call({ action: "memory" });
+  } catch (error) {
+    return showError("Can't read the memory information", messageOf(error));
+  }
+  const m = info.memory;
+  const line = (/** @type {string} */ label, /** @type {number} */ bytes) => `${label.padEnd(18)}${groupDigits(bytes).padStart(16)}  ${humanSize(bytes).padStart(5)}`;
+  const days = Math.floor(info.uptime / 86400);
+  const uptime = `${days ? `${days} day${days === 1 ? "" : "s"}, ` : ""}${Math.floor((info.uptime % 86400) / 3600)}:${String(Math.floor((info.uptime % 3600) / 60)).padStart(2, "0")}`;
+  await ask({
+    title: " Memory Info ", buttons: [" Ok "],
+    text: [
+      `${info.host}, running as ${info.user}`, "",
+      line("Total memory", m.MemTotal), line("Free", m.MemFree), line("Available", m.MemAvailable),
+      line("Buffers and cache", (m.Buffers ?? 0) + (m.Cached ?? 0)), line("Swap total", m.SwapTotal), line("Swap free", m.SwapFree), "",
+      `${"Processors".padEnd(18)}${String(info.cpus).padStart(16)}       `,
+      `${"Processes".padEnd(18)}${String(info.processes).padStart(16)}       `,
+      `${"Load average".padEnd(18)}${info.load.join(" ").padStart(16)}       `,
+      `${"Up for".padEnd(18)}${uptime.padStart(16)}       `,
+    ],
+  });
+}
+
+// ------------------------------------------------------------------ Felhasználói menü, kiterjesztések
+
+/** @param {string} name */
+async function readConfigFile(name) {
+  if (!configDir) return null;
+  try {
+    const { data } = await loadFile(`${configDir}/${name}`);
+    return new TextDecoder().decode(data);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A VC menüfájl-formátuma: "K: Felirat", alatta behúzva a parancsok; a ' kezdetű sor megjegyzés.
+ * @param {string} text @returns {{ key: string, label: string, commands: string[] }[]}
+ */
+function parseMenu(text) {
+  /** @type {{ key: string, label: string, commands: string[] }[]} */
+  const entries = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim() || line.startsWith("'")) continue;
+    const head = /^(\S+):\s*(.*)$/.exec(line);
+    if (head && !/^\s/.test(line)) entries.push({ key: head[1], label: head[2], commands: [] });
+    else entries[entries.length - 1]?.commands.push(line.trim());
+  }
+  return entries;
+}
+
+/** F2. */
+async function userMenu() {
+  const text = await readConfigFile("vc.mnu");
+  if (text === null) {
+    const answer = await ask({ title: " User Menu ", text: ["Could not find the menu file"], buttons: ["Create it", "Cancel"], error: true });
+    if (answer?.button === 0) await editConfigFile("vc.mnu", MENU_TEMPLATE);
+    return;
+  }
+  const entries = parseMenu(text).filter((entry) => entry.commands.length);
+  if (!entries.length) return ask({ title: " User Menu ", text: ["The menu file is empty"], buttons: [" Ok "] });
+  const result = await ask({ title: " User Menu ", text: [], list: entries.map((entry) => `${entry.key.padEnd(3)} ${entry.label}`), minWidth: 40 });
+  if (result) runCommand(entries[result.button].commands.map((command) => substitute(command, activePanel())).join("\n"));
+}
+
+/** @param {Item} item @returns {Promise<string>} a kiterjesztéshez tartozó parancs, vagy "" */
+async function extensionCommand(item) {
+  if (!item.ext) return "";
+  const text = await readConfigFile("vc.ext");
+  if (!text) return "";
+  const ext = item.ext.toLowerCase();
+  const entry = parseMenu(text).find((candidate) => candidate.key.toLowerCase().split(/[,;]/).includes(ext) || candidate.key === "*");
+  if (!entry) return "";
+  return [entry.label, ...entry.commands].filter(Boolean).join("\n");
+}
+
+/** @param {string} name @param {string} template */
+async function editConfigFile(name, template) {
+  if (!configDir) return showError("The Commander's directory is not available on the server");
+  await openEditor(`${configDir}/${name}`, { create: true, template });
+}
+
+// ------------------------------------------------------------------ Beállítások
+
+async function configuration() {
+  const result = await askForm({
+    title: " Configuration ", colors: "config",
+    rows: [
+      [{ type: "label", text: "Screen blank delay", bright: true }],
+      BLANK_DELAYS.map((minutes) => /** @type {import("./form.js").Field} */ ({
+        type: "radio", name: "blank", text: minutes ? `${minutes} min` : "Off", value: String(minutes), checked: state.blank === minutes,
+      })),
+      [{ type: "label", text: "─" }],
+      [{ type: "label", text: "Panel options", bright: true }],
+      [{ type: "check", name: "showHidden", text: "Show hidden files", value: state.showHidden },
+        { type: "check", name: "insertDown", text: "Insert moves down", value: state.insertDown }],
+      [{ type: "check", name: "autoTree", text: "Auto change directory", value: state.autoTree },
+        { type: "check", name: "autoSizes", text: "auto Directory sizes", value: state.autoSizes }],
+      [{ type: "label", text: "─" }],
+      [{ type: "label", text: "Screen options", bright: true }],
+      [{ type: "check", name: "keyBar", text: "Key bar", value: state.keyBar },
+        { type: "check", name: "miniStatus", text: "miNi status", value: state.miniStatus },
+        { type: "check", name: "clock", text: "cLock", value: state.clock }],
+      [{ type: "check", name: "pathPrompt", text: "Path prompt", value: state.pathPrompt },
+        { type: "check", name: "fullScreen", text: "Full screen", value: state.fullScreen },
+        { type: "check", name: "autoMenus", text: "Auto menus", value: state.autoMenus }],
+      [{ type: "label", text: "─" }],
+      [{ type: "button", text: "[ Save ]", id: "save" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
+    ],
+  });
+  if (!result || result.id === "cancel") return;
+  const { values } = result;
+  for (const key of ["showHidden", "insertDown", "autoTree", "autoSizes", "keyBar", "miniStatus", "clock", "pathPrompt", "fullScreen", "autoMenus"]) {
+    /** @type {Record<string, unknown>} */ (state)[key] = values[key] === true;
+  }
+  state.blank = Number(values.blank ?? state.blank);
+  applySettings();
+}
+
+function applySettings() {
+  saver.minutes = state.blank;
+  saver.activity();
+  for (const panel of panels) {
+    if (panel.showHidden !== state.showHidden) {
+      panel.showHidden = state.showHidden;
+      panel.refilter();
+    }
+  }
+  saveState();
+  screen.invalidate();
+}
+
+/** Shift+F9: a beállítások a szerverre is, hogy másik böngészőben is meglegyenek. */
+async function saveSetup() {
+  if (!configDir) return;
+  saveState();
+  try {
+    await saveFile(`${configDir}/setup.json`, new TextEncoder().encode(localStorage.getItem(STORAGE_KEY) ?? "{}"), "", "", true);
+  } catch (error) {
+    showError("Can't save the setup", messageOf(error));
+  }
+}
+
+/** F10. */
+async function quit() {
+  const answer = await ask({ title: " The Commander ", text: ["Do you want to quit the Commander?"], buttons: ["Yes", "No"] });
+  if (answer?.button !== 0) return;
+  quitted = true;
+  terminal.cols = screen.cols;
+  terminal.rows = screen.rows;
+  terminal.write("\r\nThe Commander has finished. Press any key to start it again.\r\n");
+}
+
+async function showHelp() {
+  await new Promise((resolve) => {
+    overlay = new Help(() => {
+      overlay = null;
+      resolve(null);
+    });
+    screen.invalidate();
+  });
+}
+
+// ------------------------------------------------------------------ Menü
+
+/** A VC 4.05 menüi; aminek nincs akciója, az itt nem értelmezhető, és kikapcsoltként látszik. @returns {import("./menu.js").MenuColumn[]} */
+function buildMenu() {
+  /** @param {string} label @param {number} [pad] @param {string} [key] */
+  const text = (label, pad = 0, key = "") => label + " ".repeat(pad) + key;
+  const filesActive = activePanel().visible && activePanel().kind === "files";
+  const onFiles = (/** @type {() => void} */ action) => (filesActive ? action : undefined);
+  /** @param {keyof typeof state} key */
+  const toggle = (key) => () => {
+    /** @type {Record<string, unknown>} */ (state)[key] = !state[key];
+    applySettings();
+  };
+
+  const side = (/** @type {Panel} */ panel, /** @type {number} */ n) => {
+    const files = panel.visible && panel.kind === "files";
+    const sortItem = (/** @type {string} */ label, /** @type {Sort} */ sort) =>
+      ({ text: label, checked: files && panel.sort === sort, action: () => setSort(panel, sort) });
+    return [
+      { text: " Brief", checked: files && panel.brief, action: () => setView(panel, true) },
+      { text: " Full", checked: files && !panel.brief, action: () => setView(panel, false) },
+      { text: " Info", checked: panel.visible && panel.kind === "info", action: () => setInfo(panel) },
+      { text: " Tree", checked: panel.visible && panel.kind === "tree", action: () => void setTree(panel) },
+      { text: text(" On/Off", 7, `Ctrl-F${n}`), checked: !panel.visible, action: () => togglePanel(panel) },
+      null,
+      sortItem(" Name", "name"),
+      sortItem(" eXtension", "ext"),
+      sortItem(" tiMe", "time"),
+      sortItem(" Size", "size"),
+      sortItem(" Unsorted", "unsorted"),
+      null,
+      { text: text(" Re-read", 6, "Ctrl-R"), action: () => reread(panel) },
+      { text: text(" fiLter...", 4, "Ctrl-F"), checked: panel.filter.mode !== "all", action: () => void chooseFilter(panel) },
+      { text: text(" Drive...", 5, `Alt-F${n}`), action: () => void chooseDrive(n === 1 ? 0 : 1) },
+    ];
+  };
+
+  return [
+    { title: "Left", items: side(panels[0], 1) },
+    {
+      title: "Files",
+      items: [
+        { text: text("Help", 14, "F1"), action: () => void showHelp() },
+        { text: text("User menu", 9, "F2"), action: () => void userMenu() },
+        { text: text("View", 14, "F3"), action: onFiles(view) },
+        { text: text("Edit", 14, "F4"), action: onFiles(edit) },
+        { text: text("Copy", 14, "F5"), action: onFiles(copy) },
+        { text: text("Rename or move", 4, "F6"), action: onFiles(() => void move()) },
+        { text: text("Make directory", 4, "F7"), action: onFiles(createDirectory) },
+        { text: text("Delete", 12, "F8"), action: onFiles(remove) },
+        null,
+        { text: text("file Attributes", 3, "Ctrl-A"), action: onFiles(() => void attributes()) },
+        null,
+        { text: text("select Group", 6, "Gray +"), action: onFiles(() => selectGroup("select")) },
+        { text: text("uNselect group", 4, "Gray -"), action: onFiles(() => selectGroup("unselect")) },
+        { text: text("Invert group", 6, "Gray *"), action: onFiles(() => selectGroup("invert")) },
+        { text: text("reStore selection", 1, "Ctrl-M"), action: onFiles(() => activePanel().restoreSelection()) },
+        null,
+        { text: text("Quit", 14, "F10"), action: () => void quit() },
+      ],
+    },
+    {
+      title: "Commands",
+      items: [
+        { text: text("Tree", 18, "Alt-F10"), action: () => void chooseDirectory() },
+        { text: text("Volume label", 10, "Ctrl-F4") },
+        { text: text("memory Info", 11, "Alt-F5"), action: () => void memoryInfo() },
+        { text: text("Directory sizes", 7, "Alt-F6"), action: onFiles(directorySizes) },
+        { text: text("Find file", 13, "Alt-F7"), action: () => void findFile() },
+        { text: text("History", 15, "Alt-F8"), action: () => void history() },
+        { text: text("EGA lines", 13, "Alt-F9"), action: nextMode },
+        null,
+        { text: text("Swap panels", 11, "Ctrl-U"), action: activePanel().visible ? swapPanels : undefined },
+        { text: text("Panels on/off", 9, "Ctrl-O"), action: toggleBoth },
+        { text: text("Compare directories", 3, "Ctrl-C"), action: () => void compareDirectories() },
+        null,
+        { text: "Menu file edit", action: () => void editConfigFile("vc.mnu", MENU_TEMPLATE) },
+      ],
+    },
+    {
+      title: "Options",
+      items: [
+        { text: " Configuration...", action: () => void configuration() },
+        { text: " advanced Options..." },
+        { text: " eXtension file edit...", action: () => void editConfigFile("vc.ext", EXTENSION_TEMPLATE) },
+        { text: " Viewers..." },
+        { text: " Editors..." },
+        null,
+        { text: " Auto menus", checked: state.autoMenus, action: toggle("autoMenus") },
+        { text: " Path prompt", checked: state.pathPrompt, action: toggle("pathPrompt") },
+        { text: text(" Key bar", 12, "Ctrl-B"), checked: state.keyBar, action: toggle("keyBar") },
+        { text: " Full screen", checked: state.fullScreen, action: toggle("fullScreen") },
+        { text: " auto Directory sizes", checked: state.autoSizes, action: toggle("autoSizes") },
+        { text: " miNi status", checked: state.miniStatus, action: toggle("miniStatus") },
+        { text: " cLock", checked: state.clock, action: toggle("clock") },
+        { text: " Memory allocation" },
+        null,
+        { text: text(" Save setup", 9, "Shift-F9"), action: () => void saveSetup() },
+      ],
+    },
+    { title: "Right", items: side(panels[1], 2) },
+  ];
+}
+
+function toggleKeyBar() {
+  state.keyBar = !state.keyBar;
+}
+
+// ------------------------------------------------------------------ Képernyő
+
+const promptRow = () => screen.rows - (state.keyBar ? 2 : 1);
+/** Teljes képernyőn a panelek a parancssorig érnek, különben csak a felső részig. */
+const panelHeight = () => (state.fullScreen ? promptRow() : Math.max(10, Math.ceil(promptRow() / 2) + 1));
+
+screen.onFrame = () => {
+  const width = screen.cols / 2;
+  const promptY = promptRow();
+  const height = panelHeight();
+
+  placePicture(height);
+  if (saver.active) return saver.draw(screen);
+  screen.attr(0x07);
+  screen.fill(0, 0, screen.cols, screen.rows, " ");
+  if (quitted) {
+    terminal.draw(screen, screen.rows);
+    screen.cursor(false);
+    return;
+  }
+  if (running?.visible) {
+    terminal.draw(screen, screen.rows);
+    dialog?.draw(screen);
+    screen.cursor(!dialog || dialog.hasCursor);
+    return;
+  }
+  if (editor) {
+    editor.drawStatus(screen);
+    editor.draw(screen, 0, 1, screen.cols, screen.rows - 2);
+    drawKeyBar(dialog || overlay ? KEY_LABELS.modal : modifier === "shift" ? KEY_LABELS.editShift : KEY_LABELS.edit);
+    overlay?.draw(screen);
+    dialog?.draw(screen);
+    screen.cursor(dialog ? dialog.hasCursor : overlay ? overlay.hasCursor : true);
+    return;
+  }
+  if (viewer) {
+    viewer.drawStatus(screen);
+    viewer.draw(screen, 0, 1, screen.cols, screen.rows - 2);
+    const labels = viewer.hex ? KEY_LABELS.hex : viewer.wrap ? KEY_LABELS.wrap : KEY_LABELS.unwrap;
+    drawKeyBar(dialog || overlay ? KEY_LABELS.modal : modifier === "shift" ? KEY_LABELS.viewShift : labels);
+    overlay?.draw(screen);
+    dialog?.draw(screen);
+    screen.cursor(Boolean(dialog?.hasCursor));
+    return;
+  }
+  terminal.draw(screen, promptY);
+  updateQuickView();
+  panels.forEach((panel, i) => {
+    if (!panel.visible) return;
+    panel.draw(screen, i * width, width, height, {
+      active: i === state.active, miniStatus: state.miniStatus, other: panels[1 - i], quick,
+    });
+  });
+
+  commandLine.draw(screen, promptY, state.pathPrompt ? activePanel().path : "");
+  if (state.keyBar) drawKeyBar(KEY_LABELS[dialog || overlay || progress || menu.active ? "modal" : modifier]);
+  if (speed) drawSpeedSearch(width, height);
+  if (state.clock) drawClock(screen);
+
+  if (menu.active) menu.draw(screen);
+  overlay?.draw(screen);
+  progress?.draw(screen);
+  dialog?.draw(screen);
+  screen.cursor(dialog ? dialog.hasCursor : overlay ? overlay.hasCursor : speed ? true : !progress && !menu.active);
+};
+
+/** A VC gyorskeresője: kis ablak az aktív panel alján. @param {number} width @param {number} height */
+function drawSpeedSearch(width, height) {
+  if (!speed) return;
+  const x = state.active * width + 8;
+  const y = Math.min(height - 2, screen.rows - 3);
+  screen.attr(0x70);
+  screen.printAt(x, y, `╔${"═".repeat(22)}╗`);
+  screen.printAt(x, y + 1, `║ Search: ${" ".repeat(13)}║`);
+  screen.printAt(x, y + 2, `╚${"═".repeat(22)}╝`);
+  screen.attr(0x30);
+  const shown = speed.text.slice(-12);
+  screen.printAt(x + 10, y + 1, shown.padEnd(12));
+  screen.goto(x + 10 + shown.length, y + 1);
+}
+
+/** @param {string[]} labels */
+function drawKeyBar(labels) {
+  const width = screen.cols / labels.length;
+  const y = screen.rows - 1;
+  labels.forEach((label, i) => {
+    const number = String(i + 1);
+    const last = i === labels.length - 1;
+    screen.attr(0x07);
+    screen.printAt(i * width, y, number);
+    screen.attr(0x30);
+    screen.printAt(i * width + number.length, y, label.padEnd(width - number.length - (last ? 0 : 1)));
+  });
+}
+
+screen.onDrawn = () => {
+  const { cells, ms } = screen.stats;
+  if (cells < 2) return; // a kurzorvillogás ne írja felül az utolsó érdemi mérést
+  statsBox.textContent =
+    `${screen.cols}×${screen.rows}, cella ${screen.cellW}×${screen.cellH} px\nutolsó képkocka: ${cells} cella, ${ms.toFixed(1)} ms`;
+};
+
+// Az óra kettőspontja fél másodpercenként villog.
+setInterval(() => {
+  if (state.clock && !saver.active) screen.invalidate();
+}, 500);
+
+// ------------------------------------------------------------------ Billentyűk
+
+/** Csak látható fájlpanelen fut le. @param {(panel: Panel) => void} action */
+const onPanel = (action) => () => {
+  const panel = activePanel();
+  if (panel.visible && panel.kind === "files") action(panel);
+};
+
+/** Amíg legalább egy panel látszik, azé a billentyű, különben a kimeneté és a parancssoré. @param {(panel: Panel) => void} onFiles @param {() => void} otherwise */
+const panelOr = (onFiles, otherwise) => () => {
+  if (activePanel().visible && activePanel().kind === "view") return; // azt a nézőke kezeli
+  if (panels.some((panel) => panel.visible)) onPanel(onFiles)();
+  else otherwise();
+};
+
+/** Balra-jobbra: Brief nézetben a panelé, máskor a parancssoré. @param {-1 | 1} step */
+const sideways = (step) => () => {
+  const panel = activePanel();
+  if (!panel.visible || panel.kind !== "files" || !panel.brief) commandLine.move(step);
+  else if (step < 0) panel.left();
+  else panel.right();
+};
+
+/** @type {Record<string, (() => void) | undefined>} */
+const actions = {
+  "ArrowDown": panelOr((panel) => panel.move(1), () => commandLine.recall(1)),
+  "ArrowUp": panelOr((panel) => panel.move(-1), () => commandLine.recall(-1)),
+  "ArrowLeft": sideways(-1),
+  "ArrowRight": sideways(1),
+  "PageDown": panelOr((panel) => panel.pageDown(), () => terminal.scrollBy(1 - promptRow(), promptRow())),
+  "PageUp": panelOr((panel) => panel.pageUp(), () => terminal.scrollBy(promptRow() - 1, promptRow())),
+  "Home": panelOr((panel) => panel.home(), () => commandLine.move(-Infinity)),
+  "End": panelOr((panel) => panel.end(), () => commandLine.move(Infinity)),
+  "Enter": () => (commandLine.text.trim() ? execute() : onPanel(() => void enter())()),
+  "Ctrl+Enter": insertFileName,
+  "Ctrl+PageUp": onPanel(parent),
+  "Backspace": () => commandLine.backspace(),
+  "Delete": () => commandLine.delete(),
+  "Escape": () => { commandLine.text = ""; },
+  "Ctrl+y": () => { commandLine.text = ""; },
+  "Ctrl+s": () => commandLine.move(-1),
+  "Ctrl+d": () => commandLine.move(1),
+  "Ctrl+e": () => commandLine.recall(-1),
+  "Ctrl+x": () => commandLine.recall(1),
+  "Insert": onPanel((panel) => {
+    if (state.insertDown) panel.toggleCurrent();
+    else {
+      panel.toggleCurrent();
+      panel.move(-1);
+    }
+  }),
+  "NumpadAdd": () => selectGroup("select"),
+  "NumpadSubtract": () => selectGroup("unselect"),
+  "NumpadMultiply": () => selectGroup("invert"),
+  "Ctrl+m": onPanel((panel) => panel.restoreSelection()),
+  "Ctrl+a": () => void attributes(),
+  "Ctrl+c": () => void compareDirectories(),
+  "Ctrl+f": () => { if (activePanel().visible) void chooseFilter(activePanel()); },
+  "F1": () => void showHelp(),
+  "F2": () => void userMenu(),
+  "F3": () => void view(),
+  "F4": edit,
+  "Shift+F4": () => void editNamed(),
+  "F5": () => void copy(),
+  "F6": () => void move(),
+  "Ctrl+F6": () => void move(true),
+  "F7": () => void createDirectory(),
+  "F8": () => void remove(),
+  "F10": () => void quit(),
+  "Shift+F9": () => void saveSetup(),
+  "Ctrl+q": () => toggleKind("view"),
+  "Tab": () => { if (otherPanel().visible) state.active = 1 - state.active; },
+  "F9": () => menu.open(state.active === 1 && activePanel().visible ? 4 : 0),
+  "Ctrl+F1": () => togglePanel(panels[0]),
+  "Ctrl+F2": () => togglePanel(panels[1]),
+  "Ctrl+o": toggleBoth,
+  "Ctrl+p": () => { if (activePanel().visible) togglePanel(otherPanel()); },
+  "Ctrl+u": swapPanels,
+  "Ctrl+r": () => reread(activePanel()),
+  "Ctrl+l": toggleInfo,
+  "Ctrl+b": toggleKeyBar,
+  "Alt+F1": () => void chooseDrive(0),
+  "Alt+F2": () => void chooseDrive(1),
+  "Alt+F5": () => void memoryInfo(),
+  "Alt+F6": directorySizes,
+  "Alt+F7": () => void findFile(),
+  "Alt+F8": () => void history(),
+  "Alt+F9": nextMode,
+  "Alt+F10": () => void chooseDirectory(),
+  "Shift+F1": () => { statsBox.hidden = !statsBox.hidden; },
+};
+
+/** @param {KeyboardEvent} event */
+function updateModifier(event) {
+  const now = event.altKey ? "alt" : event.ctrlKey ? "ctrl" : event.shiftKey ? "shift" : "plain";
+  if (now === modifier) return;
+  modifier = now;
+  screen.invalidate();
+}
+
+/** A billentyű neve módosítókkal, pl. "Ctrl+Shift+z", "Shift+ArrowLeft", "Alt+F7". @param {KeyboardEvent} event */
+function keyName(event) {
+  const letter = event.key.length === 1;
+  const key = event.ctrlKey && letter ? event.key.toLowerCase() : event.key;
+  const shift = event.shiftKey && (!letter || event.ctrlKey) ? "Shift+" : "";
+  return (event.ctrlKey ? "Ctrl+" : "") + (event.altKey ? "Alt+" : "") + shift + key;
+}
+
+/** Az egymás után érkező billentyűk sorban futnak, ha egy ablak lassan (a szerverre várva) dolgozza fel őket. */
+let modalQueue = Promise.resolve();
+
+addEventListener("keydown", (event) => {
+  updateModifier(event);
+  if (event.key === "Alt") event.preventDefault(); // a böngésző menüje ne vigye el a fókuszt
+  if (saver.activity() || quitted) { // az ébresztő billentyű nem csinál mást
+    event.preventDefault();
+    if (quitted && !["Alt", "Control", "Shift"].includes(event.key)) {
+      quitted = false;
+      terminal.reset();
+    }
+    screen.invalidate();
+    return;
+  }
+  if (event.metaKey || ["Alt", "Control", "Shift", "Dead"].includes(event.key)) return;
+  if (event.ctrlKey && event.shiftKey && !editor) return;
+
+  const modal = dialog ?? overlay ?? progress ?? (menu.active ? menu : null);
+  const functionKey = /^F([1-9]|10)$/.test(event.key);
+  const typed = event.getModifierState("AltGraph") || !(event.ctrlKey || event.altKey);
+  const name = keyName(event);
+  if (running && !dialog) {
+    if (event.ctrlKey && event.key.toLowerCase() === "c") stop();
+    else if (!typed && !functionKey) return;
+    event.preventDefault();
+    return;
+  }
+  if (modal) {
+    if (!typed && !functionKey) return;
+    event.preventDefault();
+    const key = event.shiftKey && event.key === "Tab" ? "Shift+Tab" : event.key;
+    const target = modal;
+    modalQueue = modalQueue.then(() => target.key(key)).catch((error) => void showError(messageOf(error))).then(() => screen.invalidate());
+    screen.invalidate();
+    return;
+  }
+  if (editor) {
+    // A vágólap a böngésző copy/cut/paste eseményein át megy, ezeket nem szabad elnyelni.
+    if (["Ctrl+c", "Ctrl+x", "Ctrl+v", "Ctrl+Insert", "Shift+Insert", "Shift+Delete"].includes(name)) return;
+    const action = editorActions[name];
+    const used = action ? (action(), true) : typed || event.ctrlKey ? editor.key(event.key.length === 1 && !event.ctrlKey ? event.key : name) : false;
+    if (used || functionKey) event.preventDefault();
+    screen.invalidate();
+    return;
+  }
+  if (viewer) {
+    const viewerName = (event.ctrlKey ? "Ctrl+" : "") + (event.shiftKey && functionKey ? "Shift+" : "") + event.key;
+    const action = viewerActions[viewerName];
+    action?.();
+    if (action || viewer?.key(viewerName) || functionKey) event.preventDefault();
+    screen.invalidate();
+    return;
+  }
+
+  // Gyorskeresés: Alt+betű kezdi, utána a sima betűk is folytatják.
+  const filesPanel = activePanel().visible && activePanel().kind === "files";
+  const char = [...event.key].length === 1 ? event.key : "";
+  if (filesPanel && char && ((event.altKey && !event.ctrlKey && !event.getModifierState("AltGraph")) || (speed && typed))) {
+    event.preventDefault();
+    const text = (speed?.text ?? "") + char;
+    if (speedSearch(text)) speed = { text };
+    else speed ??= { text: "" };
+    screen.invalidate();
+    return;
+  }
+  if (speed) {
+    if (event.key === "Backspace") {
+      event.preventDefault();
+      speed = { text: speed.text.slice(0, -1) };
+      if (speed.text) speedSearch(speed.text);
+      screen.invalidate();
+      return;
+    }
+    speed = null;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      screen.invalidate();
+      return;
+    }
+  }
+
+  // A Tree panel a saját billentyűit kezeli, és a másik panel követi.
+  const panel = activePanel();
+  if (panel.visible && panel.kind === "tree" && panel.tree && !commandLine.text) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      const other = otherPanel(panel);
+      if (other.kind === "tree") other.kind = "files";
+      showPanel(other);
+      void open(other, panel.tree.path).then(() => { state.active = panels.indexOf(other); });
+      return;
+    }
+    if (!event.ctrlKey && !event.altKey && !functionKey && event.key !== "Tab" && event.key !== "Escape") {
+      const tree = panel.tree;
+      event.preventDefault();
+      void tree.key(event.key).then((used) => {
+        if (!used && typed && char) commandLine.insert(char);
+        followTree(panel);
+        screen.invalidate();
+      });
+      return;
+    }
+  }
+
+  const inQuickView = activePanel().visible && activePanel().kind === "view" && !commandLine.text;
+  const viewName = (event.ctrlKey ? "Ctrl+" : "") + event.key;
+  if (inQuickView && !event.altKey && quick.viewer?.key(viewName)) {
+    event.preventDefault();
+    return;
+  }
+  const gray = /^Numpad(Add|Subtract|Multiply)$/.test(event.code) && typed;
+  const action = gray ? actions[event.code] : actions[name];
+  if (action || functionKey) event.preventDefault(); // a még nem működő F-gombok se a böngészőt vezéreljék
+  const insert = !action && typed && char;
+  if (insert) {
+    event.preventDefault();
+    commandLine.insert(char);
+  } else if (!action) return;
+  action?.(); // csak az állapot változik; a rajzolás a következő képkockában jön
+  saveState();
+  screen.invalidate();
+});
+
+addEventListener("paste", (event) => {
+  const raw = event.clipboardData?.getData("text") ?? "";
+  if (editor && !dialog && !overlay) {
+    event.preventDefault();
+    editor.insert(raw);
+    screen.invalidate();
+    return;
+  }
+  const text = raw.trim().replace(/\s*[\r\n]+\s*/g, " ");
+  if (running || menu.active || progress || (viewer && !dialog)) return;
+  if (dialog) for (const char of text) dialog.key(char);
+  else if (overlay?.paste) overlay.paste(text);
+  else if (!overlay) commandLine.insert(text);
+  screen.invalidate();
+});
+for (const type of /** @type {const} */ (["copy", "cut"])) {
+  addEventListener(type, (event) => {
+    if (!editor || dialog || overlay) return;
+    const text = type === "cut" ? editor.cut() : editor.selectedText;
+    if (!text) return;
+    event.preventDefault();
+    event.clipboardData?.setData("text/plain", text);
+    screen.invalidate();
+  });
+}
+// Fájlok behúzása a gépről: a panelbe, amelyik fölött elengedték, a szokásos másolással.
+/** @param {DragEvent} event */
+const carriesFiles = (event) => Boolean(event.dataTransfer?.types.includes("Files"));
+const busy = () => Boolean(running || dialog || overlay || progress || viewer || editor || menu.active);
+
+addEventListener("dragover", (event) => {
+  if (!carriesFiles(event)) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = busy() ? "none" : "copy";
+});
+addEventListener("drop", (event) => {
+  if (!carriesFiles(event)) return;
+  event.preventDefault();
+  if (busy()) return;
+  // A kezelőket még az eseményen belül kell elkérni; utána a lista kiürül.
+  const items = [...(event.dataTransfer?.items ?? [])].filter((item) => item.kind === "file");
+  if (!items.length) return;
+  if (typeof (/** @type {any} */ (items[0])).getAsFileSystemHandle !== "function") {
+    void showError("Dropping files needs Chrome or Edge.");
+    return;
+  }
+  const handles = Promise.all(items.map((item) => /** @type {any} */ (item).getAsFileSystemHandle()));
+  const rect = canvas.getBoundingClientRect();
+  const [left, right] = panels;
+  const side = !right.visible ? left : !left.visible ? right : event.clientX < rect.left + rect.width / 2 ? left : right;
+  const panel = side.visible && side.kind === "files" ? side : activePanel();
+  void dropFiles(panel, handles);
+});
+
+/** @param {Panel} panel @param {Promise<(FileSystemHandle | null)[]>} handles */
+async function dropFiles(panel, handles) {
+  try {
+    const found = await setDropped(/** @type {FileSystemHandle[]} */ ((await handles).filter(Boolean)));
+    if (!found.length) return;
+    /** @type {Item[]} */
+    const items = found.map(({ name, dir, size }, order) => ({ fullName: name, name, ext: "", dir, size, date: new Date(0), order, selected: false, mode: 0 }));
+    state.active = panels.indexOf(panel);
+    screen.invalidate();
+    const result = await copyOrMove(ui, "copy", DROP_DRIVE, items, panel.path);
+    if (result) await refresh(panel, result.done ? baseName(items[0].fullName) : panel.currentItem?.fullName);
+  } catch (error) {
+    await showError("Can't copy the dropped files", messageOf(error));
+  }
+}
+
+addEventListener("beforeunload", (event) => {
+  // Az oldal bezárása a futó parancsot és másolást is leállítja, a szerkesztett szöveg pedig elveszne.
+  if (running || progress || editor?.modified) event.preventDefault();
+});
+addEventListener("keyup", updateModifier);
+addEventListener("mousemove", () => {
+  if (saver.activity()) screen.invalidate();
+});
+addEventListener("blur", () => {
+  modifier = "plain";
+  screen.invalidate();
+});
+
+// ------------------------------------------------------------------ Állapot
+
+function loadState() {
+  let saved;
+  try {
+    saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") ?? {};
+  } catch {
+    saved = {};
+  }
+  const settings = {
+    active: saved.active === 1 ? 1 : 0,
+    mode: MODES[saved.mode] ? Number(saved.mode) : 0,
+    keyBar: saved.keyBar !== false,
+    miniStatus: saved.miniStatus !== false,
+    clock: saved.clock === true,
+    blank: BLANK_DELAYS.includes(saved.blank) ? Number(saved.blank) : 5,
+    pathPrompt: saved.pathPrompt !== false,
+    fullScreen: saved.fullScreen !== false,
+    autoSizes: saved.autoSizes === true,
+    autoMenus: saved.autoMenus === true,
+    showHidden: saved.showHidden !== false,
+    insertDown: saved.insertDown !== false,
+    autoTree: saved.autoTree !== false,
+  };
+  panels.forEach((panel, i) => {
+    const from = saved.panels?.[i] ?? { path: saved.paths?.[i] };
+    if (typeof from.path === "string") panel.path = from.path;
+    panel.brief = from.brief === true;
+    panel.kind = ["info", "view", "tree"].includes(from.kind) ? from.kind : "files";
+    panel.visible = from.visible !== false;
+    if (SORTS.includes(from.sort)) panel.sort = from.sort;
+    if (["all", "exec", "custom"].includes(from.filter?.mode) && typeof from.filter.mask === "string") panel.filter = from.filter;
+    panel.showHidden = settings.showHidden;
+  });
+  return settings;
+}
+
+function saveState() {
+  const saved = panels.map(({ path, brief, kind, visible, sort, filter }) => ({ path, brief, kind, visible, sort, filter }));
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, panels: saved }));
+}
+
+// A saját fájlok helye; ha ebben a böngészőben még nincs beállítás, a szerverre mentettet használjuk.
+try {
+  configDir = (await call({ action: "setup" })).config;
+  if (!localStorage.getItem(STORAGE_KEY)) {
+    const text = await readConfigFile("setup.json");
+    if (text) {
+      localStorage.setItem(STORAGE_KEY, text);
+      location.reload();
+    }
+  }
+} catch {
+  // Enélkül is működik, csak a menü- és kiterjesztésfájl nem.
+}
+
+await Promise.all(panels.map(async (panel) => {
+  const { path } = panel;
+  if (!(await open(panel, path)) && path !== "/") await open(panel, "/"); // a mentett mappa azóta eltűnt
+}));
+for (const panel of panels) if (panel.kind === "tree") void setTree(panel);
+fetchDrives().catch(() => {});
+if (state.autoMenus) void userMenu();

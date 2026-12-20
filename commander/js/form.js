@@ -1,0 +1,247 @@
+// @ts-check
+import { clamp, printCentered, shorten } from "./text.js";
+/**
+ * Több mezős párbeszédablak a VC beállítóablakainak mintájára (Configuration, Find File, Attributes):
+ * jelölőnégyzetek, rádiógombok, beviteli mezők és gombok, soronként akár több is.
+ * @typedef {import("./screen.js").Screen} Screen
+ * @typedef {{ type: "label", text: string, bright?: boolean }} Label
+ * @typedef {{ type: "check", name: string, text: string, value: boolean }} Check
+ * @typedef {{ type: "radio", name: string, text: string, value: string, checked?: boolean }} Radio
+ * @typedef {{ type: "input", name: string, value: string, width: number }} Input
+ * @typedef {{ type: "button", text: string, id: string }} Button
+ * @typedef {Label | Check | Radio | Input | Button} Field
+ * @typedef {{ id: string, values: Record<string, string | boolean> }} FormResult
+ * @typedef {object} FormOptions
+ * @property {string} title
+ * @property {Field[][]} rows soronként a mezők, balról jobbra
+ * @property {"box" | "config"} [colors] szürke ablak, vagy a beállítóablakok ciánja
+ * @property {boolean} [centered] a sorok középre igazítva
+ * @property {number} [minWidth]
+ */
+
+const COLORS = {
+  box: { normal: 0x70, bright: 0x7e, cursor: 0x30, input: 0x30, inputCursor: 0x30 },
+  config: { normal: 0x3f, bright: 0x3e, cursor: 0x0f, input: 0x70, inputCursor: 0x0f },
+};
+
+export class Form {
+  #options; #done; #colors;
+  /** @type {{ field: Exclude<Field, Label>, row: number }[]} */
+  #focusable = [];
+  #focus = 0;
+  #caret = 0; #offset = 0; #typed = false;
+
+  /** @param {FormOptions} options @param {(result: FormResult | null) => void} done */
+  constructor(options, done) {
+    this.#options = options;
+    this.#done = done;
+    this.#colors = COLORS[options.colors ?? "box"];
+    options.rows.forEach((fields, row) => {
+      for (const field of fields) if (field.type !== "label") this.#focusable.push({ field, row });
+    });
+    this.#startInput();
+  }
+
+  get hasCursor() {
+    return this.#current?.type === "input";
+  }
+
+  get #current() {
+    return this.#focusable[this.#focus]?.field;
+  }
+
+  /** A mezők mostani értékei. */
+  get values() {
+    /** @type {Record<string, string | boolean>} */
+    const values = {};
+    for (const { field } of this.#focusable) {
+      if (field.type === "check" || field.type === "input") values[field.name] = field.value;
+      else if (field.type === "radio" && field.checked) values[field.name] = field.value;
+    }
+    return values;
+  }
+
+  #startInput() {
+    const field = this.#current;
+    if (field?.type !== "input") return;
+    this.#caret = [...field.value].length;
+    this.#offset = 0;
+    this.#typed = false;
+  }
+
+  /** @param {number} step */
+  #move(step, group = false) {
+    const count = this.#focusable.length;
+    const from = this.#current;
+    // Tab a rádiógombok csoportját egyben ugorja át, a csoporton belül a kiválasztottra áll.
+    const sameGroup = (/** @type {Field | undefined} */ field) => group && from?.type === "radio" && field?.type === "radio" && field.name === from.name;
+    for (let i = 0; i < count; i++) {
+      this.#focus = (this.#focus + step + count) % count;
+      if (!sameGroup(this.#current)) break;
+    }
+    const field = this.#current;
+    if (group && field?.type === "radio") {
+      const checked = this.#focusable.findIndex(({ field: candidate }) => candidate.type === "radio" && candidate.name === field.name && candidate.checked);
+      if (checked >= 0) this.#focus = checked;
+    }
+    this.#startInput();
+  }
+
+  /** @param {string} id */
+  #finish(id) {
+    this.#done({ id, values: this.values });
+  }
+
+  /** @param {string} key */
+  key(key) {
+    const field = this.#current;
+    if (key === "Escape" || key === "F10") return this.#done(null);
+    if (key === "Enter") {
+      const first = this.#focusable.find(({ field: candidate }) => candidate.type === "button")?.field;
+      return this.#finish(field?.type === "button" ? field.id : first?.type === "button" ? first.id : "ok");
+    }
+    if (key === "Tab") return this.#move(1, true);
+    if (key === "Shift+Tab") return this.#move(-1, true);
+    if (key === "ArrowDown") return this.#move(1);
+    if (key === "ArrowUp") return this.#move(-1);
+    if (!field) return;
+    if (field.type === "input") return this.#edit(field, key);
+    if (key === "ArrowRight") return this.#move(1);
+    if (key === "ArrowLeft") return this.#move(-1);
+    if (key === " ") {
+      if (field.type === "check") field.value = !field.value;
+      else if (field.type === "radio") this.#check(field);
+      else this.#finish(field.id);
+      return;
+    }
+    // Gyorsbillentyű: a felirat nagybetűje.
+    if (key.length === 1) {
+      const hit = this.#focusable.findIndex(({ field: candidate }) =>
+        candidate.type !== "input" && candidate.text.match(/[A-Z]/)?.[0] === key.toUpperCase());
+      if (hit < 0) return;
+      this.#focus = hit;
+      const target = this.#focusable[hit].field;
+      if (target.type === "check") target.value = !target.value;
+      else if (target.type === "radio") this.#check(target);
+      else if (target.type === "button") this.#finish(target.id);
+    }
+  }
+
+  /** @param {Radio} radio */
+  #check(radio) {
+    for (const { field } of this.#focusable) if (field.type === "radio" && field.name === radio.name) field.checked = field === radio;
+  }
+
+  /** @param {Input} field @param {string} key */
+  #edit(field, key) {
+    let chars = [...field.value];
+    if (key === "ArrowLeft") this.#caret = Math.max(0, this.#caret - 1);
+    else if (key === "ArrowRight") this.#caret = Math.min(chars.length, this.#caret + 1);
+    else if (key === "Home") this.#caret = 0;
+    else if (key === "End") this.#caret = chars.length;
+    else if (key === "Delete") chars.splice(this.#caret, 1);
+    else if (key === "Backspace") {
+      if (this.#caret > 0) chars.splice(--this.#caret, 1);
+    } else if ([...key].length === 1) {
+      if (!this.#typed) {
+        chars = [];
+        this.#caret = 0;
+      }
+      chars.splice(this.#caret++, 0, key);
+    } else return;
+    this.#typed = true;
+    field.value = chars.join("");
+  }
+
+  /** Beillesztés a beviteli mezőbe. @param {string} text */
+  paste(text) {
+    for (const char of text) if (this.#current?.type === "input") this.key(char);
+  }
+
+  /** @param {Field} field */
+  #width(field) {
+    switch (field.type) {
+      case "label": return field.text.length;
+      case "check": case "radio": return field.text.length + 4;
+      case "input": return field.width;
+      case "button": return field.text.length;
+    }
+  }
+
+  /** @param {Screen} screen */
+  draw(screen) {
+    const { title, rows, centered } = this.#options;
+    const { normal, bright, cursor, input, inputCursor } = this.#colors;
+    const gap = 3;
+    const rowWidth = (/** @type {Field[]} */ fields) => fields.reduce((sum, field) => sum + this.#width(field) + gap, -gap);
+    const longest = Math.min(screen.cols - 16, Math.max(title.length, this.#options.minWidth ?? 0, ...rows.map(rowWidth)));
+    const width = longest + 10;
+    const height = rows.length + 4;
+    const x = clamp(Math.floor((screen.cols - width) / 2), 0, screen.cols - width - 2);
+    const y = clamp(Math.floor((screen.rows - height) / 2) - 1, 0, screen.rows - height);
+
+    screen.attr(normal);
+    screen.fill(x, y, width, height, " ");
+    const line = "═".repeat(longest + 2);
+    screen.printAt(x + 3, y + 1, `╔${line}╗`);
+    for (let row = 2; row < height - 2; row++) {
+      screen.printAt(x + 3, y + row, "║");
+      screen.printAt(x + width - 4, y + row, "║");
+    }
+    screen.printAt(x + 3, y + height - 2, `╚${line}╝`);
+    for (let row = 1; row < height; row++) screen.shadow(x + width, y + row, 2);
+    screen.shadow(x + 2, y + height, width);
+    printCentered(screen, x + Math.floor((width + 1) / 2), y + 1, title);
+
+    let cursorAt = /** @type {[number, number] | null} */ (null);
+    rows.forEach((fields, i) => {
+      const rowY = y + 2 + i;
+      if (fields.length === 1 && fields[0].type === "label" && fields[0].text.startsWith("─")) {
+        screen.attr(normal);
+        screen.printAt(x + 3, rowY, `╟${"─".repeat(longest + 2)}╢`);
+        return;
+      }
+      let column = centered || fields.every((field) => field.type === "button")
+        ? x + 5 + Math.floor((longest - rowWidth(fields)) / 2) : x + 5;
+      for (const field of fields) {
+        const focused = field === this.#current;
+        switch (field.type) {
+          case "label":
+            screen.attr(field.bright ? bright : normal);
+            screen.printAt(column, rowY, shorten(field.text, longest));
+            break;
+          case "check":
+          case "radio": {
+            const on = field.type === "check" ? field.value : field.checked;
+            const mark = field.type === "check" ? `[${on ? "√" : " "}]` : `(${on ? "•" : " "})`;
+            screen.attr(focused ? cursor : normal);
+            screen.printAt(column, rowY, `${mark} ${field.text}`);
+            const hot = field.text.search(/[A-Z]/);
+            if (hot >= 0 && !focused) {
+              screen.attr(bright);
+              screen.printAt(column + 4 + hot, rowY, field.text[hot]);
+            }
+            break;
+          }
+          case "input": {
+            if (focused) {
+              if (this.#caret < this.#offset) this.#offset = this.#caret;
+              if (this.#caret >= this.#offset + field.width) this.#offset = this.#caret - field.width + 1;
+            }
+            const offset = focused ? this.#offset : 0;
+            screen.attr(focused ? inputCursor : input);
+            screen.printAt(column, rowY, [...field.value].slice(offset, offset + field.width).join("").padEnd(field.width));
+            if (focused) cursorAt = [column + this.#caret - this.#offset, rowY];
+            break;
+          }
+          case "button":
+            screen.attr(focused ? cursor : normal);
+            screen.printAt(column, rowY, field.text);
+            break;
+        }
+        column += this.#width(field) + gap;
+      }
+    });
+    if (cursorAt) screen.goto(...cursorAt);
+  }
+}

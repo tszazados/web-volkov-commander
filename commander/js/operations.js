@@ -1,0 +1,234 @@
+// @ts-check
+import { call, stream } from "./api.js";
+import { Dialog } from "./dialog.js";
+import { prefixOf } from "./paths.js";
+import { humanSize, shorten } from "./text.js";
+/**
+ * F5, F6, F7, F8: az eredeti ablakaival (VCCOPY.INC, VCF1.INC), kiegészítve az összesítő csíkkal.
+ * @typedef {import("./files.js").Item} Item
+ * @typedef {{ from: string, to?: string, dir: boolean, size: number, remove?: boolean }} Entry
+ * @typedef {object} Ui
+ * @property {(options: import("./dialog.js").Options) => Promise<import("./dialog.js").Result | null>} ask
+ * @property {(dialog: Dialog | null) => void} progress a háttérben futó művelet ablaka
+ */
+
+const WIDTH = 64;
+const BATCH = 500; // ennyi tétel megy egy kérésben
+const SHOW_MS = 150; // ennél rövidebb műveletnél nem villan fel az ablak
+const OK = [" Ok "];
+
+/** @param {number} count @param {string} one @param {string} many */
+const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+
+/** "2 directories and 3 files" @param {Item[]} items */
+function describe(items) {
+  const dirs = items.filter((item) => item.dir).length;
+  const files = items.length - dirs;
+  return [dirs && plural(dirs, "directory", "directories"), files && plural(files, "file", "files")].filter(Boolean).join(" and ");
+}
+
+/** @param {number} ratio */
+function bar(ratio) {
+  const full = Math.round(Math.min(1, ratio) * WIDTH);
+  return "█".repeat(full) + "░".repeat(WIDTH - full);
+}
+
+/** @param {unknown} error */
+const messageOf = (error) => /** @type {Error} */ (error).message;
+
+/** @param {Ui} ui @param {string} title @param {string[]} text */
+const fail = (ui, title, ...text) => ui.ask({ title, text: text.map((line) => shorten(line, WIDTH)), buttons: OK, error: true });
+
+/**
+ * A hosszú művelet ablaka; Esc-re megszakad.
+ * @param {Ui} ui @param {string} title @param {string[]} text
+ */
+function openProgress(ui, title, text) {
+  const controller = new AbortController();
+  const dialog = new Dialog({ title, text, minWidth: WIDTH }, () => controller.abort());
+  let last = text;
+  // Amíg az ablak nem látszik, csak a billentyűket fogja el.
+  dialog.hidden = true;
+  ui.progress(dialog);
+  const timer = setTimeout(() => {
+    dialog.hidden = false;
+    ui.progress(dialog);
+  }, SHOW_MS);
+  return {
+    signal: controller.signal,
+    /** @param {string[]} lines */
+    update(lines) {
+      last = lines;
+      dialog.text = last.map((line) => shorten(line, WIDTH));
+      ui.progress(dialog);
+    },
+    close() {
+      clearTimeout(timer);
+      ui.progress(null);
+    },
+  };
+}
+
+/** @param {Ui} ui @param {string} title @param {string} path @param {Item[]} items @param {string} [target] @param {boolean} [move] @returns {Promise<Entry[] | null>} */
+async function scan(ui, title, path, items, target = "", move = false) {
+  const progress = openProgress(ui, title, ["Scanning the directory", path]);
+  try {
+    const data = JSON.stringify(items.map((item) => item.fullName));
+    return (await call({ action: "scan", path, data, target, move: move ? "1" : "" }, progress.signal)).items;
+  } catch (error) {
+    if (!progress.signal.aborted) await fail(ui, title, messageOf(error), items.length === 1 ? items[0].fullName : path);
+    return null;
+  } finally {
+    progress.close();
+  }
+}
+
+/**
+ * Végigviszi a tételeket a szerveren, és a kérdéses pontokon a felhasználót kérdezi.
+ * @param {Ui} ui @param {"copy" | "move" | "delete"} action @param {string} title @param {Entry[]} entries
+ * @param {(entry: Entry, index: number, bytes: number) => string[]} describeProgress
+ * @returns {Promise<boolean>} false, ha megszakították
+ */
+async function processEntries(ui, action, title, entries, describeProgress) {
+  const progress = openProgress(ui, title, []);
+  let mode = "ask";
+  let first = "";
+  let skipErrors = false;
+  let index = 0;
+  try {
+    while (index < entries.length) {
+      const batch = entries.slice(index, index + BATCH);
+      const data = JSON.stringify(batch.map(({ from, to, remove, dir }) => ({ from, to, remove, dir })));
+      let stopped = null;
+      let done = false;
+      for await (const message of stream({ action, data, mode, first }, progress.signal)) {
+        if (message.at !== undefined) progress.update(describeProgress(batch[message.at], index + message.at, message.bytes ?? 0));
+        if (message.stop !== undefined) stopped = message;
+        if (message.done) done = true;
+      }
+      first = "";
+      if (!stopped) {
+        if (!done) throw new Error("The connection was lost");
+        index += batch.length;
+        continue;
+      }
+
+      index += stopped.stop ?? 0;
+      const entry = entries[index];
+      if (stopped.exists) {
+        const answer = await ui.ask({
+          title, error: true, buttons: ["Overwrite", "All", "aPpend", "Skip"],
+          text: ["The following file exists", shorten(entry.to ?? "", WIDTH), "Do you wish to write over the old file?"],
+        });
+        if (!answer) return false;
+        if (answer.button === 0) first = "overwrite";
+        else if (answer.button === 1) mode = "overwrite";
+        else if (answer.button === 2) first = "append";
+        else index++;
+        continue;
+      }
+
+      if (!skipErrors) {
+        const answer = await ui.ask({
+          title, error: true, buttons: ["Skip", "skip All", "Cancel"],
+          text: [`Can't ${action} the ${entry.dir ? "directory" : "file"}`, entry.from, stopped.error ?? ""].map((line) => shorten(line, WIDTH)),
+        });
+        if (!answer || answer.button === 2) return false;
+        skipErrors = answer.button === 1;
+      }
+      index++;
+      // Ha a mappa nem jött létre, a tartalmával sincs mit kezdeni. (Törlésnél a mappa a tartalma után jön.)
+      while (entry.dir && `${entries[index]?.from}/`.startsWith(entry.from + "/")) index++;
+    }
+    return true;
+  } catch (error) {
+    if (!progress.signal.aborted) await fail(ui, title, `Can't ${action} the files`, messageOf(error));
+    // A szerver a következő jelentésnél veszi észre a bontást, és akkor takarít.
+    else await new Promise((resolve) => setTimeout(resolve, 300));
+    return false;
+  } finally {
+    progress.close();
+  }
+}
+
+/**
+ * F5 és F6. @param {Ui} ui @param {"copy" | "move"} action @param {string} path @param {Item[]} items
+ * @param {string} target a felkínált cél
+ * @returns {Promise<{ done: boolean, entries: Entry[] } | null>} null, ha el sem kezdődött
+ */
+export async function copyOrMove(ui, action, path, items, target) {
+  const move = action === "move";
+  const name = move ? "Move" : "Copy";
+  const title = ` ${name} `;
+  const what = items.length === 1 ? `"${shorten(items[0].fullName, WIDTH - 12)}"` : describe(items);
+  const answer = await ui.ask({ title, text: [`${move ? "Rename or move" : "Copy"} ${what} to`], input: { value: target, width: WIDTH }, buttons: [`[ ${name} ]`, "[ Cancel ]"] });
+  if (!answer?.value || answer.button === 1) return null;
+  const entries = await scan(ui, title, path, items, answer.value, move);
+  if (!entries) return null;
+
+  const before = [0]; // before[i]: ennyi bájt van az i. tétel előtt
+  for (const entry of entries) before.push(before[before.length - 1] + entry.size);
+  const total = before[entries.length];
+  const doing = move ? "Renaming or moving" : "Copying";
+  const done = await processEntries(ui, action, title, entries, (entry, index, bytes) => [
+    entry.dir ? `${doing} the directory` : `${doing} the file`,
+    entry.from,
+    "to",
+    entry.to ?? "",
+    bar(entry.size ? bytes / entry.size : 0),
+    `Total: ${index + 1} of ${entries.length}, ${humanSize(before[index] + bytes)} of ${humanSize(total)}`,
+    bar(total ? (before[index] + bytes) / total : index / entries.length),
+  ]);
+  return { done, entries };
+}
+
+/** F8, végleges törlés. @param {Ui} ui @param {string} path @param {Item[]} items @returns {Promise<boolean | null>} */
+export async function deleteItems(ui, path, items) {
+  const title = " Delete ";
+  const buttons = [" Delete", "Cancel "];
+  const [item] = items;
+  const answer = await ui.ask({
+    title, buttons,
+    text: items.length > 1
+      ? ["You have selected", describe(items)]
+      : [`Do you wish to delete${item.dir ? " the directory" : ""}`, item.dir ? `"${shorten(item.fullName, WIDTH - 2)}"` : shorten(item.fullName, WIDTH)],
+  });
+  if (!answer || answer.button === 1) return null;
+  let entries = await scan(ui, title, path, items);
+  if (!entries) return null;
+
+  // A nem üres mappákra külön rákérdezünk; a felmérésben a mappa után rögtön a tartalma jön.
+  const prefix = prefixOf(path);
+  for (let i = 0; i < entries.length - 1; i++) {
+    const { from, dir } = entries[i];
+    if (!dir || from.slice(prefix.length).includes("/") || !entries[i + 1].from.startsWith(from + "/")) continue;
+    const sure = await ui.ask({
+      title, error: true, buttons: [" Delete", "All", "Cancel "],
+      text: ["The following subdirectory is not empty.", shorten(from, WIDTH), "Do you still wish to delete it?"],
+    });
+    if (!sure || sure.button === 2) return null;
+    if (sure.button === 1) break;
+  }
+
+  entries = entries.reverse(); // a tartalom a mappája előtt
+  const count = entries.length;
+  return processEntries(ui, "delete", title, entries, (entry, index) => [
+    entry.dir ? "Deleting the subdirectory" : "Deleting the file",
+    entry.from,
+    `Total: ${index + 1} of ${count}`,
+    bar(index / count),
+  ]);
+}
+
+/** F7. @param {Ui} ui @param {string} path @returns {Promise<string | null>} az új mappa teljes útvonala */
+export async function makeDirectory(ui, path) {
+  const title = " Make directory ";
+  const answer = await ui.ask({ title, text: ["Create the directory".padEnd(WIDTH)], input: { value: "", width: WIDTH } });
+  if (!answer?.value.trim()) return null;
+  try {
+    return (await call({ action: "mkdir", path, name: answer.value })).path;
+  } catch (error) {
+    await fail(ui, title, "Can't create the directory", answer.value, messageOf(error));
+    return null;
+  }
+}

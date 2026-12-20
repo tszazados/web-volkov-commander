@@ -1,0 +1,142 @@
+// @ts-check
+import { clamp, printCentered } from "./text.js";
+/**
+ * F1: a súgó görgethető ablakban (VCHELP.INC színei). A **csillagok** közti rész kiemelt.
+ * @typedef {import("./screen.js").Screen} Screen
+ */
+
+const WINDOW = 0x30;
+const BOLD = 0x3f;
+const TITLE = 0x3e;
+
+const TEXT = `
+**Commander**: a web based Volkov Commander. It works on the files of the
+server; everything runs with the rights of the web server's user.
+
+**Panels**
+  Tab            Other panel                 Insert        Select / unselect
+  Enter          Enter a directory           Gray + - *    Select, unselect, invert group
+  Ctrl+PgUp      Parent directory            Ctrl+M        Restore the selection
+  Alt+letter     Speed search in the panel   Ctrl+R        Re-read the panel
+  Ctrl+F1, F2    Left / right panel on/off   Ctrl+O        Both panels on/off
+  Ctrl+P         Other panel on/off          Ctrl+U        Swap panels
+  Ctrl+L         Info panel                  Ctrl+Q        Quick view
+  Ctrl+F         Filter (file mask)          Ctrl+B        Key bar on/off
+  Alt+F1, F2     Drive (mounted filesystems) Alt+F9        Screen size
+  Alt+F10        Directory tree              Alt+F6        Directory sizes
+
+**Files**
+  F3  View        F4  Edit         Shift+F4  Edit a new file   F5  Copy
+  F6  Rename or move   Ctrl+F6  Rename the file under the cursor
+  F7  Make directory   F8  Delete (permanently, there is no trash)
+  Ctrl+A  Attributes: permissions and modification time
+  Enter on a file runs it if it is executable, or the command of its
+  extension in the extension file (F9, Commands).
+
+**Command line**
+  Enter          Run the command             Ctrl+C        Stop it (twice: kill)
+  Ctrl+E, Ctrl+X Previous / next command     Alt+F8        History
+  Ctrl+Enter     Insert the file name        Ctrl+Y, Esc   Clear the line
+  PgUp, PgDn     Scroll the output when the panels are off (Ctrl+O)
+
+**Local folders** (Chrome, Edge)
+  In the drive list (Alt+F1, F2) the server's drives are numbered from 0.
+  "Add local folder" (or Insert) adds a folder of the computer running this
+  browser as drive L:, then M:, N:, O:, P:. Copying or moving between a local
+  folder and the server is upload and download. Del in the drive list
+  removes a local folder from the list; the folder itself stays.
+  Commands and attributes work only on the server's drives.
+  Files and folders dragged from the desktop onto a panel are copied into
+  that panel's directory.
+
+**Other**
+  F1 Help   F2 User menu   F9 Menu   F10 Quit   Alt+F5 Memory   Alt+F7 Find file
+  Shift+F9 Save the setup on the server. Ctrl+Q on a directory counts its
+  files and size, on an image it shows the picture.
+
+**Viewer (F3)**
+  F2  Wrap / unwrap      F4, Enter  Hex / text      F7  Search
+  Shift+F7  Next         Ctrl+Left, Right  40 columns     Esc, F10  Quit
+
+**Editor (F4)**
+  F2, Ctrl+S  Save       Shift+F2  Save as          Shift+F10  Save and quit
+  F7, Ctrl+F  Search     Shift+F7  Next             Ctrl+H  Replace
+  Esc, F10    Quit       Insert  Insert / overwrite mode
+  Shift+arrows select; Ctrl+C, Ctrl+X, Ctrl+V clipboard; Ctrl+A select all
+  Ctrl+Z, Ctrl+U  Undo   Ctrl+Shift+Z  Redo
+  Ctrl+Y  Delete line    Ctrl+K  Delete to end of line
+  Ctrl+T  Delete word    Ctrl+W, Ctrl+Backspace  Delete word to the left
+  Ctrl+Left, Right  Word   Ctrl+Home, End  Beginning / end of the file
+  The editor keeps the encoding (UTF-8 or windows-1250) and the line ends.
+
+**User menu (F2)** and **extension file**
+  Both are text files in the Commander's own directory on the server; edit
+  them from the Commands menu. In the commands:
+    !.!  the file name        !   the name without extension
+    !\\   the current directory    !@  the selected files    !!  a "!"
+  User menu, one entry:            Extension file, one line per extension:
+    D: Disk usage of the directory   txt: less !.!
+       du -sh !\\                     png jpg: file !.!
+
+**Screen saver**
+  After the delay set in Configuration (F9, Options) the stars come out.
+  Any key or mouse movement brings the screen back.
+`.trim().split("\n");
+
+export class Help {
+  #top = 0;
+  #height = 10;
+  #done;
+
+  /** @param {() => void} done */
+  constructor(done) {
+    this.#done = done;
+  }
+
+  get hasCursor() {
+    return false;
+  }
+
+  /** @param {string} key */
+  key(key) {
+    const max = Math.max(0, TEXT.length - this.#height);
+    const moves = /** @type {Record<string, number>} */ ({
+      ArrowUp: -1, ArrowDown: 1, PageUp: -this.#height, PageDown: this.#height, Home: -Infinity, End: Infinity,
+    });
+    if (key in moves) this.#top = clamp(this.#top + moves[key], 0, max);
+    else if (key === "Escape" || key === "F10" || key === "F1" || key === "Enter") this.#done();
+  }
+
+  /** @param {Screen} screen */
+  draw(screen) {
+    const width = Math.min(screen.cols - 4, 96);
+    const height = Math.min(screen.rows - 2, TEXT.length + 4);
+    const x = Math.floor((screen.cols - width) / 2);
+    const y = Math.floor((screen.rows - height) / 2);
+    this.#height = height - 4;
+    this.#top = clamp(this.#top, 0, Math.max(0, TEXT.length - this.#height));
+    screen.attr(WINDOW);
+    screen.fill(x, y, width, height, " ");
+    screen.printAt(x + 1, y, `╔${"═".repeat(width - 4)}╗`);
+    for (let row = 1; row < height - 1; row++) {
+      screen.printAt(x + 1, y + row, "║");
+      screen.printAt(x + width - 2, y + row, "║");
+    }
+    screen.printAt(x + 1, y + height - 1, `╚${"═".repeat(width - 4)}╝`);
+    for (let row = 1; row <= height; row++) screen.shadow(x + width, y + row, 2);
+    screen.shadow(x + 2, y + height, width);
+    screen.attr(TITLE);
+    printCentered(screen, x + width / 2, y, " Help ");
+    TEXT.slice(this.#top, this.#top + this.#height).forEach((line, i) => {
+      let column = x + 3;
+      line.split("**").forEach((part, n) => {
+        screen.attr(n % 2 ? BOLD : WINDOW);
+        screen.printAt(column, y + 2 + i, part.slice(0, Math.max(0, x + width - 3 - column)));
+        column += part.length;
+      });
+    });
+    screen.attr(WINDOW);
+    const shown = `${this.#top + 1}-${Math.min(TEXT.length, this.#top + this.#height)} / ${TEXT.length}`;
+    screen.printAt(x + width - shown.length - 4, y + height - 1, ` ${shown} `);
+  }
+}

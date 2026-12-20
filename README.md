@@ -1,0 +1,73 @@
+# Web Volkov Commander
+
+A two-panel file manager and command line in the browser, in the spirit of the DOS-era **Volkov Commander**:
+blue panels, F-key bar, drive chooser, F3 viewer, F4 editor, F5 copy, F6 move, F7 mkdir, F8 delete,
+directory tree, find file, user menu and a real shell underneath.
+
+The server side is a few PHP files; the screen is drawn on a canvas by plain JavaScript modules, with no
+build step and no dependencies.
+
+## A tribute
+
+Volkov Commander was written by Vsevolod V. Volkov in the 1990s. It was tiny and lightning fast, and for
+many of us it *was* the computer: we learned DOS through its panels. This project borrows its look and its
+keys to say thank you. It is an independent web program, not affiliated with or endorsed by its author, and
+it contains no code from it.
+
+## What it can do
+
+- Browse, view, edit, copy, move and delete files on the server, with progress bars and the familiar
+  overwrite / append / skip questions.
+- Run shell commands on the server; their output scrolls under the panels (Ctrl+O hides the panels).
+- **Local folders** (Chrome, Edge): in the drive chooser (Alt+F1, Alt+F2) "Add local folder" opens a folder
+  of the computer running the browser as drive L: (then M:, N:, O:, P:). Copying between such a folder and
+  the server uploads or downloads.
+- **Drag and drop**: files and folders dragged from the desktop onto a panel are copied into its directory.
+
+## Install
+
+Requirements: PHP 8.3 or newer with a web server (Apache with PHP-FPM is what it is developed on).
+
+> **The Commander runs any command as the web server's user. Never make it reachable without a password.**
+
+Either copy `commander/` to the web server, or build the single-file installer:
+
+```sh
+php tools/pack.php                 # makes dist/commander-install.php
+php dist/commander-install.php /var/www/commander example.com
+```
+
+The installer can also be opened in a browser if it sits in a password-protected folder: it installs into a
+folder next to itself. An existing installation is upgraded and its `config.php` is kept.
+
+`config.php` (see `config.example.php`) lists the host names the Commander is reached by; requests for any
+other name are refused, so a foreign domain can't point a browser at it.
+
+Example Apache configuration:
+
+```apache
+Alias "/commander" "/var/www/commander"
+<Directory "/var/www/commander">
+    SSLRequireSSL
+    AuthType Basic
+    AuthName "Commander"
+    AuthUserFile /etc/httpd/commander.htpasswd
+    Require valid-user
+    Options None
+    AllowOverride None
+    DirectoryIndex index.html
+</Directory>
+```
+
+## Layout
+
+| Folder      | What                                                                 |
+|-------------|----------------------------------------------------------------------|
+| `commander` | The web program: `index.html`, `js/`, and the PHP API (`api.php`)   |
+| `helper`    | The local helper program (Go), work in progress                      |
+| `tools`     | `pack.php`, the installer builder                                    |
+
+## Fonts
+
+The panels use [Victor Mono](https://github.com/rubjo/victor-mono-font) (SIL Open Font License 1.1, see
+`commander/fonts/LICENSE-VictorMono.txt`). Box-drawing characters are drawn by the program itself.

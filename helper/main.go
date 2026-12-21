@@ -14,6 +14,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"math/big"
 	"net"
@@ -25,6 +26,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/pkg/sftp"
 )
 
 var version = "dev" // a kiadásnál: -ldflags "-X main.version=v1.2.3"
@@ -77,6 +80,7 @@ func main() {
 	}
 	settingsPath = filepath.Join(dir, "web-volkov-commander", "helper.json")
 	loadSettings()
+	loadNetwork()
 	if *unpair {
 		state.Pairings = nil
 		saveSettings()
@@ -275,6 +279,18 @@ func explain(err error) string {
 		return "Permission denied"
 	case errors.Is(err, os.ErrExist):
 		return "A file with this name already exists"
+	}
+	var status *sftp.StatusError
+	if errors.As(err, &status) {
+		switch status.FxCode() {
+		case sftp.ErrSSHFxFailure:
+			return "The server refused the operation"
+		case sftp.ErrSSHFxOpUnsupported:
+			return "The server doesn't support this operation"
+		}
+	}
+	if errors.Is(err, sftp.ErrSSHFxConnectionLost) || (errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed)) {
+		return "The network connection was lost"
 	}
 	var pathError *os.PathError
 	if errors.As(err, &pathError) {

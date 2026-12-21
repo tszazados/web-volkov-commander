@@ -16,7 +16,7 @@ jobs:
         with: { go-version: stable, cache: false }
       - name: Build
         run: |
-          (cd helper && go vet . && GOOS=windows go vet .)
+          (cd helper && go vet . && GOOS=windows go vet . && go test ./...)
           VERSION="$GITHUB_REF_NAME" tools/build-helper.sh
           php tools/pack.php
       - name: VirusTotal

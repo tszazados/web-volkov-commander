@@ -15,9 +15,9 @@ import { Saver, drawClock } from "./saver.js";
 import { copyOrMove, deleteItems, makeDirectory } from "./operations.js";
 import { call, loadFile, loadImage, saveFile, stream } from "./api.js";
 import { groupDigits, humanSize, shorten } from "./text.js";
-import { baseName, dirName, isHelper, isInside, isLocal, isRoot, joinPath, listDirectory, loadDrives, loadInfo, maskToRegExp, prefixOf, resolvePath } from "./files.js";
+import { baseName, dirName, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, listDirectory, loadDrives, loadInfo, maskToRegExp, networkName, prefixOf, resolvePath } from "./files.js";
 import { DROP_DRIVE, addLocalDrive, hooks as localHooks, localDrives, removeLocalDrive, setDropped } from "./local.js";
-import { DOWNLOADS, confirmPairing, helperBlocked, knowsHelper, probeHelper, startPairing } from "./helper.js";
+import { DOWNLOADS, HelperTooOld, confirmPairing, helperBlocked, knowsHelper, networkCall, networkHooks, probeHelper, startPairing } from "./helper.js";
 /** @typedef {import("./files.js").Sort} Sort */
 /** @typedef {import("./files.js").Item} Item */
 /** @typedef {{ pid: number, stops: number, visible: boolean }} Job */
@@ -375,21 +375,24 @@ async function chooseDrive(side) {
     ...helpers.map(({ letter, name, type, free, total }) =>
       `${letter}  ${name.padEnd(width)}  ${type.padEnd(5)} ${humanSize(free).padStart(5)} free of ${humanSize(total).padStart(4)}, this computer`),
     ...(own ? [] : ["*  This computer..."]),
+    "@  Network connections...",
     "+  Add local folder...",
   ];
   const adding = list.length - 1;
+  const networkIndex = adding - 1;
+  const thisComputer = own ? -1 : adding - 2;
   const helperStart = drives.length + locals.length;
   const helperIndex = helpers.findLastIndex((drive) => isInside(panel.path, drive.path));
   const localIndex = locals.findIndex((drive) => panel.path.startsWith(`${drive.letter}:`));
   // A legmélyebb csatolási pont az, amin most állunk; a lista útvonal szerint rendezett.
-  const selected = isHelper(panel.path) ? (helperIndex >= 0 ? helperStart + helperIndex : adding - (own ? 0 : 1)) : localIndex >= 0 ? drives.length + localIndex : Math.max(0, drives.findLastIndex((drive) => isInside(panel.path, drive.path)));
+  const selected = isNetwork(panel.path) ? networkIndex : isHelper(panel.path) ? (helperIndex >= 0 ? helperStart + helperIndex : own ? adding : thisComputer) : localIndex >= 0 ? drives.length + localIndex : Math.max(0, drives.findLastIndex((drive) => isInside(panel.path, drive.path)));
   const result = await ask({
     title: " Drive letter ",
     text: [`Choose ${name} drive:`],
     bright: name,
     list,
     selected,
-    keys: ["Delete", "Insert", "+", "*"],
+    keys: ["Delete", "Insert", "+", "*", "@"],
     centerX: Math.floor(screen.cols * (side ? 0.75 : 0.25)),
   });
   if (!result) return;
@@ -413,9 +416,10 @@ async function chooseDrive(side) {
     return chooseDrive(side);
   }
 
-  if (!own && (result.key === "*" || (!result.key && index === adding - 1))) {
+  if (!own && (result.key === "*" || (!result.key && index === thisComputer))) {
     return (await connectHelper()) ? chooseDrive(side) : undefined;
   }
+  if (result.key === "@" || (!result.key && index === networkIndex)) return chooseSite(side);
   let path;
   if (result.key === "Insert" || result.key === "+" || index === adding) {
     let added;
@@ -429,11 +433,211 @@ async function chooseDrive(side) {
   } else {
     path = chosenLocal ? `${chosenLocal.letter}:/` : (helpers[index - helperStart] ?? drives[index]).path;
   }
+  await goTo(panel, path);
+}
+
+/** A meghajtóválasztóból: a panel a választott helyre, fájllistaként. @param {Panel} panel @param {string} path */
+async function goTo(panel, path) {
   if (await open(panel, path)) {
     panel.kind = "files";
     showPanel(panel);
     saveState();
   }
+}
+
+/**
+ * @typedef {{ name: string, host: string, port: number, user: string, key: string, path: string, saved: boolean, connected: boolean }} Site
+ */
+
+/** user@gép, a nem szokásos port is. @param {Site} site */
+const siteAddress = (site) => `${site.user}@${site.host}${site.port === 22 ? "" : `:${site.port}`}`;
+
+/** Ha nincs még segédprogram, előbb azt; true, ha elérhető. */
+async function ensureHelper() {
+  if (knowsHelper() && (await probeHelper())?.authorized) return true;
+  return connectHelper();
+}
+
+/**
+ * Hálózati kapcsolatok (SFTP) a segédprogramon át: a jelszó a böngészőből csak a segédprogramhoz megy.
+ * Enter: csatlakozás, Ins: új, F4: szerkesztés, Del: törlés, -: bontás.
+ * @param {0 | 1} side @param {string} [chosen] ezen álljon a kurzor @returns {Promise<unknown>}
+ */
+async function chooseSite(side, chosen) {
+  if (!(await ensureHelper())) return;
+  /** @type {Site[]} */
+  let sites;
+  try {
+    sites = (await networkCall({ action: "sites" })).sites;
+  } catch (error) {
+    if (error instanceof HelperTooOld) return offerNewHelper();
+    return showError("Can't read the network connections", messageOf(error));
+  }
+  const panel = panels[side];
+  const width = Math.max(4, ...sites.map((site) => site.name.length));
+  const list = [
+    ...sites.map((site, i) => `${i < 9 ? i + 1 : " "}  ${site.name.padEnd(width)}  ${siteAddress(site)}${site.connected ? "  (connected)" : ""}`),
+    "+  New connection...",
+  ];
+  const current = sites.findIndex((site) => site.name === (chosen ?? networkName(panel.path)));
+  const result = await ask({
+    title: " Network connections ",
+    text: ["Enter Connect   Ins New   F4 Edit   Del Remove   - Disconnect"],
+    list,
+    selected: current >= 0 ? current : sites.length ? 0 : sites.length,
+    keys: ["Insert", "+", "F4", "Delete", "-"],
+    centerX: Math.floor(screen.cols * (side ? 0.75 : 0.25)),
+  });
+  if (!result) return;
+  const site = sites[result.button];
+  if (result.key === "Insert" || result.key === "+" || (!result.key && !site)) {
+    const name = await editSite(null);
+    return chooseSite(side, name ?? undefined);
+  }
+  if (!site) return chooseSite(side);
+  if (result.key === "F4") {
+    const name = await editSite(site);
+    return chooseSite(side, name ?? site.name);
+  }
+  if (result.key === "Delete" || result.key === "-") {
+    const removing = result.key === "Delete";
+    if (removing) {
+      const answer = await ask({
+        title: " Network connections ", buttons: ["Remove", "Cancel"],
+        text: [`Remove ${site.name} (${siteAddress(site)})?`, "Its saved password and the server's key are forgotten too.", "Nothing changes on the server."],
+      });
+      if (answer?.button !== 0) return chooseSite(side, site.name);
+    }
+    try {
+      await networkCall({ action: removing ? "siteremove" : "disconnect", name: site.name });
+    } catch (error) {
+      await showError(`Can't ${removing ? "remove" : "disconnect"} ${site.name}`, messageOf(error));
+    }
+    for (const other of panels) if (networkName(other.path) === site.name && isNetwork(other.path)) await open(other, "/");
+    return chooseSite(side);
+  }
+  const path = await connectSite(site.name);
+  if (path) await goTo(panel, isNetwork(panel.path) && networkName(panel.path) === site.name ? panel.path : path);
+}
+
+/** Új kapcsolat (site: null), vagy egy meglévő módosítása; a mentett nevet adja vissza. @param {Site | null} site @returns {Promise<string | null>} */
+async function editSite(site) {
+  const values = { name: site?.name ?? "", host: site?.host ?? "", port: String(site?.port ?? 22), user: site?.user ?? "", key: site?.key ?? "", path: site?.path ?? "" };
+  for (;;) {
+    const label = (/** @type {string} */ text) => /** @type {import("./form.js").Field} */ ({ type: "label", text: text.padEnd(11) });
+    const input = (/** @type {keyof typeof values} */ name, width = 44) => /** @type {import("./form.js").Field} */ ({ type: "input", name, value: values[name], width });
+    const result = await askForm({
+      title: site ? " Edit connection " : " New connection ",
+      rows: [
+        [label("Server"), input("host", 30), { type: "label", text: "Port" }, input("port", 5)],
+        [label("User"), input("user")],
+        [label("Key file"), input("key")],
+        [{ type: "label", text: "           Empty: password. For example ~/.ssh/id_ed25519" }],
+        [label("Directory"), input("path")],
+        [{ type: "label", text: "           Empty: the home directory" }],
+        [label("Name"), input("name")],
+        [{ type: "label", text: "           Shown in the list and in the paths (net:name/...)" }],
+        [{ type: "label", text: "─" }],
+        [{ type: "button", text: "[ Save ]", id: "save" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
+      ],
+    });
+    if (!result || result.id === "cancel") return null;
+    for (const name of /** @type {(keyof typeof values)[]} */ (Object.keys(values))) values[name] = String(result.values[name] ?? "").trim();
+    const port = Number(values.port);
+    try {
+      const data = JSON.stringify({ name: values.name, host: values.host, port: Number.isInteger(port) ? port : 0, user: values.user, key: values.key, path: values.path });
+      return (await networkCall({ action: "sitesave", data, old: site?.name ?? "" })).name;
+    } catch (error) {
+      if (error instanceof HelperTooOld) {
+        await offerNewHelper();
+        return null;
+      }
+      await showError("Can't save the connection", messageOf(error));
+    }
+  }
+}
+
+/**
+ * Csatlakozás; ha a segédprogram kérdez (a kiszolgáló kulcsa, jelszó, a kulcsfájl jelmondata), itt válaszolunk.
+ * @param {string} name @returns {Promise<string | null>} a kezdőmappa, vagy null
+ */
+async function connectSite(name) {
+  /** @type {Record<string, string>} */
+  let params = { action: "connect", name };
+  for (;;) {
+    let answer;
+    try {
+      answer = await networkCall(params);
+    } catch (error) {
+      if (error instanceof HelperTooOld) await offerNewHelper();
+      else await showError(`Can't connect to ${name}`, messageOf(error));
+      return null;
+    }
+    if (answer.connected) return answer.path;
+    if (answer.needs === "hostkey") {
+      const key = answer.hostKey;
+      const choice = await ask(key.changed
+        ? {
+          title: " The server's key has changed! ", error: true, buttons: ["Connect anyway", "Cancel"], selected: 1,
+          text: [`${name} shows another key than before. Someone may be`, "listening in between. Connect only if you know that the", "server was reinstalled or its key was replaced.", "", `Before: ${key.known}`, `Now:    ${key.fingerprint}`],
+        }
+        : {
+          title: ` ${name} `, buttons: ["Connect", "Cancel"],
+          text: ["This server is new to this computer. Its key:", key.fingerprint, `(${key.type})`, "If you can, compare it with what the server's owner says."],
+        });
+      if (choice?.button !== 0) return null;
+      params = { ...params, accept: key.fingerprint };
+      continue;
+    }
+    const passphrase = answer.needs === "passphrase";
+    const form = await askForm({
+      title: ` ${name} `,
+      rows: [
+        [{ type: "label", text: answer.message, bright: true }],
+        [{ type: "label", text: passphrase ? "Passphrase of the key file:" : "Password:" }],
+        [{ type: "input", name: "secret", value: "", width: 40, secret: true }],
+        [{ type: "check", name: "save", text: passphrase ? "Save the passphrase on this computer" : "Save the password on this computer", value: false }],
+        [{ type: "label", text: "─" }],
+        [{ type: "button", text: "[ Connect ]", id: "connect" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
+      ],
+    });
+    if (!form || form.id === "cancel") return null;
+    const secret = String(form.values.secret ?? "");
+    if (!secret) continue;
+    params = { action: "connect", name, ...(params.accept ? { accept: params.accept } : {}), [passphrase ? "passphrase" : "password"]: secret, save: form.values.save ? "1" : "0" };
+  }
+}
+
+/** A régi segédprogram nem ismeri a hálózati kapcsolatokat. */
+async function offerNewHelper() {
+  const title = " Network connections ";
+  const answer = await ask({
+    title, buttons: ["Download", "Cancel"],
+    text: ["The helper program on this computer is too old", "for network connections. Download the new version,", "close the running one, and start the new one."],
+  });
+  if (answer?.button === 0) await downloadHelper(title);
+}
+
+/** A segédprogram letöltése; false, ha nem sikerült, vagy meggondolta magát. @param {string} title */
+async function downloadHelper(title) {
+  const chosen = await ask({ title, text: ["Download the helper program for"], list: DOWNLOADS.map(({ label }, i) => `${i + 1}  ${label}`) });
+  const download = chosen && DOWNLOADS[chosen.button];
+  if (!download) return false;
+  // Előbb megnézzük, hogy fent van-e: a hiányzó fájl helyett a böngésző egy hibaoldalt mentene.
+  const response = await fetch(`helper/${download.file}`, { method: "HEAD" }).catch(() => null);
+  if (!response?.ok) {
+    await showError("The helper program is not installed on this server.");
+    return false;
+  }
+  const link = document.createElement("a");
+  link.href = `helper/${download.file}`;
+  link.download = download.file;
+  link.click();
+  await ask({
+    title, buttons: ["Started"],
+    text: download.file.endsWith(".exe") ? ["Start the downloaded program, and leave its window open."] : ["Unpack the download, run ./start.sh in a terminal,", "and leave it running."],
+  });
+  return true;
 }
 
 /** A böngésző gépének meghajtói, ha a segédprogram fut, és ez a böngésző párosítva van vele. */
@@ -475,25 +679,7 @@ async function connectHelper() {
         : ["The helper program isn't running on this computer.", "Start it, or download it. If the browser asks, allow access", "to apps on this device (the local network)."],
     });
     if (!answer || answer.button === 2) return false;
-    if (answer.button === 1) {
-      const chosen = await ask({ title, text: ["Download the helper program for"], list: DOWNLOADS.map(({ label }, i) => `${i + 1}  ${label}`) });
-      const download = chosen && DOWNLOADS[chosen.button];
-      if (!download) return false;
-      // Előbb megnézzük, hogy fent van-e: a hiányzó fájl helyett a böngésző egy hibaoldalt mentene.
-      const response = await fetch(`helper/${download.file}`, { method: "HEAD" }).catch(() => null);
-      if (!response?.ok) {
-        await showError("The helper program is not installed on this server.");
-        return false;
-      }
-      const link = document.createElement("a");
-      link.href = `helper/${download.file}`;
-      link.download = download.file;
-      link.click();
-      await ask({
-        title, buttons: ["Started"],
-        text: download.file.endsWith(".exe") ? ["Start the downloaded program, and leave its window open."] : ["Unpack the download, run ./start.sh in a terminal,", "and leave it running."],
-      });
-    }
+    if (answer.button === 1 && !(await downloadHelper(title))) return false;
     found = await probeHelper(30000);
   }
   if (found.authorized) return true;
@@ -1905,6 +2091,11 @@ try {
   // Enélkül is működik, csak a menü- és kiterjesztésfájl nem.
 }
 
+// Ha egy hálózati kapcsolat bejelentkezést kér (induláskor is), megkérdezzük; ha elveti, a panel a szerverre lép.
+networkHooks.login = async (site) => {
+  if (dialog || overlay || progress || menu.active) return false; // épp mással foglalkozik
+  return (await connectSite(site)) !== null;
+};
 await Promise.all(panels.map(async (panel) => {
   const { path } = panel;
   if (!(await open(panel, path)) && path !== "/") await open(panel, "/"); // a mentett mappa azóta eltűnt

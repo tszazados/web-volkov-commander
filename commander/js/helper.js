@@ -62,8 +62,46 @@ export async function confirmPairing(code) {
   localStorage.setItem(TOKEN_KEY, received);
 }
 
+/**
+ * Ha egy hálózati kapcsolat bejelentkezést kér (pl. szakadás után, mentett jelszó nélkül), a Commander ezzel kérdez;
+ * true, ha sikerült csatlakozni. Amíg nincs beállítva (induláskor), nem kérdezünk.
+ */
+export const networkHooks = { login: /** @type {((site: string) => Promise<boolean>) | null} */ (null) };
+
+/** Egy kapcsolathoz egyszerre egy bejelentkezés: a két panel ne kérje kétszer. @type {Map<string, Promise<boolean>>} */
+const logins = new Map();
+
+/** @param {string} site */
+function login(site) {
+  const pending = logins.get(site);
+  if (pending) return pending;
+  const started = (networkHooks.login?.(site) ?? Promise.resolve(false)).finally(() => logins.delete(site));
+  logins.set(site, started);
+  return started;
+}
+
+class LoginNeeded extends Error {
+  /** @param {string} message @param {string} site */
+  constructor(message, site) {
+    super(message);
+    this.site = site;
+  }
+}
+
 /** @param {Record<string, string | number>} params @param {AbortSignal} [signal] @param {Uint8Array} [body] */
 export async function helperRequest(params, signal, body) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await sendToHelper(params, signal, body);
+    } catch (error) {
+      const site = error instanceof LoginNeeded ? error.site : "";
+      if (!site || attempt > 0 || signal?.aborted || !(await login(site))) throw error;
+    }
+  }
+}
+
+/** @param {Record<string, string | number>} params @param {AbortSignal} [signal] @param {Uint8Array} [body] */
+async function sendToHelper(params, signal, body) {
   const headers = { Authorization: `Bearer ${token()}`, ...(body ? { "Content-Type": "application/octet-stream" } : {}) };
   const url = body ? `${HELPER_URL}/api?${encode(params)}` : `${HELPER_URL}/api`;
   let response;
@@ -76,7 +114,24 @@ export async function helperRequest(params, signal, body) {
   if (response.ok) return response;
   const data = await response.json().catch(() => ({}));
   if (response.status === 401) throw new Error("This browser is not paired with the helper: choose \"This computer\" in the drive list");
+  if (response.status === 428 && data.login) throw new LoginNeeded(data.error, data.login);
   throw new Error(data.error ?? `Helper error (${response.status})`);
+}
+
+/** A hálózati kapcsolatok kezelése; a régi segédprogram ezt még nem ismeri. @param {Record<string, string | number>} params */
+export async function networkCall(params) {
+  try {
+    return await (await sendToHelper(params)).json();
+  } catch (error) {
+    if (/** @type {Error} */ (error).message === "Unknown action") throw new HelperTooOld();
+    throw error;
+  }
+}
+
+export class HelperTooOld extends Error {
+  constructor() {
+    super("The helper program on this computer is too old for network connections");
+  }
 }
 
 /** A letölthető változatok; a telepítő a Commander helper/ mappájába teszi őket. */

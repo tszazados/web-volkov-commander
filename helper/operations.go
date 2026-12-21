@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -27,6 +26,8 @@ const (
 var (
 	errExists  = errors.New("exists")
 	errAborted = errors.New("aborted")
+	// Két külön gép között a Commander maga viszi át a fájlokat, ide ilyen kérés nem jön.
+	errElsewhere = errors.New("The source and the target are on different computers")
 )
 
 func randomHex(count int) string {
@@ -77,80 +78,76 @@ type entry struct {
 
 // canonical: a valódi hely; a létező szülőmappa linkjeit feloldja, a maradékot változatlanul hozzáteszi.
 // Magát az utolsó nevet nem oldja fel: egy link és a célja két külön fájl.
-func canonical(path string) string {
-	path = filepath.Clean(path)
-	current := filepath.Dir(path)
+func canonical(fs filesystem, path string) string {
+	path = fs.clean(path)
+	current := fs.dir(path)
 	if current == path {
 		return path
 	}
-	rest := filepath.Base(path)
+	rest := fs.base(path)
 	for {
-		if real, err := filepath.EvalSymlinks(current); err == nil {
-			return filepath.Join(real, rest)
+		if real, err := fs.RealPath(current); err == nil {
+			return fs.join(real, rest)
 		}
-		parent := filepath.Dir(current)
+		parent := fs.dir(current)
 		if parent == current {
-			return filepath.Join(current, rest)
+			return fs.join(current, rest)
 		}
-		rest = filepath.Join(filepath.Base(current), rest)
+		rest = fs.join(fs.base(current), rest)
 		current = parent
 	}
 }
 
 // sameFilesystem: egyetlen átnevezéssel odavihető-e.
-func sameFilesystem(from, to string) bool {
-	parent := filepath.Dir(canonical(to))
-	for {
-		if info, err := os.Stat(parent); err == nil && info.IsDir() {
-			break
-		}
-		next := filepath.Dir(parent)
+func sameFilesystem(fs filesystem, from, to string) bool {
+	parent := fs.dir(canonical(fs, to))
+	for !leadsToDirectory(fs, parent) {
+		next := fs.dir(parent)
 		if next == parent {
 			break
 		}
 		parent = next
 	}
-	return sameDevice(canonical(from), parent)
+	return fs.sameDevice(canonical(fs, from), parent)
 }
 
-func isDirectory(path string) bool {
-	info, err := os.Lstat(path)
+func isDirectory(fs filesystem, path string) bool {
+	info, err := fs.Lstat(path)
 	return err == nil && info.IsDir()
 }
 
 // leadsToDirectory: mappa, vagy mappára mutató link.
-func leadsToDirectory(path string) bool {
-	info, err := os.Stat(path)
+func leadsToDirectory(fs filesystem, path string) bool {
+	info, err := fs.Stat(path)
 	return err == nil && info.IsDir()
 }
 
 // walk: egy fájl vagy mappa a teljes tartalmával, a mappák elöl; a linkekbe nem lép be.
 // Áthelyezésnél, ami egyben átnevezhető, az egyetlen tétel; a többi mappa a végén még egyszer jön, törlésre.
-func walk(path, to string, move bool, into *[]entry) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return fail("File not found: " + toClient(path))
-	}
+func walk(fs filesystem, path string, info os.FileInfo, to string, move bool, into *[]entry) error {
 	dir := info.IsDir()
-	whole := move && !leadsToDirectory(to) && sameFilesystem(path, to)
-	item := entry{From: toClient(path), Dir: dir}
+	whole := move && !leadsToDirectory(fs, to) && sameFilesystem(fs, path, to)
+	item := entry{From: fs.client(path), Dir: dir}
 	if !dir && !whole && info.Mode().IsRegular() {
 		item.Size = info.Size()
 	}
 	if to != "" {
-		item.To = toClient(to)
+		item.To = fs.client(to)
 	}
 	*into = append(*into, item)
 	if !dir || whole {
 		return nil
 	}
-	names, _ := sortedNames(path)
-	for _, name := range names {
+	children, err := sortedEntries(fs, path)
+	if err != nil && !errors.Is(err, os.ErrPermission) {
+		return err // pl. megszakadt a kapcsolat: a hiányos lista hiányos másolat lenne
+	}
+	for _, child := range children {
 		next := ""
 		if to != "" {
-			next = filepath.Join(to, name)
+			next = fs.join(to, child.Name())
 		}
-		if err := walk(filepath.Join(path, name), next, move, into); err != nil {
+		if err := walk(fs, fs.join(path, child.Name()), child, next, move, into); err != nil {
 			return err
 		}
 	}
@@ -163,7 +160,7 @@ func walk(path, to string, move bool, into *[]entry) error {
 }
 
 func scanAction(q request) (any, error) {
-	base, err := q.path("path")
+	fs, base, err := q.path("path")
 	if err != nil {
 		return nil, err
 	}
@@ -176,35 +173,46 @@ func scanAction(q request) (any, error) {
 	verb := map[bool]string{true: "move", false: "copy"}[move]
 	destination := ""
 	if target != "" {
-		if destination, err = mustNative(target); err != nil {
+		other, path, err := mustResolve(target)
+		if err != nil {
 			return nil, err
 		}
+		if other != fs {
+			return nil, errElsewhere
+		}
+		destination = path
 	}
-	into := len(names) > 1 || strings.HasSuffix(target, "/") || leadsToDirectory(destination)
+	into := len(names) > 1 || strings.HasSuffix(target, "/") || leadsToDirectory(fs, destination)
 	items := []entry{}
 	for _, name := range names {
-		if !validName(name) {
+		if !fs.validName(name) {
 			return nil, fail("Invalid file name")
 		}
-		root := filepath.Join(base, name)
+		root := fs.join(base, name)
 		to := destination
 		if into {
-			to = filepath.Join(destination, name)
+			to = fs.join(destination, name)
 		}
 		if target != "" {
-			source, result := canonical(root), canonical(to)
+			source, result := canonical(fs, root), canonical(fs, to)
 			// Windowson a kis- és nagybetű cseréje ugyanaz a fájl, de érvényes átnevezés.
-			recase := move && source != result && filepath.Base(source) != filepath.Base(result)
-			if samePath(source, result) && !recase {
+			recase := move && source != result && fs.base(source) != fs.base(result)
+			if fs.samePath(source, result) && !recase {
 				return nil, fail("You can't " + verb + " a file to itself")
 			}
-			if isDirectory(root) && hasPathPrefix(result, source) {
+			if isDirectory(fs, root) && fs.hasPathPrefix(result, source) {
 				return nil, fail("You can't " + verb + " a directory into itself")
 			}
 		} else {
 			to = ""
 		}
-		if err := walk(root, to, move, &items); err != nil {
+		info, err := fs.Lstat(root)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fail("File not found: " + fs.client(root))
+		} else if err != nil {
+			return nil, err
+		}
+		if err := walk(fs, root, info, to, move, &items); err != nil {
 			return nil, err
 		}
 	}
@@ -224,6 +232,13 @@ func processAction(q request) error {
 		mode = "ask"
 	}
 	first := q.text("first")
+	if len(items) == 0 {
+		return fail("Invalid parameter: data")
+	}
+	fs, _, err := mustResolve(items[0].From) // a stream előtt, hogy a bejelentkezést még kérni lehessen
+	if err != nil {
+		return err
+	}
 	stream := startStream(q)
 	last := time.Time{}
 	for index, item := range items {
@@ -242,26 +257,32 @@ func processAction(q request) error {
 			return nil
 		}
 		err := func() error {
-			from, err := mustNative(item.From)
+			owner, from, err := mustResolve(item.From)
 			if err != nil {
 				return err
 			}
 			to := ""
 			if item.To != "" {
-				if to, err = mustNative(item.To); err != nil {
+				target, path, err := mustResolve(item.To)
+				if err != nil {
 					return err
 				}
+				if target != owner {
+					return errElsewhere
+				}
+				to = path
 			}
+			fs = owner // szakadás után új kapcsolat lehet
 			switch {
 			case action == "delete":
-				return os.Remove(from)
+				return fs.Remove(from)
 			case action == "move" && item.Remove:
-				_, err := removePath(from, true)
+				_, err := removePath(fs, from, true)
 				return err
 			case action == "move":
-				return moveItem(from, to, itemMode, report)
+				return moveItem(fs, from, to, itemMode, report)
 			default:
-				return copyItem(from, to, itemMode, report)
+				return copyItem(fs, from, to, itemMode, report)
 			}
 		}()
 		switch {
@@ -279,76 +300,79 @@ func processAction(q request) error {
 	return nil
 }
 
-func copyItem(from, to, mode string, report func(int64) error) error {
-	info, err := os.Lstat(from)
+func copyItem(fs filesystem, from, to, mode string, report func(int64) error) error {
+	info, err := fs.Lstat(from)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(to), 0o777); err != nil {
+	if err := fs.MkdirAll(fs.dir(to)); err != nil {
 		return fail("Can't create the directory: " + explain(err))
 	}
 	if info.IsDir() {
-		if leadsToDirectory(to) {
+		if leadsToDirectory(fs, to) {
 			return nil
 		}
-		if _, err := os.Lstat(to); err == nil {
+		if _, err := fs.Lstat(to); err == nil {
 			return fail("A file with this name already exists")
 		}
-		if err := os.Mkdir(to, info.Mode().Perm()|0o700); err != nil {
+		if err := fs.Mkdir(to, info.Mode().Perm()|0o700); err != nil {
 			return err
 		}
 		return nil
 	}
-	if isDirectory(to) {
+	if isDirectory(fs, to) {
 		return fail("A directory with this name already exists")
 	}
-	_, statError := os.Lstat(to)
+	_, statError := fs.Lstat(to)
 	exists := statError == nil
 	if mode == "ask" && exists {
 		return errExists
 	}
 	if mode == "append" && exists {
-		return appendFile(from, to, report)
+		return appendFile(fs, from, to, report)
 	}
 
 	// Átmeneti néven készül, így megszakadáskor a régi fájl ép marad, és félkész sem keletkezik.
-	temporary := filepath.Join(filepath.Dir(to), ".commander-"+randomHex(6))
-	defer os.Remove(temporary)
+	temporary := fs.join(fs.dir(to), ".commander-"+randomHex(6))
+	defer fs.Remove(temporary)
 	if info.Mode()&os.ModeSymlink != 0 {
-		link, err := os.Readlink(from)
+		link, err := fs.Readlink(from)
 		if err != nil {
 			return err
 		}
-		if err := os.Symlink(link, temporary); err != nil {
+		if err := fs.Symlink(link, temporary); err != nil {
 			return err
 		}
 	} else {
-		if err := copyContents(from, temporary, false, report); err != nil {
+		if err := copyContents(fs, from, temporary, false, report); err != nil {
 			return err
 		}
-		_ = os.Chmod(temporary, info.Mode().Perm())
-		_ = os.Chtimes(temporary, info.ModTime(), info.ModTime())
+		_ = fs.Chmod(temporary, info.Mode().Perm())
+		_ = fs.Chtimes(temporary, info.ModTime())
 	}
-	return os.Rename(temporary, to)
+	return fs.Rename(temporary, to)
 }
 
-func appendFile(from, to string, report func(int64) error) error {
-	info, err := os.Stat(to)
+func appendFile(fs filesystem, from, to string, report func(int64) error) error {
+	info, err := fs.Stat(to)
 	if err != nil {
 		return err
 	}
-	if source, err := os.Stat(from); err == nil && os.SameFile(source, info) {
+	source, sourceError := fs.RealPath(from)
+	target, targetError := fs.RealPath(to)
+	same := sourceError == nil && targetError == nil && fs.samePath(source, target)
+	if source, err := fs.Stat(from); same || (err == nil && os.SameFile(source, info)) {
 		return fail("You can't append a file to itself")
 	}
-	if err := copyContents(from, to, true, report); err != nil {
-		_ = os.Truncate(to, info.Size())
+	if err := copyContents(fs, from, to, true, report); err != nil {
+		_ = fs.Truncate(to, info.Size())
 		return err
 	}
 	return nil
 }
 
-func copyContents(from, to string, appendTo bool, report func(int64) error) error {
-	input, _, err := openFile(from)
+func copyContents(fs filesystem, from, to string, appendTo bool, report func(int64) error) error {
+	input, _, err := openFile(fs, from)
 	if err != nil {
 		return err
 	}
@@ -357,7 +381,7 @@ func copyContents(from, to string, appendTo bool, report func(int64) error) erro
 	if appendTo {
 		flags = os.O_WRONLY | os.O_APPEND
 	}
-	output, err := os.OpenFile(to, flags, 0o600) // amíg nem kapja meg a végleges jogait, más ne olvashassa
+	output, err := fs.OpenFile(to, flags, 0o600) // amíg nem kapja meg a végleges jogait, más ne olvashassa
 	if err != nil {
 		return err
 	}
@@ -391,33 +415,39 @@ func copyContents(from, to string, appendTo bool, report func(int64) error) erro
 }
 
 // moveItem: átnevezés, vagy másik meghajtóra másolás és törlés.
-func moveItem(from, to, mode string, report func(int64) error) error {
-	info, err := os.Lstat(from)
+func moveItem(fs filesystem, from, to, mode string, report func(int64) error) error {
+	info, err := fs.Lstat(from)
 	if err != nil {
 		return err
 	}
-	_, statError := os.Lstat(to)
+	_, statError := fs.Lstat(to)
 	exists := statError == nil
-	if (info.IsDir() && exists && !samePath(canonical(from), canonical(to))) || mode == "append" || !sameFilesystem(from, to) {
-		if err := copyItem(from, to, mode, report); err != nil {
+	if (info.IsDir() && exists && !fs.samePath(canonical(fs, from), canonical(fs, to))) || mode == "append" || !sameFilesystem(fs, from, to) {
+		if err := copyItem(fs, from, to, mode, report); err != nil {
 			return err
 		}
 		if !info.IsDir() {
-			return os.Remove(from)
+			return fs.Remove(from)
 		}
 		return nil
 	}
-	recase := samePath(canonical(from), canonical(to))
-	if isDirectory(to) && !recase {
+	recase := fs.samePath(canonical(fs, from), canonical(fs, to))
+	if isDirectory(fs, to) && !recase {
 		return fail("A directory with this name already exists")
 	}
 	if exists && mode == "ask" && !recase {
 		return errExists
 	}
-	if err := os.MkdirAll(filepath.Dir(to), 0o777); err != nil {
+	if err := fs.MkdirAll(fs.dir(to)); err != nil {
 		return fail("Can't create the directory: " + explain(err))
 	}
-	return os.Rename(from, to)
+	if err := fs.Rename(from, to); info.IsDir() || !fs.crossDevice(err) {
+		return err
+	}
+	if err := copyItem(fs, from, to, "overwrite", report); err != nil {
+		return err
+	}
+	return fs.Remove(from)
 }
 
 // ------------------------------------------------------------------ Mappaméretek, fájlkeresés
@@ -427,13 +457,18 @@ func sizesAction(q request) error {
 	if err := q.list(&paths); err != nil {
 		return err
 	}
+	if len(paths) > 0 {
+		if _, _, err := mustResolve(paths[0]); errors.As(err, new(loginError)) {
+			return err
+		}
+	}
 	stream := startStream(q)
 	last := time.Time{}
 	results := []map[string]int64{}
 	for index, value := range paths {
 		total := map[string]int64{"files": 0, "dirs": 0, "bytes": 0, "denied": 0}
 		seen := map[string]bool{}
-		path, err := mustNative(value)
+		fs, path, err := mustResolve(value)
 		stack := []string{path}
 		if err != nil {
 			stack = nil
@@ -442,24 +477,19 @@ func sizesAction(q request) error {
 		for len(stack) > 0 {
 			dir := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
-			entries, err := os.ReadDir(dir)
+			entries, err := fs.ReadDir(dir)
 			if err != nil {
 				total["denied"]++
 				continue
 			}
-			for _, item := range entries {
-				full := filepath.Join(dir, item.Name())
-				info, err := os.Lstat(full)
-				if err != nil {
-					continue
-				}
+			for _, info := range entries {
 				if info.IsDir() {
 					total["dirs"]++
-					stack = append(stack, full)
+					stack = append(stack, fs.join(dir, info.Name()))
 					continue
 				}
 				total["files"]++
-				if key, linked := hardLinkKey(info); linked {
+				if key, linked := fs.hardLinkKey(info); linked {
 					if seen[key] {
 						continue
 					}
@@ -510,7 +540,7 @@ func findFilesAction(q request) error {
 	if err != nil {
 		return err
 	}
-	path, err := native(value)
+	fs, path, err := resolve(value)
 	if err != nil {
 		return err
 	}
@@ -523,7 +553,7 @@ func findFilesAction(q request) error {
 				stack = append([]string{native}, stack...)
 			}
 		}
-	} else if !leadsToDirectory(path) {
+	} else if !leadsToDirectory(fs, path) {
 		return fail("Directory not found")
 	} else {
 		stack = append(stack, path)
@@ -543,30 +573,31 @@ func findFilesAction(q request) error {
 		stack = stack[:len(stack)-1]
 		if time.Since(last) >= heartbeatTime {
 			last = time.Now()
-			if stream.send(map[string]any{"scan": toClient(dir)}) != nil {
+			if stream.send(map[string]any{"scan": fs.client(dir)}) != nil {
 				return nil
 			}
 		}
-		names, err := sortedNames(dir)
+		entries, err := sortedEntries(fs, dir)
 		if err != nil {
 			continue
 		}
 		subdirs := []string{}
-		for _, name := range names {
-			full := filepath.Join(dir, name)
-			dir := isDirectory(full)
-			if dir && !pseudoFilesystem(full) {
+		for _, info := range entries {
+			name := info.Name()
+			full := fs.join(dir, name)
+			dir := info.IsDir()
+			if dir && !fs.pseudo(full) {
 				subdirs = append(subdirs, full)
 			}
 			if !pattern.MatchString(name) {
 				continue
 			}
 			if len(text) > 0 {
-				if dir || !fileContains(full, text, stopped) {
+				if dir || !fileContains(fs, full, text, stopped) {
 					continue
 				}
 			}
-			if stream.send(map[string]any{"found": toClient(full), "dir": dir}) != nil {
+			if stream.send(map[string]any{"found": fs.client(full), "dir": dir}) != nil {
 				return nil
 			}
 			found++
@@ -584,12 +615,12 @@ func findFilesAction(q request) error {
 	return nil
 }
 
-func fileContains(path string, needle []byte, stopped func() error) bool {
-	info, err := os.Stat(path)
+func fileContains(fs filesystem, path string, needle []byte, stopped func() error) bool {
+	info, err := fs.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	file, err := os.Open(path)
+	file, err := fs.OpenFile(path, os.O_RDONLY, 0)
 	if err != nil {
 		return false
 	}

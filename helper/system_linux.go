@@ -68,7 +68,7 @@ func drives() []drive {
 	byPath := map[string]drive{}
 	for _, m := range mounts() {
 		internal := (internalPath.MatchString(m.Path) && !strings.HasPrefix(m.Path, "/run/media/")) || m.Type == "squashfs" || m.Type == "overlay" || pseudoTypes[m.Type]
-		if (internal && m.Path != "/") || !isDirectory(m.Path) {
+		if (internal && m.Path != "/") || !isDirectory(localFiles{}, m.Path) {
 			continue
 		}
 		if _, err := os.ReadDir(m.Path); err != nil {

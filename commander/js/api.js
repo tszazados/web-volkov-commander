@@ -1,7 +1,7 @@
 // @ts-check
 import * as local_ from "./local.js";
 import { helperRequest } from "./helper.js";
-import { isHelper, isLocal, resolvePath } from "./paths.js";
+import { driveRoot, isHelper, isLocal, isNetwork, resolvePath, splitDrive } from "./paths.js";
 /**
  * @typedef {Record<string, string | number>} Params
  * @typedef {{ pid?: number, out?: string, cwd?: string }} RunMessage
@@ -49,9 +49,9 @@ export async function remoteCall(path, params, signal) {
   return (await requestFor(path)(params, signal)).json();
 }
 
-/** Ugyanannak a gazdának szólnak-e (helyi mappák esetén: mind helyi-e). @param {string[]} paths */
+/** Ugyanannak a gazdának szólnak-e (helyi mappák esetén: mind helyi-e). Minden hálózati kapcsolat külön gazda. @param {string[]} paths */
 const sameOwner = (paths) => {
-  const owner = (/** @type {string} */ path) => (isLocal(path) ? "local" : isHelper(path) ? "helper" : "server");
+  const owner = (/** @type {string} */ path) => (isLocal(path) ? "local" : isNetwork(path) ? splitDrive(path).drive : isHelper(path) ? "helper" : "server");
   return paths.every((path) => owner(path) === owner(paths[0]));
 };
 
@@ -68,7 +68,7 @@ export async function call(params, signal) {
       const name = String(params.name);
       const target = resolvePath(path, name);
       if (isLocal(target)) return local_.makeDirectory(path, name);
-      if (!sameOwner([path, target])) return remoteCall(target, { action: "mkdir", path: isHelper(target) ? "pc:/" : "/", name: target }, signal);
+      if (!sameOwner([path, target])) return remoteCall(target, { action: "mkdir", path: isHelper(target) ? driveRoot(target) : "/", name: target }, signal);
       break;
     }
     case "scan": {

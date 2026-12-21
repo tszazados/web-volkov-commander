@@ -10,10 +10,10 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -48,13 +48,13 @@ func (q request) number(name string) int64 {
 	return value
 }
 
-// path: a paraméter útvonala a gép saját alakjában.
-func (q request) path(name string) (string, error) {
+// path: a paraméter útvonala: melyik fájlrendszeren, és annak a saját alakjában.
+func (q request) path(name string) (filesystem, string, error) {
 	value, err := q.param(name)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
-	return mustNative(value)
+	return mustResolve(value)
 }
 
 // list: a data paraméter JSON-listája.
@@ -78,6 +78,11 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	q := request{r, w}
 	result, err := dispatch(q)
+	var login loginError
+	if errors.As(err, &login) {
+		writeJSON(w, http.StatusPreconditionRequired, map[string]string{"error": login.Error(), "login": login.site})
+		return
+	}
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": explain(err)})
 		return
@@ -88,6 +93,9 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func dispatch(q request) (any, error) {
+	if result, found, err := networkAction(q); found {
+		return result, err
+	}
 	switch q.text("action") {
 	case "list":
 		return listAction(q)
@@ -96,37 +104,37 @@ func dispatch(q request) (any, error) {
 	case "drives":
 		return map[string]any{"drives": drives()}, nil
 	case "stat":
-		path, err := q.path("path")
+		fs, path, err := q.path("path")
 		if err != nil {
 			return nil, err
 		}
-		return statPath(path), nil
+		return statPath(fs, path), nil
 	case "download":
 		return nil, download(q)
 	case "upload":
 		return upload(q)
 	case "uploadabort":
-		path, err := q.path("path")
+		fs, path, err := q.path("path")
 		if err != nil {
 			return nil, err
 		}
-		temporary, err := uploadTemporary(path, q.text("token"))
+		temporary, err := uploadTemporary(fs, path, q.text("token"))
 		if err != nil {
 			return nil, err
 		}
-		return map[string]bool{"removed": os.Remove(temporary) == nil}, nil
+		return map[string]bool{"removed": fs.Remove(temporary) == nil}, nil
 	case "mkdirs":
-		path, err := q.path("path")
+		fs, path, err := q.path("path")
 		if err != nil {
 			return nil, err
 		}
-		return ensureDirectory(path)
+		return ensureDirectory(fs, path)
 	case "remove":
-		path, err := q.path("path")
+		fs, path, err := q.path("path")
 		if err != nil {
 			return nil, err
 		}
-		return removePath(path, q.text("emptied") == "1")
+		return removePath(fs, path, q.text("emptied") == "1")
 	case "mkdir":
 		return makeDirectory(q)
 	case "read":
@@ -150,7 +158,7 @@ func dispatch(q request) (any, error) {
 	case "findfiles":
 		return nil, findFilesAction(q)
 	case "run", "stop":
-		return nil, fail("Commands can't be run on this computer yet")
+		return nil, fail("Commands can't be run here yet")
 	}
 	return nil, fail("Unknown action")
 }
@@ -170,7 +178,7 @@ func listAction(q request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	path, err := native(value)
+	fs, path, err := resolve(value)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +189,7 @@ func listAction(q request) (any, error) {
 		}
 		return map[string]any{"items": items}, nil
 	}
-	info, err := os.Stat(path)
+	info, err := fs.Stat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, fail("Directory not found")
@@ -191,28 +199,19 @@ func listAction(q request) (any, error) {
 	if !info.IsDir() {
 		return nil, fail("Not a directory")
 	}
-	entries, err := os.ReadDir(path)
-	if err != nil {
+	entries, err := fs.ReadDir(path)
+	if errors.Is(err, os.ErrPermission) {
 		return nil, fail("Access denied")
+	} else if err != nil {
+		return nil, err
 	}
-	if !isRootPath(value) {
+	if remoteRoot := strings.HasPrefix(value, networkPrefix) && path == "/"; !remoteRoot && !isRootPath(value) {
 		items = append(items, listItem{Name: "..", Dir: true, Time: float64(info.ModTime().Unix()), Mode: uint32(info.Mode().Perm())})
 	}
-	for _, entry := range entries {
-		full := filepath.Join(path, entry.Name())
-		// Törött linknél a cél adatai helyett a linké.
-		stat, err := os.Stat(full)
-		if err != nil {
-			stat, err = os.Lstat(full)
-		}
-		item := listItem{Name: entry.Name()}
-		if err == nil {
-			item.Dir = stat.IsDir()
-			item.Time = float64(stat.ModTime().Unix())
-			item.Mode = unixMode(stat)
-			if !item.Dir {
-				item.Size = stat.Size()
-			}
+	for _, info := range fs.follow(path, entries) {
+		item := listItem{Name: info.Name(), Dir: info.IsDir(), Time: float64(info.ModTime().Unix()), Mode: unixMode(info)}
+		if !item.Dir {
+			item.Size = info.Size()
 		}
 		items = append(items, item)
 	}
@@ -239,22 +238,26 @@ func infoAction(q request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	path, err := native(value)
+	fs, path, err := resolve(value)
 	if err != nil {
 		return nil, err
+	}
+	var note any
+	if path != "" {
+		if file, _, err := openFile(fs, fs.join(path, "dirinfo")); err == nil {
+			data, _ := io.ReadAll(io.LimitReader(file, 4096))
+			file.Close()
+			note = string(data)
+		}
+	}
+	if remote, ok := fs.(sftpFiles); ok {
+		info := networkInfo(remote, path)
+		info["dirinfo"] = note
+		return info, nil
 	}
 	total, free := diskSpace(path)
 	memory, memoryFree := memoryInfo()
 	mount := mountOf(path)
-	var note any
-	if path != "" {
-		if data, err := os.ReadFile(filepath.Join(path, "dirinfo")); err == nil {
-			if len(data) > 4096 {
-				data = data[:4096]
-			}
-			note = string(data)
-		}
-	}
 	host, _ := os.Hostname()
 	return map[string]any{
 		"device": mount.Device, "mount": mount.Path, "total": total, "free": free,
@@ -272,23 +275,23 @@ type drive struct {
 
 // ------------------------------------------------------------------ Átvitel
 
-func statPath(path string) map[string]any {
-	info, err := os.Lstat(path)
+func statPath(fs filesystem, path string) map[string]any {
+	info, err := fs.Lstat(path)
 	if err != nil {
 		return map[string]any{"exists": false, "dir": false, "size": 0, "time": 0}
 	}
-	dir := leadsToDirectory(path)
+	dir := leadsToDirectory(fs, path)
 	size := int64(0)
 	if !dir {
-		if target, err := os.Stat(path); err == nil {
+		if target, err := fs.Stat(path); err == nil {
 			size = target.Size()
 		}
 	}
 	return map[string]any{"exists": true, "dir": dir, "size": size, "time": info.ModTime().Unix()}
 }
 
-func openFile(path string) (*os.File, os.FileInfo, error) {
-	info, err := os.Stat(path)
+func openFile(fs filesystem, path string) (fileHandle, os.FileInfo, error) {
+	info, err := fs.Stat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil, fail("File not found")
@@ -298,16 +301,16 @@ func openFile(path string) (*os.File, os.FileInfo, error) {
 	if !info.Mode().IsRegular() {
 		return nil, nil, fail("Not a regular file")
 	}
-	file, err := os.Open(path)
+	file, err := fs.OpenFile(path, os.O_RDONLY, 0)
 	return file, info, err
 }
 
 func download(q request) error {
-	path, err := q.path("path")
+	fs, path, err := q.path("path")
 	if err != nil {
 		return err
 	}
-	file, info, err := openFile(path)
+	file, info, err := openFile(fs, path)
 	if err != nil {
 		return err
 	}
@@ -321,16 +324,16 @@ func download(q request) error {
 	return nil
 }
 
-func uploadTemporary(path, token string) (string, error) {
+func uploadTemporary(fs filesystem, path, token string) (string, error) {
 	if len(token) < 12 || len(token) > 32 || strings.Trim(token, "0123456789abcdef") != "" {
 		return "", fail("Invalid parameter: token")
 	}
-	return filepath.Join(filepath.Dir(path), ".commander-up-"+token), nil
+	return fs.join(fs.dir(path), ".commander-up-"+token), nil
 }
 
 // upload: egy darab; átmeneti fájlba gyűlik, és az utolsó darabnál kapja meg a nevét.
 func upload(q request) (any, error) {
-	path, err := q.path("path")
+	fs, path, err := q.path("path")
 	if err != nil {
 		return nil, err
 	}
@@ -338,15 +341,15 @@ func upload(q request) (any, error) {
 	if err != nil {
 		return nil, fail("The upload was interrupted")
 	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o777); err != nil {
+	dir := fs.dir(path)
+	if err := fs.MkdirAll(dir); err != nil {
 		return nil, fail("Can't create the directory: " + explain(err))
 	}
-	if info, err := os.Lstat(path); err == nil && info.IsDir() {
+	if info, err := fs.Lstat(path); err == nil && info.IsDir() {
 		return nil, fail("A directory with this name already exists")
 	}
 	if q.text("mode") == "append" {
-		file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o666)
+		file, err := fs.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o666)
 		if err != nil {
 			return nil, err
 		}
@@ -358,19 +361,19 @@ func upload(q request) (any, error) {
 		return map[string]int64{"size": info.Size()}, nil
 	}
 
-	temporary, err := uploadTemporary(path, q.text("token"))
+	temporary, err := uploadTemporary(fs, path, q.text("token"))
 	if err != nil {
 		return nil, err
 	}
 	offset := q.number("offset")
 	if offset == 0 {
-		removeAbandonedUploads(dir)
+		removeAbandonedUploads(fs, dir)
 	}
 	flags := os.O_WRONLY | os.O_CREATE
 	if offset == 0 {
 		flags |= os.O_EXCL
 	}
-	file, err := os.OpenFile(temporary, flags, 0o600)
+	file, err := fs.OpenFile(temporary, flags, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -387,51 +390,62 @@ func upload(q request) (any, error) {
 	}()
 	if err == nil && q.text("last") == "1" {
 		file.Close()
-		_ = os.Chmod(temporary, 0o644)
+		mode := os.FileMode(0o644)
+		if previous, err := fs.Stat(path); err == nil {
+			mode = previous.Mode().Perm() // a lecserélt fájl jogai maradnak
+		}
+		_ = fs.Chmod(temporary, mode)
 		if seconds := q.number("time"); seconds > 0 {
 			stamp := time.Unix(seconds, 0)
-			_ = os.Chtimes(temporary, stamp, stamp)
+			_ = fs.Chtimes(temporary, stamp)
 		}
-		err = os.Rename(temporary, path)
+		err = fs.Rename(temporary, path)
 	}
 	if err != nil {
-		_ = os.Remove(temporary)
+		_ = fs.Remove(temporary)
 		return nil, err
 	}
 	return map[string]int64{"size": size}, nil
 }
 
+// uploadsChecked: mikor néztük meg utoljára a mappát; nagy, távoli mappát nem listázunk minden fájl előtt.
+var uploadsChecked sync.Map
+
 // removeAbandonedUploads: ami egy órája nem nőtt, az már nem folytatódik.
-func removeAbandonedUploads(dir string) {
-	matches, _ := filepath.Glob(filepath.Join(dir, ".commander-up-*"))
-	for _, match := range matches {
-		if info, err := os.Lstat(match); err == nil && info.Mode().IsRegular() && time.Since(info.ModTime()) > time.Hour {
-			_ = os.Remove(match)
+func removeAbandonedUploads(fs filesystem, dir string) {
+	if last, found := uploadsChecked.Load(fs.client(dir)); found && time.Since(last.(time.Time)) < time.Hour {
+		return
+	}
+	uploadsChecked.Store(fs.client(dir), time.Now())
+	entries, _ := fs.ReadDir(dir)
+	for _, info := range entries {
+		if strings.HasPrefix(info.Name(), ".commander-up-") && info.Mode().IsRegular() && time.Since(info.ModTime()) > time.Hour {
+			_ = fs.Remove(fs.join(dir, info.Name()))
 		}
 	}
 }
 
-func ensureDirectory(path string) (any, error) {
-	if leadsToDirectory(path) {
-		return map[string]string{"path": toClient(path)}, nil
+func ensureDirectory(fs filesystem, path string) (any, error) {
+	if leadsToDirectory(fs, path) {
+		return map[string]string{"path": fs.client(path)}, nil
 	}
-	if _, err := os.Lstat(path); err == nil {
+	if _, err := fs.Lstat(path); err == nil {
 		return nil, fail("A file with this name already exists")
 	}
-	if err := os.MkdirAll(path, 0o777); err != nil {
+	if err := fs.MkdirAll(path); err != nil {
 		return nil, err
 	}
-	return map[string]string{"path": toClient(path)}, nil
+	return map[string]string{"path": fs.client(path)}, nil
 }
 
-func removePath(path string, emptied bool) (any, error) {
+func removePath(fs filesystem, path string, emptied bool) (any, error) {
 	if emptied {
-		entries, err := os.ReadDir(path)
+		entries, err := fs.ReadDir(path)
 		if err != nil || len(entries) > 0 {
 			return map[string]bool{"removed": false}, nil
 		}
 	}
-	if err := os.Remove(path); err != nil {
+	if err := fs.Remove(path); err != nil {
 		return nil, err
 	}
 	return map[string]bool{"removed": true}, nil
@@ -442,30 +456,30 @@ func makeDirectory(q request) (any, error) {
 	base := q.text("path")
 	name := q.text("name")
 	target := name
-	if !strings.HasPrefix(name, prefix) {
+	if !strings.HasPrefix(name, prefix) && !strings.HasPrefix(name, networkPrefix) {
 		target = joinClient(base, strings.ReplaceAll(name, "\\", "/"))
 	}
-	path, err := mustNative(target)
+	fs, path, err := mustResolve(target)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := os.Lstat(path); err == nil {
+	if _, err := fs.Lstat(path); err == nil {
 		return nil, fail("A file or directory with this name already exists")
 	}
-	if err := os.MkdirAll(path, 0o777); err != nil {
+	if err := fs.MkdirAll(path); err != nil {
 		return nil, err
 	}
-	return map[string]string{"path": toClient(path)}, nil
+	return map[string]string{"path": fs.client(path)}, nil
 }
 
 // ------------------------------------------------------------------ Nézőke, szerkesztő
 
 func readPart(q request) error {
-	path, err := q.path("path")
+	fs, path, err := q.path("path")
 	if err != nil {
 		return err
 	}
-	file, info, err := openFile(path)
+	file, info, err := openFile(fs, path)
 	if err != nil {
 		return err
 	}
@@ -494,12 +508,12 @@ func readPart(q request) error {
 }
 
 func findAction(q request) (any, error) {
-	path, err := q.path("path")
+	fs, path, err := q.path("path")
 	if err != nil {
 		return nil, err
 	}
 	needle, _ := base64.StdEncoding.DecodeString(q.text("text"))
-	file, _, err := openFile(path)
+	file, _, err := openFile(fs, path)
 	if err != nil {
 		return nil, err
 	}
@@ -513,7 +527,7 @@ func findAction(q request) (any, error) {
 }
 
 // searchFile: a keresett szöveg első helye offset után, kis- és nagybetűtől függetlenül (ASCII), vagy -1.
-func searchFile(file *os.File, offset int64, needle []byte, stopped func() error) (int64, error) {
+func searchFile(file io.ReaderAt, offset int64, needle []byte, stopped func() error) (int64, error) {
 	if len(needle) == 0 {
 		return offset, nil
 	}
@@ -553,11 +567,11 @@ func lowerASCII(data []byte) []byte {
 }
 
 func sendImage(q request) error {
-	path, err := q.path("path")
+	fs, path, err := q.path("path")
 	if err != nil {
 		return err
 	}
-	file, info, err := openFile(path)
+	file, info, err := openFile(fs, path)
 	if err != nil {
 		return err
 	}
@@ -582,11 +596,11 @@ func sendImage(q request) error {
 }
 
 func loadFile(q request) error {
-	path, err := q.path("path")
+	fs, path, err := q.path("path")
 	if err != nil {
 		return err
 	}
-	file, info, err := openFile(path)
+	file, info, err := openFile(fs, path)
 	if err != nil {
 		return err
 	}
@@ -599,7 +613,7 @@ func loadFile(q request) error {
 		return err
 	}
 	writable := "0"
-	if probe, err := os.OpenFile(path, os.O_WRONLY, 0); err == nil {
+	if probe, err := fs.OpenFile(path, os.O_WRONLY, 0); err == nil {
 		probe.Close()
 		writable = "1"
 	}
@@ -614,7 +628,7 @@ func loadFile(q request) error {
 
 // saveAction: átmeneti fájlba, aztán átnevezéssel; ha azóta más is módosította, csak force-ra.
 func saveAction(q request) (any, error) {
-	path, err := q.path("path")
+	fs, path, err := q.path("path")
 	if err != nil {
 		return nil, err
 	}
@@ -624,10 +638,10 @@ func saveAction(q request) (any, error) {
 	}
 	stamp, size, force := q.text("time"), q.text("size"), q.text("force") == "1"
 	target := path
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+	if resolved, err := fs.RealPath(path); err == nil {
 		target = resolved // a link célját írjuk, a linket magát nem cseréljük le
 	}
-	info, statError := os.Stat(target)
+	info, statError := fs.Stat(target)
 	exists := statError == nil
 	if exists && !info.Mode().IsRegular() {
 		return nil, fail("Not a regular file")
@@ -638,34 +652,47 @@ func saveAction(q request) (any, error) {
 	if !exists && !force && stamp != "" {
 		return nil, fail("The file has been deleted")
 	}
-	if _, err := os.Stat(filepath.Dir(target)); err != nil {
+	if _, err := fs.Stat(fs.dir(target)); err != nil {
 		return nil, fail("Directory not found")
 	}
-	temporary := filepath.Join(filepath.Dir(target), ".commander-"+randomHex(6))
-	if err := os.WriteFile(temporary, data, 0o600); err != nil {
-		_ = os.Remove(temporary)
+	temporary := fs.join(fs.dir(target), ".commander-"+randomHex(6))
+	if err := writeFile(fs, temporary, data); err != nil {
+		_ = fs.Remove(temporary)
 		return nil, err
 	}
 	mode := os.FileMode(0o644)
 	if exists {
 		mode = info.Mode().Perm()
 	}
-	_ = os.Chmod(temporary, mode)
-	keepOwner(temporary, info)
-	if err := os.Rename(temporary, target); err != nil {
-		_ = os.Remove(temporary)
+	_ = fs.Chmod(temporary, mode)
+	fs.keepOwner(temporary, info)
+	if err := fs.Rename(temporary, target); err != nil {
+		_ = fs.Remove(temporary)
 		return nil, err
 	}
-	saved, err := os.Stat(target)
+	saved, err := fs.Stat(target)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]int64{"time": saved.ModTime().Unix(), "size": saved.Size()}, nil
 }
 
+// writeFile: új fájl, amit a végleges jogaiig más nem olvashat.
+func writeFile(fs filesystem, path string, data []byte) error {
+	file, err := fs.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(data)
+	if closeError := file.Close(); err == nil {
+		err = closeError
+	}
+	return err
+}
+
 // attributesAction: Ctrl+A, jogok (set, clear bitmaszkok) és módosítási idő.
 func attributesAction(q request) (any, error) {
-	base, err := q.path("path")
+	fs, base, err := q.path("path")
 	if err != nil {
 		return nil, err
 	}
@@ -677,17 +704,17 @@ func attributesAction(q request) (any, error) {
 	stamp := q.text("time")
 	errorsFound := []string{}
 	for _, name := range names {
-		if !validName(name) {
+		if !fs.validName(name) {
 			return nil, fail("Invalid file name")
 		}
-		path := filepath.Join(base, name)
-		info, err := os.Lstat(path)
+		path := fs.join(base, name)
+		info, err := fs.Lstat(path)
 		if err != nil {
 			errorsFound = append(errorsFound, name+": File not found")
 			continue
 		}
 		if info.Mode()&os.ModeSymlink == 0 && (set != 0 || clear != 0) {
-			if err := os.Chmod(path, (info.Mode().Perm()|set)&^clear); err != nil {
+			if err := fs.Chmod(path, (info.Mode().Perm()|set)&^clear); err != nil {
 				errorsFound = append(errorsFound, name+": "+explain(err))
 				continue
 			}
@@ -695,7 +722,7 @@ func attributesAction(q request) (any, error) {
 		if stamp != "" {
 			seconds, _ := strconv.ParseInt(stamp, 10, 64)
 			moment := time.Unix(seconds, 0)
-			if err := os.Chtimes(path, moment, moment); err != nil {
+			if err := fs.Chtimes(path, moment); err != nil {
 				errorsFound = append(errorsFound, name+": "+explain(err))
 			}
 		}
@@ -703,16 +730,9 @@ func attributesAction(q request) (any, error) {
 	return map[string]any{"errors": errorsFound}, nil
 }
 
-// sortedNames: egy mappa nevei ábécérendben.
-func sortedNames(path string) ([]string, error) {
-	entries, err := os.ReadDir(path)
-	if err != nil {
-		return nil, err
-	}
-	names := make([]string, len(entries))
-	for i, entry := range entries {
-		names[i] = entry.Name()
-	}
-	sort.Strings(names)
-	return names, nil
+// sortedEntries: egy mappa tételei név szerint; a linkek a saját adataikkal.
+func sortedEntries(fs filesystem, path string) ([]os.FileInfo, error) {
+	entries, err := fs.ReadDir(path)
+	sort.Slice(entries, func(a, b int) bool { return entries[a].Name() < entries[b].Name() })
+	return entries, err
 }

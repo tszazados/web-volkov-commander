@@ -1,18 +1,25 @@
 // @ts-check
 /**
  * Útvonalak. A szerver útvonalai /-rel kezdődnek; a böngészőben felvett helyi mappák meghajtóbetűvel:
- * "L:/alma/körte"; a segédprogram (a böngésző gépe) "pc:" előtaggal: "pc:/home/tib", "pc:/C:/Users".
+ * "L:/alma/körte"; a segédprogram (a böngésző gépe) "pc:" előtaggal: "pc:/home/tib", "pc:/C:/Users";
+ * a segédprogram hálózati kapcsolatai a nevükkel: "net:munka/var/www".
  */
 
 /** A böngészőben felvett helyi mappa (L:–P:). @param {string} path */
 export const isLocal = (path) => /^[A-Z]:/.test(path);
 
-/** A segédprogram útvonala. @param {string} path */
-export const isHelper = (path) => path.startsWith("pc:");
+/** A segédprogram útvonala: a böngésző gépe vagy egy hálózati kapcsolata. @param {string} path */
+export const isHelper = (path) => path.startsWith("pc:") || path.startsWith("net:");
+
+/** Egy hálózati kapcsolat útvonala. @param {string} path */
+export const isNetwork = (path) => path.startsWith("net:");
+
+/** A hálózati kapcsolat neve ("net:munka/…" → "munka"). @param {string} path */
+export const networkName = (path) => /^net:([^/]*)/.exec(path)?.[1] ?? "";
 
 /** "L:/a/b" → { drive: "L:", rest: "/a/b" }; a szerveren a drive üres. @param {string} path */
 export function splitDrive(path) {
-  const match = /^([A-Z]:|pc:)(\/.*)?$/.exec(path);
+  const match = /^([A-Z]:|pc:|net:[^/]+)(\/.*)?$/.exec(path);
   return match ? { drive: match[1], rest: match[2] || "/" } : { drive: "", rest: path };
 }
 
@@ -58,12 +65,14 @@ export function normalize(path) {
 }
 
 /**
- * A beírt név teljes útvonala. Meghajtóbetűvel a helyi meghajtón, /-rel vagy ~-mal a szerveren,
+ * A beírt név teljes útvonala. Meghajtóbetűvel a helyi meghajtón, pc:-vel és net:névvel a segédprogramon, /-rel vagy ~-mal a szerveren,
  * különben a base mappához képest. A ~ feloldása a szerver dolga, ezért az változatlan marad.
  * @param {string} base @param {string} input
  */
 export function resolvePath(base, input) {
   if (/^pc:/i.test(input)) return normalize(`pc:/${input.slice(3)}`);
+  const remote = /^net:([^/]+)(.*)$/i.exec(input);
+  if (remote) return normalize(`net:${remote[1]}/${remote[2]}`);
   const drive = /^([a-zA-Z]):(.*)$/.exec(input);
   if (drive) return normalize(`${drive[1].toUpperCase()}:/${drive[2]}`);
   if (input === "~" || input.startsWith("~/")) return input;

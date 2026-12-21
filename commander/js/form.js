@@ -7,7 +7,7 @@ import { clamp, printCentered, shorten } from "./text.js";
  * @typedef {{ type: "label", text: string, bright?: boolean }} Label
  * @typedef {{ type: "check", name: string, text: string, value: boolean }} Check
  * @typedef {{ type: "radio", name: string, text: string, value: string, checked?: boolean }} Radio
- * @typedef {{ type: "input", name: string, value: string, width: number }} Input
+ * @typedef {{ type: "input", name: string, value: string, width: number, secret?: boolean }} Input
  * @typedef {{ type: "button", text: string, id: string }} Button
  * @typedef {Label | Check | Radio | Input | Button} Field
  * @typedef {{ id: string, values: Record<string, string | boolean> }} FormResult
@@ -230,7 +230,8 @@ export class Form {
             }
             const offset = focused ? this.#offset : 0;
             screen.attr(focused ? inputCursor : input);
-            screen.printAt(column, rowY, [...field.value].slice(offset, offset + field.width).join("").padEnd(field.width));
+            const shown = field.secret ? "*".repeat([...field.value].length) : field.value;
+            screen.printAt(column, rowY, [...shown].slice(offset, offset + field.width).join("").padEnd(field.width));
             if (focused) cursorAt = [column + this.#caret - this.#offset, rowY];
             break;
           }

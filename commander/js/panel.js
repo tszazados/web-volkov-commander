@@ -355,14 +355,21 @@ export class Panel {
         column += part.length;
       });
     };
-    line(3, groupDigits(info.memory), " Bytes Memory");
-    line(4, groupDigits(info.memoryFree), " Bytes Free");
-    if (info.local) {
+    if (info.network) {
+      line(3, "", "Network connection ", shorten(info.mount.replace(/^net:/, ""), width - 24));
+      line(4, "", shorten(info.network, width - 4));
+    } else {
+      line(3, groupDigits(info.memory), " Bytes Memory");
+      line(4, groupDigits(info.memoryFree), " Bytes Free");
+    }
+    if (info.network && !info.total) {
+      line(6, "", "The server doesn't tell the free space");
+    } else if (info.local) {
       // A böngésző nem árulja el a helyi lemez méretét.
       line(5, "", "Local folder ", shorten(info.mount, width - 20));
       line(6, "", "on the computer running this browser");
     } else {
-      line(5, "", "Volume in drive ", shorten(info.mount, width - 34), " is ", shorten(info.device, 12));
+      if (!info.network) line(5, "", "Volume in drive ", shorten(info.mount, width - 34), " is ", shorten(info.device, 12));
       if (info.helper) line(2, "", "This computer: ", shorten(info.helper, width - 20));
       line(6, groupDigits(info.total), " total bytes on drive ", shorten(info.mount, width - 40));
       line(7, groupDigits(info.free), " bytes free on drive ", shorten(info.mount, width - 40));

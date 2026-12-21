@@ -27,6 +27,13 @@ it contains no code from it.
 - **This computer**: a small helper program for Windows and Linux (`helper/`) puts every drive of the
   computer running the browser into the drive chooser, with paths starting with `pc:/`. It listens only on
   127.0.0.1, and a page gets access only after you type the code shown in the helper's window.
+- **Network connections** (SFTP): "Network connections" in the drive chooser keeps a list of servers, and
+  the helper connects to them from the browser's computer, so passwords never pass through the Commander's
+  server. Paths look like `net:name/var/www`. The first time a server shows its key fingerprint; if the
+  key changes later, you get a warning before any password is sent. Passwords and key passphrases are saved
+  only if you ask, in `network.json` next to the helper's settings: encrypted for your user on Windows
+  (DPAPI), elsewhere protected only by the file's permissions. OpenSSH key files work; PuTTY keys have to be
+  exported to OpenSSH format; two-factor prompts are not supported yet.
 
 ## Install
 
@@ -71,6 +78,7 @@ With [Go](https://go.dev) installed, on Windows or Linux:
 ```sh
 cd helper
 go build
+go test ./...   # also runs the SFTP tests against OpenSSH's sftp-server, if it is installed
 ```
 
 ## Layout
@@ -78,7 +86,7 @@ go build
 | Folder      | What                                                                 |
 |-------------|----------------------------------------------------------------------|
 | `commander` | The web program: `index.html`, `js/`, and the PHP API (`api.php`)   |
-| `helper`    | The local helper program (Go, no dependencies)                       |
+| `helper`    | The local helper program (Go; SSH and SFTP from golang.org/x/crypto and pkg/sftp) |
 | `tools`     | `pack.php`, the installer builder, and `build-helper.sh`             |
 
 ## Fonts

@@ -2,7 +2,7 @@
 import { call } from "./api.js";
 /**
  * @typedef {{ fullName: string, name: string, ext: string, dir: boolean, size: number, date: Date, order: number, selected: boolean, mode: number, sized?: boolean }} Item
- * @typedef {{ device: string, mount: string, total: number, free: number, memory: number, memoryFree: number, dirinfo: string | null, local?: boolean, helper?: string }} Info
+ * @typedef {{ device: string, mount: string, total: number, free: number, memory: number, memoryFree: number, dirinfo: string | null, local?: boolean, helper?: string, network?: string }} Info
  * @typedef {{ device: string, path: string, type: string, total: number, free: number }} Drive
  * @typedef {"name" | "ext" | "time" | "size" | "unsorted"} Sort
  */
@@ -60,4 +60,4 @@ export function maskToRegExp(mask) {
   return new RegExp(`^${source}$`, "iu");
 }
 
-export { baseName, dirName, driveRoot, isHelper, isInside, isLocal, isRoot, joinPath, prefixOf, resolvePath } from "./paths.js";
+export { baseName, dirName, driveRoot, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, networkName, prefixOf, resolvePath } from "./paths.js";

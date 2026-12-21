@@ -26,6 +26,7 @@ export class Dialog {
   #value = ""; #caret = 0; #offset = 0;
   #typed = false; // az első leütött betű lecseréli a felkínált szöveget
   #button = 0;
+  #listTop = 0; // a hosszú lista első látható tétele
   #onInput;
   /** Elfogja a billentyűket, de még nem látszik. @type {boolean} */
   hidden = false;
@@ -113,7 +114,10 @@ export class Dialog {
     const x = clamp((this.#options.centerX ?? Math.floor(screen.cols / 2)) - Math.floor((width + 1) / 2), 0, screen.cols - width - 2);
     const center = x + Math.floor((width + 1) / 2);
     const separator = buttons.length > 0 && !error;
-    const content = text.length + list.length + (input ? 1 : 0) + (separator ? 1 : 0) + (buttons.length ? 1 : 0);
+    const visible = Math.max(1, Math.min(list.length, screen.rows - Math.floor((baseY * screen.rows) / 25) - text.length - (input ? 1 : 0) - (separator ? 1 : 0) - (buttons.length ? 1 : 0) - 5));
+    if (this.#button < this.#listTop) this.#listTop = this.#button;
+    if (this.#button >= this.#listTop + visible) this.#listTop = this.#button - visible + 1;
+    const content = text.length + Math.min(list.length, visible) + (input ? 1 : 0) + (separator ? 1 : 0) + (buttons.length ? 1 : 0);
     const height = content + 4;
     const y = Math.floor((baseY * screen.rows) / 25);
 
@@ -142,8 +146,8 @@ export class Dialog {
       }
       row++;
     }
-    list.forEach((item, i) => {
-      screen.attr(i === this.#button ? cursor : normal);
+    list.slice(this.#listTop, this.#listTop + visible).forEach((item, at) => {
+      screen.attr(this.#listTop + at === this.#button ? cursor : normal);
       screen.printAt(x + 4, row++, ` ${shorten(item, longest).padEnd(longest)} `);
     });
 

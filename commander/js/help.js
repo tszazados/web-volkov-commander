@@ -55,6 +55,14 @@ server; everything runs with the rights of the web server's user.
   paths starting with pc:/. The first time, type the code from its window.
   Commands run only on the server.
 
+**Network connections** (SFTP, through the helper program)
+  "Network connections" in the drive list keeps a list of servers:
+  Ins New, F4 Edit, Del Remove, - Disconnect, Enter Connect. Paths look like
+  net:name/var/www. The helper program connects from this computer, so the
+  password never goes to the Commander's server. The first time a server
+  shows its key; if the key changes later, you are warned. A password is
+  saved only if you ask for it (on Windows encrypted for your user).
+
 **Other**
   F1 Help   F2 User menu   F9 Menu   F10 Quit   Alt+F5 Memory   Alt+F7 Find file
   Shift+F9 Save the setup on the server. Ctrl+Q on a directory counts its

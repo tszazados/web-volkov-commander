@@ -60,6 +60,7 @@ func runUI() {
 		systray.SetTooltip(programName)
 		systray.SetOnTapped(showJournal) // bal gomb
 		open := systray.AddMenuItem("Open", "Show the messages")
+		automatic := systray.AddMenuItemCheckbox("Start at sign-in", "Start automatically", autostartEnabled())
 		systray.AddSeparator()
 		exit := systray.AddMenuItem("Exit", "Stop the program")
 		go func() {
@@ -67,6 +68,12 @@ func runUI() {
 				select {
 				case <-open.ClickedCh:
 					showJournal()
+				case <-automatic.ClickedCh:
+					if toggleAutostart() {
+						automatic.Check()
+					} else {
+						automatic.Uncheck()
+					}
 				case <-exit.ClickedCh:
 					systray.Quit()
 				}

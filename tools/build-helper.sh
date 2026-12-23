@@ -17,4 +17,5 @@ build linux arm64 dist/linux/$name-linux-arm64
 cp start.sh dist/linux/ && chmod 755 dist/linux/*
 tar -C dist/linux --owner=0 --group=0 -czf dist/$name-linux.tar.gz .
 rm -rf dist/linux
+echo "$version" > dist/version.txt # ebből tudja a Commander, hogy van-e újabb a futónál
 ls -l dist

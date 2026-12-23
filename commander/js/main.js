@@ -17,7 +17,7 @@ import { call, loadFile, loadImage, saveFile, stream } from "./api.js";
 import { groupDigits, humanSize, shorten } from "./text.js";
 import { baseName, dirName, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, listDirectory, loadDrives, loadInfo, maskToRegExp, networkName, prefixOf, resolvePath } from "./files.js";
 import { DROP_DRIVE, addLocalDrive, hooks as localHooks, localDrives, removeLocalDrive, setDropped } from "./local.js";
-import { DOWNLOADS, HelperTooOld, confirmPairing, helperBlocked, knowsHelper, networkCall, networkHooks, probeHelper, startPairing } from "./helper.js";
+import { DOWNLOADS, HelperTooOld, confirmPairing, helperBlocked, knowsHelper, networkCall, networkHooks, newerHelper, probeHelper, startPairing } from "./helper.js";
 /** @typedef {import("./files.js").Sort} Sort */
 /** @typedef {import("./files.js").Item} Item */
 /** @typedef {{ pid: number, stops: number, visible: boolean }} Job */
@@ -25,6 +25,7 @@ import { DOWNLOADS, HelperTooOld, confirmPairing, helperBlocked, knowsHelper, ne
 
 const FONT = '"Victor Mono"';
 const STORAGE_KEY = "commander";
+const HELPER_SKIP_KEY = "commander-helper-skip"; // az elhalasztott frissítés
 const SHOW_OUTPUT_MS = 150;
 const QUICK_VIEW_MS = 80;
 const TREE_FOLLOW_MS = 150;
@@ -666,6 +667,20 @@ async function offerNewHelper() {
     text: ["The helper program on this computer is too old", "for this. Download the new version,", "close the running one, and start the new one."],
   });
   if (answer?.button === 0) await downloadHelper(title);
+}
+
+/** Induláskor: ha a szerveren újabb segédprogram van, mint ami fut, szól; ugyanarról a változatról elhalasztás után nem kérdez újra. */
+async function offerHelperUpdate() {
+  const version = await newerHelper();
+  if (!version || localStorage.getItem(HELPER_SKIP_KEY) === version) return;
+  if (dialog || overlay || progress || menu.active || viewer || editor || quitted) return; // majd legközelebb
+  const title = " This computer ";
+  const answer = await ask({
+    title, buttons: ["Download", "Later"],
+    text: [`A new version of the helper program is available: ${version}`, "Download it, exit the running one (right click on its icon),", "and start the new one. Pairings and connections are kept."],
+  });
+  if (answer?.button === 0) await downloadHelper(title);
+  else localStorage.setItem(HELPER_SKIP_KEY, version);
 }
 
 /** A segédprogram letöltése; false, ha nem sikerült, vagy meggondolta magát. @param {string} title */
@@ -2153,3 +2168,4 @@ await Promise.all(panels.map(async (panel) => {
 for (const panel of panels) if (panel.kind === "tree") void setTree(panel);
 fetchDrives().catch(() => {});
 if (state.autoMenus) void userMenu();
+else offerHelperUpdate().catch(() => {});

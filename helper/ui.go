@@ -68,13 +68,37 @@ func connectUI(update func(), notify func(title, text string)) {
 	journal.lock.Unlock()
 }
 
+var background bool // bejelentkezéskor, magától indult: nem kell róla értesítés
+
 // welcome: az indulás utáni értesítés; a place: hol található meg ezután a program.
 func welcome(place string) {
+	if autostartEnabled() { // frissítés vagy áthelyezés után ez a példány induljon
+		if err := setAutostart(true); err != nil {
+			say("Can't update the automatic start: " + explain(err))
+		}
+	}
+	if background {
+		say("Started automatically at sign-in.")
+		return
+	}
 	text := place
 	if len(state.Pairings) == 0 {
 		text += " To pair it, choose \"This computer\" in the Commander's drive list (Alt+F1)."
 	}
 	announce("Running from now on", text)
+}
+
+// toggleAutostart: a menü kapcsolója; az új állapotot adja vissza.
+func toggleAutostart() bool {
+	on := !autostartEnabled()
+	if err := setAutostart(on); err != nil {
+		announce("Can't change the automatic start", explain(err))
+	} else if on {
+		say("It will start automatically when you sign in.")
+	} else {
+		say("It won't start automatically any more.")
+	}
+	return autostartEnabled()
 }
 
 const besideClock = "It stays next to the clock while you use the Commander."

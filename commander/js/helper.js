@@ -134,6 +134,20 @@ export class HelperTooOld extends Error {
   }
 }
 
+/** @param {string} version @returns {number[] | null} csak a kiadott változatok (v1.2.3) hasonlíthatók össze */
+const versionParts = (version) => /^v(\d+)\.(\d+)\.(\d+)$/.exec(version.trim())?.slice(1).map(Number) ?? null;
+
+/** Az ezen a szerveren letölthető segédprogram változata, ha újabb a futónál; különben null. */
+export async function newerHelper() {
+  const running = versionParts((knowsHelper() && (await probeHelper()))?.version ?? "");
+  if (!running) return null;
+  const response = await fetch("helper/version.txt", { cache: "no-store" }).catch(() => null);
+  const version = response?.ok ? (await response.text()).trim() : "";
+  const offered = versionParts(version);
+  const difference = offered?.map((part, i) => part - running[i]).find((part) => part !== 0) ?? 0;
+  return difference > 0 ? version : null;
+}
+
 /** A letölthető változatok; a telepítő a Commander helper/ mappájába teszi őket. */
 export const DOWNLOADS = [
   { label: "Windows", file: "web-volkov-commander-helper-windows-amd64.exe" },

@@ -24,7 +24,7 @@ const (
 	nimAdd, nimModify, nimDelete, nimSetVersion   = 0, 1, 2, 4
 	nifMessage, nifIcon, nifTip, nifInfo, nifShow = 1, 2, 4, 16, 128
 	niifUser, niifLargeIcon                       = 4, 32
-	menuOpen, menuExit                            = 1, 2
+	menuOpen, menuExit, menuAutomatic             = 1, 2, 3
 	emSetSel, emScrollCaret, emSetLimit           = 0x00B1, 0x00B7, 0x00C5
 )
 
@@ -266,6 +266,11 @@ func refreshText() {
 func showMenu() {
 	menu, _, _ := createPopupMenu.Call()
 	appendMenu.Call(menu, 0, menuOpen, pointer(wide("&Open")))
+	checked := uintptr(0)
+	if autostartEnabled() {
+		checked = 8 // MF_CHECKED
+	}
+	appendMenu.Call(menu, checked, menuAutomatic, pointer(wide("&Start with Windows")))
 	appendMenu.Call(menu, 0x0800, 0, 0)
 	appendMenu.Call(menu, 0, menuExit, pointer(wide("E&xit")))
 	setMenuDefaultItem.Call(menu, menuOpen, 0)
@@ -277,6 +282,8 @@ func showMenu() {
 	switch chosen {
 	case menuOpen:
 		openWindow()
+	case menuAutomatic:
+		toggleAutostart()
 	case menuExit:
 		destroyWindow.Call(ui.window)
 	}

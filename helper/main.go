@@ -67,6 +67,7 @@ func main() {
 	prepareConsole()
 	flag.IntVar(&port, "port", defaultPort, "the port to listen on (127.0.0.1 only)")
 	unpair := flag.Bool("unpair", false, "forget every paired browser and exit")
+	flag.BoolVar(&background, "background", false, "start without a notification (used by the automatic start)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if *showVersion {

@@ -685,7 +685,7 @@ async function downloadHelper(title) {
   link.click();
   await ask({
     title, buttons: ["Started"],
-    text: download.file.endsWith(".exe") ? ["Start the downloaded program, and leave its window open."] : ["Unpack the download, run ./start.sh in a terminal,", "and leave it running."],
+    text: download.file.endsWith(".exe") ? ["Start the downloaded program.", "It stays next to the clock, as an icon."] : ["Unpack the download, and run ./start.sh in a terminal.", "It stays in the tray, or in the terminal if there is no tray."],
   });
   return true;
 }
@@ -736,7 +736,7 @@ async function connectHelper() {
   try {
     await startPairing();
     for (;;) {
-      const answer = await ask({ title, text: ["Type the code shown in the helper program's window"], input: { value: "", width: 12 }, buttons: ["Connect", "Cancel"] });
+      const answer = await ask({ title, text: ["Type the code from the helper program's notification.", "Missed it? Click the program's icon next to the clock."], input: { value: "", width: 12 }, buttons: ["Connect", "Cancel"] });
       if (!answer || answer.button === 1) return false;
       try {
         await confirmPairing(answer.value);

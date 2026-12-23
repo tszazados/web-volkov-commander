@@ -10,6 +10,6 @@ if [ -n "$program" ] && [ -x "$program" ]; then
   exec "$program" "$@"
 fi
 echo "There is no ready-made helper for this machine ($(uname -s) $(uname -m))." >&2
-echo "Get the source of Web Volkov Commander from GitHub, and build it with Go:" >&2
+echo "Get the source of tszazados' web commander from GitHub, and build it with Go:" >&2
 echo "  cd helper && go build -o web-volkov-commander-helper . && ./web-volkov-commander-helper" >&2
 exit 1

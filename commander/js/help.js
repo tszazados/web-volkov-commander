@@ -52,7 +52,8 @@ server; everything runs with the rights of the web server's user.
 **This computer** (the helper program)
   "This computer" in the drive list offers a small program for Windows and
   Linux. While it runs, every drive of this computer is in the list, with
-  paths starting with pc:/. The first time, type the code from its window.
+  paths starting with pc:/. The first time, type the code it shows. It sits
+  next to the clock: click its icon for its messages, right click to exit.
   Commands run only on the server.
 
 **Network connections** (SFTP, FTPS, FTP, through the helper program)

@@ -1,6 +1,6 @@
-// A Web Volkov Commander segédprogramja: a böngésző gépének fájljait adja a Commandernek.
+// A tszazados' web commander segédprogramja: a böngésző gépének fájljait adja a Commandernek.
 //
-// Csak a 127.0.0.1-en figyel. Egy weboldal csak párosítás után kap hozzáférést: a program ablakában
+// Csak a 127.0.0.1-en figyel. Egy weboldal csak párosítás után kap hozzáférést: a program értesítésében
 // megjelenő kódot be kell írni a Commanderbe, ami ezután egy titkos kulccsal (tokennel) kérdez.
 // Ugyanazokat a kéréseket érti, mint a szerver api.php-je, csak az útvonalak "pc:" előtagúak.
 package main
@@ -15,7 +15,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log"
 	"math/big"
 	"net"
 	"net/http"
@@ -44,7 +43,7 @@ type settings struct {
 	Pairings []pairing `json:"pairings"`
 }
 
-// A folyamatban lévő párosítás: a kód a program ablakában jelenik meg.
+// A folyamatban lévő párosítás: a kód értesítésben és a program ablakában jelenik meg.
 type pendingPairing struct {
 	origin   string
 	code     string
@@ -65,6 +64,7 @@ var (
 const maxWrongCodes = 10
 
 func main() {
+	prepareConsole()
 	flag.IntVar(&port, "port", defaultPort, "the port to listen on (127.0.0.1 only)")
 	unpair := flag.Bool("unpair", false, "forget every paired browser and exit")
 	showVersion := flag.Bool("version", false, "print the version and exit")
@@ -91,28 +91,24 @@ func main() {
 	address := fmt.Sprintf("127.0.0.1:%d", port)
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Can't listen on %s: %v\nIs the helper already running?\n", address, err)
-		waitOnWindows()
+		if alreadyRunning() {
+			return
+		}
+		text := fmt.Sprintf("Can't listen on %s: %v\n\nAnother copy, perhaps an older version, may still be running: close that first.", address, err)
+		fmt.Fprintln(os.Stderr, text)
+		startProblem(text)
 		os.Exit(1)
 	}
-	fmt.Printf("Web Volkov Commander helper %s (%s/%s)\n", version, runtime.GOOS, runtime.GOARCH)
-	fmt.Printf("Listening on http://%s. Keep this window open while you use the Commander.\n", address)
-	if len(state.Pairings) == 0 {
-		fmt.Println("No browser is paired yet: choose \"This computer\" in the Commander's drive list (Alt+F1).")
-	} else {
-		fmt.Printf("%d paired browser(s). To forget them: %s -unpair\n", len(state.Pairings), filepath.Base(os.Args[0]))
+	say(fmt.Sprintf("%s helper %s (%s/%s), listening on http://%s", programName, version, runtime.GOOS, runtime.GOARCH, address))
+	if len(state.Pairings) > 0 {
+		say(fmt.Sprintf("%d paired browser(s). To forget them, start the program with -unpair.", len(state.Pairings)))
 	}
-
 	server := &http.Server{Handler: http.HandlerFunc(handle), ReadHeaderTimeout: 30 * time.Second}
-	log.Fatal(server.Serve(listener))
-}
-
-// waitOnWindows: dupla kattintással indítva az ablak ne tűnjön el, mielőtt a hibát el lehetne olvasni.
-func waitOnWindows() {
-	if runtime.GOOS == "windows" {
-		fmt.Println("Press Enter to close this window.")
-		fmt.Scanln()
-	}
+	go func() {
+		err := server.Serve(listener)
+		announce("Stopped", err.Error())
+	}()
+	runUI()
 }
 
 func loadSettings() {
@@ -199,7 +195,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handlePairing: step=start kiírja a kódot az ablakba, step=confirm a helyes kódért tokent ad.
+// handlePairing: step=start értesítésben és az ablakban mutatja a kódot, step=confirm a helyes kódért tokent ad.
 func handlePairing(w http.ResponseWriter, r *http.Request) {
 	origin := r.Header.Get("Origin")
 	if r.Method != http.MethodPost || origin == "" || origin == "null" {
@@ -222,7 +218,7 @@ func handlePairing(w http.ResponseWriter, r *http.Request) {
 		number, _ := rand.Int(rand.Reader, big.NewInt(1_000_000))
 		code := fmt.Sprintf("%06d", number.Int64())
 		pending = &pendingPairing{origin: origin, code: code, expires: time.Now().Add(3 * time.Minute)}
-		fmt.Printf("\n%s wants to use this computer's files.\nIf that is you, type this code into the Commander:  %s %s\n\n", origin, code[:3], code[3:])
+		announce("Code: "+code[:3]+" "+code[3:], origin+" wants to use this computer's files. If that is you, type this code into the Commander.")
 		writeJSON(w, http.StatusOK, map[string]bool{"started": true})
 	case "confirm":
 		code := strings.ReplaceAll(r.FormValue("code"), " ", "")
@@ -247,7 +243,7 @@ func handlePairing(w http.ResponseWriter, r *http.Request) {
 		token := hex.EncodeToString(raw)
 		state.Pairings = append(state.Pairings, pairing{Origin: origin, TokenHash: hashToken(token), Created: time.Now()})
 		saveSettings()
-		fmt.Printf("%s is paired.\n", origin)
+		announce("Paired", origin+" can use this computer's files from now on.")
 		writeJSON(w, http.StatusOK, map[string]string{"token": token})
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Unknown step"})

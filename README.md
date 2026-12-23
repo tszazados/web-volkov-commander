@@ -1,4 +1,4 @@
-# Web Volkov Commander
+# tszazados' web commander
 
 A two-panel file manager and command line in the browser, in the spirit of the DOS-era **Volkov Commander**:
 blue panels, F-key bar, drive chooser, F3 viewer, F4 editor, F5 copy, F6 move, F7 mkdir, F8 delete,
@@ -26,7 +26,10 @@ it contains no code from it.
 
 - **This computer**: a small helper program for Windows and Linux (`helper/`) puts every drive of the
   computer running the browser into the drive chooser, with paths starting with `pc:/`. It listens only on
-  127.0.0.1, and a page gets access only after you type the code shown in the helper's window.
+  127.0.0.1, and a page gets access only after you type the code the helper shows in a notification.
+  It has no window in the way: only an icon next to the clock (click: its messages, right click: exit).
+  On Linux the icon needs a desktop with a tray (KDE, or GNOME with the AppIndicator extension); without
+  one it runs in the terminal.
 - **Network connections** (SFTP, FTPS and FTP): "Network connections" in the drive chooser keeps a list of
   servers, and the helper connects to them from the browser's computer, so passwords never pass through the
   Commander's server. Paths look like `net:name/var/www`. The first time a server shows its key fingerprint;
@@ -79,7 +82,7 @@ With [Go](https://go.dev) installed, on Windows or Linux:
 
 ```sh
 cd helper
-go build
+go build        # on Windows: go build -ldflags "-H windowsgui", so that no console window opens
 go test ./...   # also runs the SFTP tests against OpenSSH's sftp-server, if it is installed,
                 # and the FTP tests against a small built-in server
 ```

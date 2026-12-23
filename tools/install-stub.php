@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /*
- * Web Volkov Commander installer, version @VERSION@.
+ * tszazados' web commander installer, version @VERSION@.
  *
  * From the command line:  php commander-install.php <target folder> <host name>[,<host name>...]
  * From a browser:         put it in a password-protected folder and open it; it installs into a folder
@@ -91,7 +91,7 @@ function hostList(string $text): array
 
 if (PHP_SAPI === 'cli') {
     if ($argc < 3) {
-        fwrite(STDERR, "Web Volkov Commander installer " . INSTALLER_VERSION . "\n"
+        fwrite(STDERR, "tszazados' web commander installer " . INSTALLER_VERSION . "\n"
             . "Usage: php {$argv[0]} <target folder> <host name>[,<host name>...]\n"
             . "Example: php {$argv[0]} /var/www/commander example.com\n");
         exit(2);
@@ -153,7 +153,7 @@ if ($user === '') {
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Web Volkov Commander installer</title>
+  <title>tszazados&#039; web commander installer</title>
   <style>
     body { background: #0000a8; color: #55ffff; font: 16px/1.5 monospace; max-width: 46em; margin: 2em auto; padding: 0 1em; }
     h1 { color: #ffff55; font-size: 1.2em; }
@@ -164,7 +164,7 @@ if ($user === '') {
   </style>
 </head>
 <body>
-  <h1>Web Volkov Commander installer <?= $h(INSTALLER_VERSION) ?></h1>
+  <h1>tszazados&#039; web commander installer <?= $h(INSTALLER_VERSION) ?></h1>
   <?php if ($done !== ''): ?>
     <p><?= $done ?></p>
   <?php else: ?>

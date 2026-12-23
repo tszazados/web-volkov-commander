@@ -1,6 +1,6 @@
 package main
 
-// Hálózati kapcsolatok (SFTP). A kapcsolatok listája, a megismert kiszolgálók kulcsai és a mentett jelszavak
+// Hálózati kapcsolatok (SFTP, FTPS, FTP). A kapcsolatok listája, a megismert kiszolgálók kulcsai és a mentett jelszavak
 // a network.json-ban vannak, a párosítások mellett. A jelszó a böngészőből csak ide jön, vissza soha nem megy.
 
 import (
@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path"
@@ -31,6 +32,7 @@ const (
 
 type site struct {
 	Name       string `json:"name"`
+	Protocol   string `json:"protocol,omitempty"` // üres: SFTP
 	Host       string `json:"host"`
 	Port       int    `json:"port"`
 	User       string `json:"user"`
@@ -44,17 +46,25 @@ func (s site) address() string {
 	return net.JoinHostPort(strings.ToLower(s.Host), strconv.Itoa(s.Port))
 }
 
+// keyAddress: a HostKeys kulcsa; az FTPS-tanúsítvány külön van az SSH-kulcstól.
+func (s site) keyAddress() string {
+	if s.Protocol == protocolFTPS {
+		return "ftps://" + s.address()
+	}
+	return s.address()
+}
+
 type networkSettings struct {
 	Sites    []site            `json:"sites"`
-	HostKeys map[string]string `json:"hostKeys"` // "gép:port" → "típus base64"
+	HostKeys map[string]string `json:"hostKeys"` // "gép:port" → "típus base64"; "ftps://gép:port" → "certificate ujjlenyomat"
 }
 
 // session: egy kapcsolat élő állapota. A megadott jelszót a program futásáig megjegyzi, hogy szakadás után
 // magától újra tudjon csatlakozni.
 type session struct {
 	lock       sync.Mutex // egyszerre egy csatlakozás
-	ssh        *ssh.Client
-	files      sftpFiles
+	conn       io.Closer
+	files      remoteFiles
 	alive      func() bool
 	password   string
 	passphrase string
@@ -138,29 +148,30 @@ func sessionOf(name string) (*session, site, error) {
 	return sessions[name], network.Sites[index], nil
 }
 
-func openSession(name string) (sftpFiles, error) {
+func openSession(name string) (remoteFiles, error) {
 	s, target, err := sessionOf(name)
 	if err != nil {
-		return sftpFiles{}, err
+		return nil, err
 	}
 	s.lock.Lock()
 	defer s.lock.Unlock()
-	if s.ssh != nil && s.alive() {
+	if s.conn != nil && s.alive() {
 		return s.files, nil
 	}
 	if s.rejected {
-		return sftpFiles{}, loginError{name}
+		return nil, loginError{name}
 	}
 	s.fillSaved(target)
-	if target.Key == "" && s.password == "" {
-		return sftpFiles{}, loginError{name}
+	anonymous := target.Protocol != protocolSFTP && strings.EqualFold(target.User, "anonymous")
+	if (target.Key == "" || target.Protocol != protocolSFTP) && s.password == "" && !anonymous {
+		return nil, loginError{name}
 	}
 	if err := s.dial(target, ""); err != nil {
 		var ask askError
 		if errors.As(err, &ask) {
-			return sftpFiles{}, loginError{name}
+			return nil, loginError{name}
 		}
-		return sftpFiles{}, err
+		return nil, err
 	}
 	return s.files, nil
 }
@@ -175,8 +186,8 @@ func dropSession(name string) {
 	}
 	s.lock.Lock()
 	defer s.lock.Unlock()
-	if s.ssh != nil {
-		s.ssh.Close()
+	if s.conn != nil {
+		s.conn.Close()
 	}
 }
 
@@ -297,6 +308,9 @@ func (s *session) signer(target site) (ssh.Signer, error) {
 
 // dial: a s.lock alatt hívandó.
 func (s *session) dial(target site, accept string) error {
+	if target.Protocol != protocolSFTP {
+		return s.dialFTP(target, accept)
+	}
 	methods := []ssh.AuthMethod{}
 	if target.Key != "" {
 		signer, err := s.signer(target)
@@ -354,19 +368,45 @@ func (s *session) dial(target site, accept string) error {
 		close(closed)
 	}()
 	go keepSession(client, closed)
-	if s.ssh != nil {
-		s.ssh.Close()
-	}
-	s.ssh, s.files, s.rejected = client, sftpFiles{target.Name, files}, false
-	s.alive = func() bool {
+	s.use(client, sftpFiles{target.Name, files}, func() bool {
 		select {
 		case <-closed:
 			return false
 		default:
 			return true
 		}
-	}
+	})
 	return nil
+}
+
+func (s *session) use(conn io.Closer, files remoteFiles, alive func() bool) {
+	if s.conn != nil {
+		s.conn.Close()
+	}
+	s.conn, s.files, s.alive, s.rejected = conn, files, alive, false
+}
+
+func (s *session) dialFTP(target site, accept string) error {
+	pool, err := openFTP(target, s.password, accept)
+	var ask askError
+	var api apiError
+	switch {
+	case err == nil:
+		s.use(pool, ftpFiles{target.Name, pool}, pool.alive)
+		return nil
+	case errors.As(err, &ask):
+		return ask
+	case errors.As(err, new(loginRefused)):
+		message := "The server asks for a password"
+		if s.password != "" {
+			message = "Wrong user name or password"
+		}
+		s.password, s.rejected = "", true
+		return askError{needs: "password", message: message}
+	case errors.As(err, &api):
+		return err
+	}
+	return fail("Can't connect to " + target.Host + ": " + connectProblem(err))
 }
 
 func handshake(target site, config *ssh.ClientConfig) (*ssh.Client, error) {
@@ -436,7 +476,8 @@ func connectProblem(err error) string {
 func networkAction(q request) (result any, found bool, err error) {
 	switch q.text("action") {
 	case "sites":
-		return map[string]any{"sites": listSites()}, true, nil
+		// A protocols nélkül válaszoló régi változat csak az SFTP-t ismeri.
+		return map[string]any{"sites": listSites(), "protocols": []string{"sftp", protocolFTPS, protocolFTP}}, true, nil
 	case "sitesave":
 		result, err = saveSite(q)
 	case "siteremove":
@@ -461,11 +502,11 @@ func listSites() []map[string]any {
 		// Épp csatlakozó kapcsolatra nem várunk.
 		connected := false
 		if s != nil && s.lock.TryLock() {
-			connected = s.ssh != nil && s.alive()
+			connected = s.conn != nil && s.alive()
 			s.lock.Unlock()
 		}
 		result = append(result, map[string]any{
-			"name": item.Name, "host": item.Host, "port": item.Port, "user": item.User, "key": item.Key, "path": item.Path,
+			"name": item.Name, "protocol": item.Protocol, "host": item.Host, "port": item.Port, "user": item.User, "key": item.Key, "path": item.Path,
 			"saved": item.Password != "" || item.Passphrase != "", "connected": connected,
 		})
 	}
@@ -490,7 +531,17 @@ func saveSite(q request) (any, error) {
 	if item.Name == "" {
 		item.Name = strings.ReplaceAll(item.Host, ":", "-")
 	}
+	if item.Protocol == "sftp" {
+		item.Protocol = protocolSFTP
+	}
+	if item.Protocol != protocolSFTP {
+		item.Key = ""
+	}
 	switch {
+	case item.Protocol != protocolSFTP && item.Protocol != protocolFTPS && item.Protocol != protocolFTP:
+		return nil, fail("Unknown protocol")
+	case item.Protocol == protocolFTP && item.Port == implicitPort:
+		return nil, fail("Port 990 is for FTPS")
 	case item.Host == "" || strings.ContainsAny(item.Host, " /\\@") || strings.IndexFunc(item.Host, unicode.IsControl) >= 0:
 		return nil, fail("Type the server's name or address")
 	case item.User == "" || strings.IndexFunc(item.User, unicode.IsControl) >= 0:
@@ -515,8 +566,8 @@ func saveSite(q request) (any, error) {
 		network.Sites = append(network.Sites, item)
 	} else {
 		previous := network.Sites[index]
-		// A mentett jelszó csak ugyanannak a gépnek és felhasználónak szól.
-		if previous.address() == item.address() && previous.User == item.User {
+		// A mentett jelszó csak ugyanannak a gépnek és felhasználónak szól, és csak ugyanazon a protokollon.
+		if q.text("forget") != "1" && previous.keyAddress() == item.keyAddress() && previous.Protocol == item.Protocol && previous.User == item.User {
 			item.Password = previous.Password
 			if previous.Key == item.Key {
 				item.Passphrase = previous.Passphrase
@@ -543,11 +594,11 @@ func removeSite(name string) (any, error) {
 	if !found {
 		return nil, fail("There is no network connection named " + name)
 	}
-	address := network.Sites[index].address()
+	address := network.Sites[index].keyAddress()
 	network.Sites = append(network.Sites[:index], network.Sites[index+1:]...)
 	used := false
 	for _, item := range network.Sites {
-		used = used || item.address() == address
+		used = used || item.keyAddress() == address
 	}
 	if !used {
 		delete(network.HostKeys, address)
@@ -565,7 +616,7 @@ func connectSite(q request) (any, error) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 	password, passphrase := q.text("password"), q.text("passphrase")
-	if s.ssh == nil || !s.alive() || password != "" || passphrase != "" {
+	if s.conn == nil || !s.alive() || password != "" || passphrase != "" {
 		if !s.rejected {
 			s.fillSaved(target)
 		}
@@ -623,17 +674,14 @@ func saveSecrets(name, password, passphrase string) error {
 	return saveNetwork()
 }
 
-func networkInfo(files sftpFiles, name string) map[string]any {
-	total, free := uint64(0), uint64(0)
-	if stat := files.statVFS(name); stat != nil {
-		total, free = stat.TotalSpace(), stat.Bavail*stat.Frsize
-	}
+func networkInfo(files remoteFiles, name string) map[string]any {
+	total, free := files.space(name)
 	networkLock.Lock()
-	address := files.site
-	if index, found := findSite(files.site); found {
+	address := files.siteName()
+	if index, found := findSite(files.siteName()); found {
 		address = network.Sites[index].User + "@" + network.Sites[index].Host
 	}
 	networkLock.Unlock()
-	return map[string]any{"device": "SFTP", "mount": networkPrefix + files.site, "total": total, "free": free,
+	return map[string]any{"device": files.protocol(), "mount": networkPrefix + files.siteName(), "total": total, "free": free,
 		"memory": 0, "memoryFree": 0, "network": address}
 }

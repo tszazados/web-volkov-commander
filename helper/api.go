@@ -250,7 +250,7 @@ func infoAction(q request) (any, error) {
 			note = string(data)
 		}
 	}
-	if remote, ok := fs.(sftpFiles); ok {
+	if remote, ok := fs.(remoteFiles); ok {
 		info := networkInfo(remote, path)
 		info["dirinfo"] = note
 		return info, nil
@@ -355,9 +355,12 @@ func upload(q request) (any, error) {
 		}
 		defer file.Close()
 		if _, err := file.Write(data); err != nil {
-			return nil, fail("The file couldn't be written completely")
+			return nil, writeProblem(err)
 		}
-		info, _ := file.Stat()
+		info, err := file.Stat()
+		if err != nil {
+			return nil, writeProblem(err)
+		}
 		return map[string]int64{"size": info.Size()}, nil
 	}
 
@@ -384,7 +387,10 @@ func upload(q request) (any, error) {
 			return 0, fail("The upload lost a part")
 		}
 		if _, err := file.Write(data); err != nil {
-			return 0, fail("The file couldn't be written completely")
+			return 0, writeProblem(err)
+		}
+		if err := file.Close(); err != nil { // az FTP csak itt igazolja, hogy minden megérkezett
+			return 0, writeProblem(err)
 		}
 		return end + int64(len(data)), nil
 	}()
@@ -406,6 +412,14 @@ func upload(q request) (any, error) {
 		return nil, err
 	}
 	return map[string]int64{"size": size}, nil
+}
+
+// writeProblem: az FTP-kiszolgáló megmondja, mi a baj (pl. betelt a tárhely); különben az általános üzenet.
+func writeProblem(err error) error {
+	if refused(err) {
+		return err
+	}
+	return fail("The file couldn't be written completely")
 }
 
 // uploadsChecked: mikor néztük meg utoljára a mappát; nagy, távoli mappát nem listázunk minden fájl előtt.

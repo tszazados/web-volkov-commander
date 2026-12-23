@@ -446,13 +446,17 @@ async function goTo(panel, path) {
 }
 
 /**
- * @typedef {{ name: string, host: string, port: number, user: string, key: string, path: string, saved: boolean, connected: boolean }} Site
+ * @typedef {{ name: string, protocol?: string, host: string, port: number, user: string, key: string, path: string, saved: boolean, connected: boolean }} Site
  */
 
 /** A szerkesztőben beírt jelszó; save: "1", ha meg kell jegyezni. @typedef {{ password: string, save: string }} Login */
 
-/** user@gép, a nem szokásos port is. @param {Site} site */
-const siteAddress = (site) => `${site.user}@${site.host}${site.port === 22 ? "" : `:${site.port}`}`;
+/** A protokollok szokásos portja. @type {Record<string, number>} */
+const PROTOCOL_PORTS = { sftp: 22, ftps: 21, ftp: 21 };
+const KNOWN_PORTS = ["22", "21", "990"]; // a 990 a régi fajta (azonnal titkosító) FTPS
+
+/** user@gép, a nem szokásos port és az FTP is. @param {Site} site */
+const siteAddress = (site) => `${site.user}@${site.host}${site.port === PROTOCOL_PORTS[site.protocol || "sftp"] ? "" : `:${site.port}`}${site.protocol ? `  ${site.protocol.toUpperCase()}` : ""}`;
 
 /** Ha nincs még segédprogram, előbb azt; true, ha elérhető. */
 async function ensureHelper() {
@@ -461,7 +465,7 @@ async function ensureHelper() {
 }
 
 /**
- * Hálózati kapcsolatok (SFTP) a segédprogramon át: a jelszó a böngészőből csak a segédprogramhoz megy.
+ * Hálózati kapcsolatok (SFTP, FTPS, FTP) a segédprogramon át: a jelszó a böngészőből csak a segédprogramhoz megy.
  * Enter: csatlakozás, Ins: új, F4: szerkesztés, Del: törlés, -: bontás.
  * @param {0 | 1} side @param {string} [chosen] ezen álljon a kurzor @returns {Promise<unknown>}
  */
@@ -469,8 +473,11 @@ async function chooseSite(side, chosen) {
   if (!(await ensureHelper())) return;
   /** @type {Site[]} */
   let sites;
+  let ftp = false; // a v0.3.0 előtti segédprogram csak az SFTP-t ismeri
   try {
-    sites = (await networkCall({ action: "sites" })).sites;
+    const answer = await networkCall({ action: "sites" });
+    sites = answer.sites;
+    ftp = answer.protocols?.includes("ftp") ?? false;
   } catch (error) {
     if (error instanceof HelperTooOld) return offerNewHelper();
     return showError("Can't read the network connections", messageOf(error));
@@ -504,11 +511,11 @@ async function chooseSite(side, chosen) {
     return chooseSite(side, (edited?.name ?? before) || undefined);
   };
   if (result.key === "Insert" || result.key === "+" || (!result.key && !site)) {
-    return enterEdited(await editSite(null));
+    return enterEdited(await editSite(null, ftp));
   }
   if (!site) return chooseSite(side);
   if (result.key === "F4") {
-    return enterEdited(await editSite(site), site.name);
+    return enterEdited(await editSite(site, ftp), site.name);
   }
   if (result.key === "Delete" || result.key === "-") {
     const removing = result.key === "Delete";
@@ -530,24 +537,31 @@ async function chooseSite(side, chosen) {
   await enter(site.name);
 }
 
-/** Új kapcsolat (site: null), vagy egy meglévő módosítása; a mentett nevet adja vissza, és a jelszót, ha beírták. @param {Site | null} site @returns {Promise<{ name: string, login?: Login } | null>} */
-async function editSite(site) {
+/** Új kapcsolat (site: null), vagy egy meglévő módosítása; a mentett nevet adja vissza, és a jelszót, ha beírták. @param {Site | null} site @param {boolean} ftp tud-e a segédprogram FTP-t @returns {Promise<{ name: string, login?: Login } | null>} */
+async function editSite(site, ftp) {
   const values = { name: site?.name ?? "", host: site?.host ?? "", port: String(site?.port ?? 22), user: site?.user ?? "", key: site?.key ?? "", path: site?.path ?? "" };
   let password = "";
   let remember = site?.saved ?? false;
+  let protocol = site?.protocol || "sftp";
   for (;;) {
     const label = (/** @type {string} */ text) => /** @type {import("./form.js").Field} */ ({ type: "label", text: text.padEnd(11) });
     const input = (/** @type {keyof typeof values} */ name, width = 44) => /** @type {import("./form.js").Field} */ ({ type: "input", name, value: values[name], width });
     const result = await askForm({
       title: site ? " Edit connection " : " New connection ",
+      onChoose: (radio, field) => {
+        const portField = field("port");
+        if (portField && KNOWN_PORTS.includes(portField.value.trim())) portField.value = String(PROTOCOL_PORTS[radio.value]);
+      },
       rows: [
+        [label("Protocol"), ...["sftp", "ftps", "ftp"].map((value) => /** @type {import("./form.js").Field} */ ({ type: "radio", name: "protocol", text: value.toUpperCase(), value, checked: value === protocol }))],
+        [{ type: "label", text: "           FTPS is FTP with encryption" }],
         [label("Server"), input("host", 30), { type: "label", text: "Port" }, input("port", 5)],
         [label("User"), input("user")],
         [label("Password"), { type: "input", name: "password", value: password, width: 44, secret: true }],
         [{ type: "label", text: site?.saved ? "           Empty: keeps what is saved" : "           Empty: asks when connecting" }],
         [label(""), { type: "check", name: "remember", text: "Remember the password on this computer", value: remember }],
         [label("Key file"), input("key")],
-        [{ type: "label", text: "           Only for key login. For example ~/.ssh/id_ed25519" }],
+        [{ type: "label", text: "           Only for SFTP key login, like ~/.ssh/id_ed25519" }],
         [label("Directory"), input("path")],
         [{ type: "label", text: "           Empty: the home directory" }],
         [label("Name"), input("name")],
@@ -560,10 +574,24 @@ async function editSite(site) {
     for (const name of /** @type {(keyof typeof values)[]} */ (Object.keys(values))) values[name] = String(result.values[name] ?? "").trim();
     password = String(result.values.password ?? "");
     remember = result.values.remember === true;
+    protocol = String(result.values.protocol ?? "sftp");
+    const forget = site?.saved === true && !remember;
+    if (!ftp && (protocol !== "sftp" || forget)) { // a régi szó nélkül SFTP-nek venné, a jelszót pedig megtartaná
+      await offerNewHelper();
+      return null;
+    }
+    if (protocol === "ftp" && site?.protocol !== "ftp") {
+      const answer = await ask({
+        title: " Plain FTP ", error: true, buttons: ["Use FTP", "Back"], selected: 1,
+        text: ["Plain FTP sends the password and the files unencrypted:", "anyone on the way can read them. If the server knows", "FTPS or SFTP, choose that instead."],
+      });
+      if (!answer) return null;
+      if (answer.button !== 0) continue;
+    }
     const port = Number(values.port);
     try {
-      const data = JSON.stringify({ name: values.name, host: values.host, port: Number.isInteger(port) ? port : 0, user: values.user, key: values.key, path: values.path });
-      const { name } = await networkCall({ action: "sitesave", data, old: site?.name ?? "" });
+      const data = JSON.stringify({ name: values.name, protocol, host: values.host, port: Number.isInteger(port) ? port : 0, user: values.user, key: values.key, path: values.path });
+      const { name } = await networkCall({ action: "sitesave", data, old: site?.name ?? "", forget: forget ? "1" : "0" });
       return password ? { name, login: { password, save: remember ? "1" : "0" } } : { name };
     } catch (error) {
       if (error instanceof HelperTooOld) {
@@ -594,14 +622,18 @@ async function connectSite(name, login) {
     if (answer.connected) return answer.path;
     if (answer.needs === "hostkey") {
       const key = answer.hostKey;
+      const certificate = key.type === "certificate";
+      const what = certificate ? "certificate" : "key";
       const choice = await ask(key.changed
         ? {
-          title: " The server's key has changed! ", error: true, buttons: ["Connect anyway", "Cancel"], selected: 1,
-          text: [`${name} shows another key than before. Someone may be`, "listening in between. Connect only if you know that the", "server was reinstalled or its key was replaced.", "", `Before: ${key.known}`, `Now:    ${key.fingerprint}`],
+          title: ` The server's ${what} has changed! `, error: true, buttons: ["Connect anyway", "Cancel"], selected: 1,
+          text: [`${name} shows another ${what} than before. Someone may be`, "listening in between. Connect only if you know that the", `server was reinstalled or its ${what} was replaced.`, "", `Before: ${key.known}`, `Now:    ${key.fingerprint}`],
         }
         : {
           title: ` ${name} `, buttons: ["Connect", "Cancel"],
-          text: ["This server is new to this computer. Its key:", key.fingerprint, `(${key.type})`, "If you can, compare it with what the server's owner says."],
+          text: certificate
+            ? ["This computer can't verify the server's certificate.", key.reason, "Many servers use their own certificate; its fingerprint:", key.fingerprint, "If you can, compare it with what the server's owner says."]
+            : ["This server is new to this computer. Its key:", key.fingerprint, `(${key.type})`, "If you can, compare it with what the server's owner says."],
         });
       if (choice?.button !== 0) return null;
       params = { ...params, accept: key.fingerprint };
@@ -631,7 +663,7 @@ async function offerNewHelper() {
   const title = " Network connections ";
   const answer = await ask({
     title, buttons: ["Download", "Cancel"],
-    text: ["The helper program on this computer is too old", "for network connections. Download the new version,", "close the running one, and start the new one."],
+    text: ["The helper program on this computer is too old", "for this. Download the new version,", "close the running one, and start the new one."],
   });
   if (answer?.button === 0) await downloadHelper(title);
 }

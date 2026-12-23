@@ -17,6 +17,7 @@ import { clamp, printCentered, shorten } from "./text.js";
  * @property {"box" | "config"} [colors] szürke ablak, vagy a beállítóablakok ciánja
  * @property {boolean} [centered] a sorok középre igazítva
  * @property {number} [minWidth]
+ * @property {(radio: Radio, field: (name: string) => Input | undefined) => void} [onChoose] egy rádiógomb kiválasztásakor; a beviteli mezők értéke átírható
  */
 
 const COLORS = {
@@ -130,6 +131,10 @@ export class Form {
   /** @param {Radio} radio */
   #check(radio) {
     for (const { field } of this.#focusable) if (field.type === "radio" && field.name === radio.name) field.checked = field === radio;
+    this.#options.onChoose?.(radio, (name) => {
+      const found = this.#focusable.find(({ field }) => field.type === "input" && field.name === name)?.field;
+      return found?.type === "input" ? found : undefined;
+    });
   }
 
   /** @param {Input} field @param {string} key */

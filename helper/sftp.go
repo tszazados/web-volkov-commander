@@ -137,6 +137,16 @@ func (f sftpFiles) statVFS(name string) *sftp.StatVFS {
 	return stat
 }
 
+func (f sftpFiles) siteName() string { return f.site }
+func (f sftpFiles) protocol() string { return "SFTP" }
+
+func (f sftpFiles) space(name string) (total, free uint64) {
+	if stat := f.statVFS(name); stat != nil {
+		return stat.TotalSpace(), stat.Bavail * stat.Frsize
+	}
+	return 0, 0
+}
+
 // sameDevice: ha a kiszolgáló nem árulja el, igen; az átnevezés hibájából úgyis kiderül (crossDevice).
 func (f sftpFiles) sameDevice(from, toDir string) bool {
 	a, b := f.statVFS(from), f.statVFS(toDir)

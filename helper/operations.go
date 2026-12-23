@@ -409,7 +409,7 @@ func copyContents(fs filesystem, from, to string, appendTo bool, report func(int
 		}
 	}
 	if err := output.Close(); err != nil {
-		return fail("The file couldn't be written completely")
+		return writeProblem(err)
 	}
 	return nil
 }

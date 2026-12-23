@@ -1,7 +1,7 @@
 package main
 
 // A fájlműveletek közös rétege: ugyanaz a kód dolgozik a gép fájljain (localFiles) és egy
-// hálózati kapcsolaton (sftpFiles). Az útvonalak itt már a fájlrendszer saját alakjában vannak.
+// hálózati kapcsolaton (sftpFiles, ftpFiles). Az útvonalak itt már a fájlrendszer saját alakjában vannak.
 
 import (
 	"io"
@@ -51,6 +51,14 @@ type filesystem interface {
 	keepOwner(path string, info os.FileInfo)
 	pseudo(path string) bool
 	crossDevice(err error) bool // az átnevezés azért nem ment-e, mert a cél másik köteten van
+}
+
+// remoteFiles: egy hálózati kapcsolat fájljai.
+type remoteFiles interface {
+	filesystem
+	siteName() string
+	protocol() string
+	space(path string) (total, free uint64) // nulla, ha a kiszolgáló nem árulja el
 }
 
 // resolve: a Commander útvonala: melyik fájlrendszer, és azon hol. Windowson a "pc:/" gyökér alakja "".

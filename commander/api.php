@@ -29,6 +29,11 @@ declare(strict_types=1);
  *   action=uploadabort path token       a megszakított feltöltés átmeneti fájlja
  *   action=mkdirs path                  mappa, ha még nincs
  *   action=remove path emptied          egy fájl vagy üres mappa törlése
+ *   action=pack path staged             egy átmeneti mappa tartalma egy archívumba (archive.php)
+ *   action=bulk data                    több fájl egy válaszban (data: útvonalak)
+ *   action=unstage staged               az átmeneti mappa törlése
+ *
+ * Ha egy útvonal tömörített fájl belsejébe vezet, a kérést a helper/ mappa programja végzi el (archive.php).
  *
  * NINCS benne belépés és mappakorlát: mindent elér, amit a PHP-t futtató felhasználó.
  * A belépést az Apache kéri (/etc/httpd/conf.d/commander.conf); anélkül ne legyen kívülről elérhető.
@@ -67,6 +72,7 @@ final class ApiError extends RuntimeException {}
 require __DIR__ . '/operations.php';
 require __DIR__ . '/tools.php';
 require __DIR__ . '/transfer.php';
+require __DIR__ . '/archive.php';
 
 /** @return list<array{name: string, dir: bool, size: int, time: int}> */
 function listDirectory(string $path): array
@@ -199,7 +205,7 @@ function send(array $message): void
 function runCommand(string $path, string $command, int $cols, int $rows): void
 {
     if (!is_dir($path)) {
-        throw new ApiError('Directory not found');
+        throw new ApiError(insideArchive($path, true) ? "Commands can't run inside an archive" : 'Directory not found');
     }
     $user = currentUser();
     $env = [
@@ -309,7 +315,9 @@ checkOrigin();
 try {
     $mode = param('mode') ?: 'ask';
     $modeOf = fn(int $index) => $index === 0 && param('first') ? param('first') : $mode;
-    $result = match (param('action')) {
+    $archive = archiveRequest(param('action'));
+    $result = match ($archive ? 'archive' : param('action')) {
+        'archive' => runArchiveRequest($archive),
         'run' => runCommand(param('path'), param('command'), (int) param('cols'), (int) param('rows')),
         'copy' => processItems(listParam(), fn(array $item, int $index, Closure $report) =>
             copyItem($item['from'], $item['to'], $modeOf($index), $report)),

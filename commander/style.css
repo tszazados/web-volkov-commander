@@ -14,3 +14,5 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
 #stats[hidden] { display: none; }
 #picture { position: fixed; pointer-events: none; image-rendering: auto; }
 #picture[hidden] { display: none; }
+#link { position: fixed; }
+#link[hidden] { display: none; }

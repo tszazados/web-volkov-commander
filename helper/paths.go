@@ -10,9 +10,12 @@ import (
 	"strings"
 )
 
-const prefix = "pc:"
+var prefix = "pc:" // a szerveren üres
 
-var errInvalidPath = errors.New("Invalid path")
+var (
+	errInvalidPath = errors.New("Invalid path")
+	errNoDrive     = errors.New("Choose a drive first")
+)
 
 // clientPath: a Commander útvonala ("pc:/…") a "pc:" nélkül, a . és .. feloldásával; mindig /-rel kezdődik.
 func clientPath(path string) (string, error) {
@@ -64,7 +67,7 @@ func native(path string) (string, error) {
 func mustNative(path string) (string, error) {
 	result, err := native(path)
 	if err == nil && result == "" {
-		return "", errors.New("Choose a drive first")
+		return "", errNoDrive
 	}
 	return result, err
 }

@@ -52,6 +52,29 @@ export const baseName = (path) => path.slice(path.lastIndexOf("/") + 1);
 /** @param {string} path */
 export const dirName = (path) => joinPath(path, "..");
 
+/** Amelyik nevű fájlba be lehet lépni; ugyanez a lista van az archive.php-ban és a segédprogramban. */
+const ARCHIVE_NAME = /\.(zip|jar|war|apk|xpi|epub|cbz|docx|xlsx|pptx|odt|ods|odp|7z|cb7|rar|cbr|iso|tar|tgz|tbz2?|txz|tzst|gz|bz2|xz|zst)$/i;
+/** Ezek is tömörített fájlok, de Enterre nem ez az, amit várnánk (Ctrl+PgDn-re megnyílnak). */
+const DOCUMENT_NAME = /\.(epub|docx|xlsx|pptx|odt|ods|odp|apk|xpi)$/i;
+/** Ilyen archívumot készíteni is tudunk. */
+const NEW_ARCHIVE = /\.(zip|cbz|tar|tar\.gz|tgz|tar\.xz|txz|tar\.zst|tzst)$/i;
+
+/** @param {string} name */
+export const isArchive = (name) => ARCHIVE_NAME.test(name);
+/** @param {string} name */
+export const opensOnEnter = (name) => ARCHIVE_NAME.test(name) && !DOCUMENT_NAME.test(name);
+/** @param {string} name */
+export const canCreateArchive = (name) => NEW_ARCHIVE.test(name);
+
+/** Lehet-e az útvonal egy archívumon belül (hogy tényleg, azt csak a gazdája tudja: mappát is hívhatnak így). @param {string} path */
+export const maybeInArchive = (path) => path.split("/").slice(0, -1).some(isArchive);
+
+/** A panelekben eddig megnyitott archívumok. @type {Set<string>} */
+export const openedArchives = new Set();
+
+/** Az archívum, amelyikben az útvonal van, vagy "". @param {string} path */
+export const archiveOf = (path) => [...openedArchives].find((archive) => path === archive || path.startsWith(`${archive}/`)) ?? "";
+
 /** A . és .. feloldása; a gyökérből nem lehet kilépni. @param {string} path */
 export function normalize(path) {
   const { drive, rest } = splitDrive(path);

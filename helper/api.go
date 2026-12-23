@@ -26,8 +26,9 @@ const (
 
 // request: egy kérés paraméterei.
 type request struct {
-	r *http.Request
-	w http.ResponseWriter
+	r        *http.Request
+	w        http.ResponseWriter
+	archives *archiveSession
 }
 
 func (q request) param(name string) (string, error) {
@@ -54,7 +55,20 @@ func (q request) path(name string) (filesystem, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	return mustResolve(value)
+	return q.archives.resolve(value, asFile)
+}
+
+// folder: mint a path, de ha az útvonal egy tömörített fájl, akkor a tartalma.
+func (q request) folder(name string) (filesystem, string, error) {
+	value, err := q.param(name)
+	if err != nil {
+		return nil, "", err
+	}
+	fs, path, err := q.archives.resolve(value, asFolder)
+	if err == nil && path == "" {
+		return nil, "", errNoDrive
+	}
+	return fs, path, err
 }
 
 // list: a data paraméter JSON-listája.
@@ -76,8 +90,12 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 	} else {
 		r.Body = http.MaxBytesReader(w, r.Body, 32<<20)
 	}
-	q := request{r, w}
+	q := request{r, w, newArchiveSession(r.Context())}
+	defer q.archives.close()
 	result, err := dispatch(q)
+	if err == nil {
+		err = q.archives.commit(nil) // a hosszú műveletek már kiírták
+	}
 	var login loginError
 	if errors.As(err, &login) {
 		writeJSON(w, http.StatusPreconditionRequired, map[string]string{"error": login.Error(), "login": login.site})
@@ -93,8 +111,10 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func dispatch(q request) (any, error) {
-	if result, found, err := networkAction(q); found {
-		return result, err
+	if !serverMode {
+		if result, found, err := networkAction(q); found {
+			return result, err
+		}
 	}
 	switch q.text("action") {
 	case "list":
@@ -104,11 +124,26 @@ func dispatch(q request) (any, error) {
 	case "drives":
 		return map[string]any{"drives": drives()}, nil
 	case "stat":
-		fs, path, err := q.path("path")
+		want := asFile
+		if q.text("target") == "1" {
+			want = asTarget
+		}
+		fs, path, err := q.archives.resolve(q.text("path"), want)
 		if err != nil {
 			return nil, err
 		}
 		return statPath(fs, path), nil
+	case "bulk":
+		return nil, bulkAction(q)
+	case "pack":
+		return nil, packAction(q)
+	case "unstage":
+		fs, path, err := stagingFolder(q)
+		if err != nil {
+			return nil, err
+		}
+		removeAll(fs, path)
+		return map[string]bool{"removed": true}, nil
 	case "download":
 		return nil, download(q)
 	case "upload":
@@ -178,7 +213,7 @@ func listAction(q request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	fs, path, err := resolve(value)
+	fs, path, err := q.archives.resolve(value, asFolder)
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +240,8 @@ func listAction(q request) (any, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	if remoteRoot := strings.HasPrefix(value, networkPrefix) && path == "/"; !remoteRoot && !isRootPath(value) {
+	_, archived := fs.(*archiveFiles)
+	if remoteRoot := strings.HasPrefix(value, networkPrefix) && path == "/" && !archived; !remoteRoot && !isRootPath(value) {
 		items = append(items, listItem{Name: "..", Dir: true, Time: float64(info.ModTime().Unix()), Mode: uint32(info.Mode().Perm())})
 	}
 	for _, info := range fs.follow(path, entries) {
@@ -214,6 +250,9 @@ func listAction(q request) (any, error) {
 			item.Size = info.Size()
 		}
 		items = append(items, item)
+	}
+	if archive, inside := fs.(*archiveFiles); inside {
+		return map[string]any{"items": items, "archive": archive.label}, nil
 	}
 	return map[string]any{"items": items}, nil
 }
@@ -238,7 +277,7 @@ func infoAction(q request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	fs, path, err := resolve(value)
+	fs, path, err := q.archives.resolve(value, asFolder)
 	if err != nil {
 		return nil, err
 	}
@@ -250,6 +289,13 @@ func infoAction(q request) (any, error) {
 			note = string(data)
 		}
 	}
+	for { // az archívum helye a lemezen
+		archive, inside := fs.(*archiveFiles)
+		if !inside {
+			break
+		}
+		fs, path = archive.host, archive.host.dir(archive.file)
+	}
 	if remote, ok := fs.(remoteFiles); ok {
 		info := networkInfo(remote, path)
 		info["dirinfo"] = note
@@ -259,10 +305,14 @@ func infoAction(q request) (any, error) {
 	memory, memoryFree := memoryInfo()
 	mount := mountOf(path)
 	host, _ := os.Hostname()
-	return map[string]any{
+	info := map[string]any{
 		"device": mount.Device, "mount": mount.Path, "total": total, "free": free,
-		"memory": memory, "memoryFree": memoryFree, "dirinfo": note, "helper": host,
-	}, nil
+		"memory": memory, "memoryFree": memoryFree, "dirinfo": note,
+	}
+	if !serverMode {
+		info["helper"] = host
+	}
+	return info, nil
 }
 
 type drive struct {
@@ -276,6 +326,17 @@ type drive struct {
 // ------------------------------------------------------------------ Átvitel
 
 func statPath(fs filesystem, path string) map[string]any {
+	result := pathState(fs, path)
+	if archive, inside := fs.(*archiveFiles); inside { // a másolást vezénylő Commander ebből tudja, hogy egyben kell átadni
+		result["archive"], result["inner"], result["readonly"] = archive.label, path, ""
+		if err := archive.readOnly(); err != nil {
+			result["readonly"] = explain(err)
+		}
+	}
+	return result
+}
+
+func pathState(fs filesystem, path string) map[string]any {
 	info, err := fs.Lstat(path)
 	if err != nil {
 		return map[string]any{"exists": false, "dir": false, "size": 0, "time": 0}
@@ -315,12 +376,20 @@ func download(q request) error {
 		return err
 	}
 	defer file.Close()
+	// Az első darab még a fejléc előtt: ha nem olvasható (pl. jelszavas archívum), hibát tudjunk válaszolni.
+	first := make([]byte, 64<<10)
+	count, err := file.Read(first)
+	if err != nil && err != io.EOF {
+		return err
+	}
 	header := q.w.Header()
 	header.Set("Content-Type", "application/octet-stream")
 	header.Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 	header.Set("X-File-Time", strconv.FormatInt(info.ModTime().Unix(), 10))
 	q.w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(q.w, file)
+	if _, err := q.w.Write(first[:count]); err == nil {
+		_, _ = io.Copy(q.w, file)
+	}
 	return nil
 }
 
@@ -336,6 +405,9 @@ func upload(q request) (any, error) {
 	fs, path, err := q.path("path")
 	if err != nil {
 		return nil, err
+	}
+	if _, inside := fs.(*archiveFiles); inside {
+		return nil, fail("Upload into an archive through a staging folder")
 	}
 	data, err := io.ReadAll(q.r.Body)
 	if err != nil {
@@ -470,10 +542,10 @@ func makeDirectory(q request) (any, error) {
 	base := q.text("path")
 	name := q.text("name")
 	target := name
-	if !strings.HasPrefix(name, prefix) && !strings.HasPrefix(name, networkPrefix) {
+	if !strings.HasPrefix(name, prefix+"/") && !strings.HasPrefix(name, networkPrefix) {
 		target = joinClient(base, strings.ReplaceAll(name, "\\", "/"))
 	}
-	fs, path, err := mustResolve(target)
+	fs, path, err := q.archives.resolve(target, asFile)
 	if err != nil {
 		return nil, err
 	}
@@ -512,7 +584,10 @@ func readPart(q request) error {
 		}
 	} else {
 		data = make([]byte, length)
-		count, _ := file.ReadAt(data, offset)
+		count, err := file.ReadAt(data, offset)
+		if err != nil && err != io.EOF && count <= 0 {
+			return err
+		}
 		data = data[:max(count, 0)]
 	}
 	q.w.Header().Set("Content-Type", "application/octet-stream")
@@ -545,7 +620,7 @@ func searchFile(file io.ReaderAt, offset int64, needle []byte, stopped func() er
 	if len(needle) == 0 {
 		return offset, nil
 	}
-	needle = bytes.ToLower(needle)
+	needle = lowerASCII(needle)
 	buffer := make([]byte, readLimit)
 	tail := []byte{}
 	for {
@@ -706,7 +781,7 @@ func writeFile(fs filesystem, path string, data []byte) error {
 
 // attributesAction: Ctrl+A, jogok (set, clear bitmaszkok) és módosítási idő.
 func attributesAction(q request) (any, error) {
-	fs, base, err := q.path("path")
+	fs, base, err := q.folder("path")
 	if err != nil {
 		return nil, err
 	}

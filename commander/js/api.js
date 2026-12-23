@@ -5,7 +5,7 @@ import { driveRoot, isHelper, isLocal, isNetwork, resolvePath, splitDrive } from
 /**
  * @typedef {Record<string, string | number>} Params
  * @typedef {{ pid?: number, out?: string, cwd?: string }} RunMessage
- * @typedef {{ at?: number, bytes?: number, done?: boolean, stop?: number, exists?: boolean, error?: string }} WorkMessage
+ * @typedef {{ at?: number, bytes?: number, done?: boolean, stop?: number, exists?: boolean, error?: string, archive?: string, size?: number, failed?: string }} WorkMessage
  * @typedef {{ files: number, dirs: number, bytes: number, denied: number }} Counts
  * @typedef {Partial<Counts> & { sizes?: Counts[], found?: string, dir?: boolean, scan?: string, limit?: boolean }} ToolMessage
  */
@@ -130,7 +130,15 @@ export async function* stream(params, signal) {
     yield* local;
     return;
   }
-  const response = await remoteRequest(streamPath(params), params, signal);
+  yield* remoteStream(streamPath(params), params, signal);
+}
+
+/**
+ * Ugyanez, ha a gazda maga végzi az egészet. @param {string} path @param {Params} params @param {AbortSignal} [signal]
+ * @returns {AsyncGenerator<RunMessage & WorkMessage & ToolMessage>}
+ */
+export async function* remoteStream(path, params, signal) {
+  const response = await remoteRequest(path, params, signal);
   const reader = /** @type {ReadableStream<Uint8Array>} */ (response.body).getReader();
   const decoder = new TextDecoder();
   let rest = "";

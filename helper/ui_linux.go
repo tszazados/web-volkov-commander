@@ -61,6 +61,7 @@ func runUI() {
 		systray.SetOnTapped(showJournal) // bal gomb
 		open := systray.AddMenuItem("Open", "Show the messages")
 		automatic := systray.AddMenuItemCheckbox("Start at sign-in", "Start automatically", autostartEnabled())
+		source := systray.AddMenuItem("GitHub page", "Open the page of the program")
 		systray.AddSeparator()
 		exit := systray.AddMenuItem("Exit", "Stop the program")
 		go func() {
@@ -74,6 +75,8 @@ func runUI() {
 					} else {
 						automatic.Uncheck()
 					}
+				case <-source.ClickedCh:
+					launch("xdg-open", sourceURL)
 				case <-exit.ClickedCh:
 					systray.Quit()
 				}
@@ -99,12 +102,21 @@ func showJournal() {
 		{"zenity", "--text-info", "--title=" + programName, "--filename=" + file, "--width=640", "--height=360"},
 		{"xdg-open", file},
 	} {
-		if program, err := exec.LookPath(command[0]); err == nil {
-			window := exec.Command(program, command[1:]...)
-			if window.Start() == nil {
-				go func() { _ = window.Wait() }()
-				return
-			}
+		if launch(command[0], command[1:]...) {
+			return
 		}
 	}
+}
+
+func launch(name string, arguments ...string) bool {
+	program, err := exec.LookPath(name)
+	if err != nil {
+		return false
+	}
+	window := exec.Command(program, arguments...)
+	if window.Start() != nil {
+		return false
+	}
+	go func() { _ = window.Wait() }()
+	return true
 }

@@ -1,0 +1,129 @@
+<?php
+declare(strict_types=1);
+
+/*
+ * Tömörített fájlok mappaként. Ha egy kérés útvonala egy tömörített fájl belsejébe vezet ("/a/b.zip/c.txt"),
+ * a kérést a segédprogram végzi el itt a szerveren: helper/server-linux-…, egy kérésre indul, és ugyanazt a
+ * nyelvet beszéli, mint az api.php. Más futtatható program nem kell hozzá.
+ */
+
+/** Amelyik nevű fájlba be lehet lépni; ugyanez a lista van a js/paths.js-ben és a segédprogramban. */
+const ARCHIVE_NAME = '/\.(zip|jar|war|apk|xpi|epub|cbz|docx|xlsx|pptx|odt|ods|odp|7z|cb7|rar|cbr|iso|tar|tgz|tbz2?|txz|tzst|gz|bz2|xz|zst)$/i';
+
+/** Egy archívum belsejébe vezet-e az útvonal; folder: a tartalmáról van szó, tehát maga a fájl is. */
+function insideArchive(string $path, bool $folder = false): bool
+{
+    static $known = [];
+    $parts = explode('/', trim($path, '/'));
+    $count = count($parts) - ($folder ? 0 : 1);
+    $prefix = '';
+    for ($i = 0; $i < $count; $i++) {
+        $prefix .= "/$parts[$i]";
+        // Ami még nincs meg, abból új archívum lesz.
+        if (preg_match(ARCHIVE_NAME, $parts[$i]) && ($known[$prefix] ??= is_file($prefix) || !file_exists($prefix))) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Ha a kérés archívumot érint, a segédprogramnak szóló paraméterek, különben null.
+ * @return array<string, string>|null
+ */
+function archiveRequest(string $action): ?array
+{
+    $path = param('path');
+    $parameters = array_filter($_POST + $_GET, is_string(...));
+    $touched = match ($action) {
+        'list', 'info', 'findfiles', 'attributes' => insideArchive($path, true),
+        'read', 'find', 'image', 'load', 'save', 'stat', 'download', 'mkdirs', 'remove' => insideArchive($path),
+        'bulk', 'pack', 'unstage' => true,
+        default => false,
+    };
+    if ($action === 'mkdir') {
+        $parameters['name'] = absolutePath(param('name'), $path);
+        $touched = insideArchive($parameters['name']);
+    } elseif ($action === 'scan') {
+        $target = param('target');
+        if ($target !== '') {
+            $folder = str_ends_with($target, '/');
+            $parameters['target'] = absolutePath($target, $path) . ($folder ? '/' : '');
+            $touched = insideArchive($parameters['target'], $folder);
+        }
+        $touched = $touched || insideArchive($path, true);
+    } elseif (in_array($action, ['copy', 'move', 'delete'], true)) {
+        foreach (listParam() as $item) {
+            if (insideArchive((string) ($item['from'] ?? '')) || insideArchive((string) ($item['to'] ?? ''))) {
+                $touched = true;
+                break;
+            }
+        }
+    } elseif ($action === 'sizes') {
+        foreach (listParam() as $item) {
+            $touched = $touched || (is_string($item) && insideArchive($item, true));
+        }
+    }
+
+    return $touched ? $parameters : null;
+}
+
+/** A géphez való segédprogram. */
+function archiveProgram(): string
+{
+    $machine = ['x86_64' => 'amd64', 'amd64' => 'amd64', 'aarch64' => 'arm64', 'arm64' => 'arm64'][php_uname('m')] ?? '';
+    $program = __DIR__ . "/helper/server-linux-$machine";
+    if (PHP_OS_FAMILY !== 'Linux' || $machine === '' || !is_file($program)) {
+        throw new ApiError('Archives need the program helper/server-linux-' . ($machine ?: '…') . ' on the server');
+    }
+    if (!is_executable($program)) {
+        throw new ApiError("Archives need an executable $program (chmod 755)");
+    }
+
+    return $program;
+}
+
+/** A kérés a segédprogramnak, a válasza a böngészőnek. @param array<string, string> $parameters */
+function runArchiveRequest(array $parameters): void
+{
+    set_time_limit(0);
+    ignore_user_abort(true);
+    $null = ['file', '/dev/null', 'w'];
+    $process = proc_open([archiveProgram(), '-api'], [['pipe', 'r'], ['pipe', 'w'], $null], $pipes, '/');
+    if (!$process) {
+        throw new ApiError("Can't start the archive program");
+    }
+    [$input, $output] = $pipes;
+    try {
+        @fwrite($input, json_encode(['params' => (object) $parameters], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
+        if (str_starts_with($_SERVER['CONTENT_TYPE'] ?? '', 'application/octet-stream')) {
+            @fwrite($input, (string) file_get_contents('php://input'));
+        }
+        fclose($input);
+
+        $start = json_decode((string) fgets($output), true);
+        if (!is_array($start)) {
+            throw new ApiError('The archive program stopped unexpectedly');
+        }
+        http_response_code((int) $start['status']);
+        foreach ($start['headers'] as $name => $value) {
+            header("$name: $value");
+        }
+        $stream = str_contains($start['headers']['Content-Type'] ?? '', 'ndjson');
+        while (($data = fread($output, 1 << 20)) !== false && ($data !== '' || !feof($output))) {
+            echo $data;
+            if ($stream && str_ends_with($data, "\n")) {
+                echo str_repeat(' ', 4096); // lásd: send()
+            }
+            flush();
+            if (connection_aborted()) {
+                proc_terminate($process); // az átmeneti fájljait még letörli
+                break;
+            }
+        }
+    } finally {
+        fclose($output);
+        proc_close($process);
+    }
+}

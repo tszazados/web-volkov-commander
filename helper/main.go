@@ -69,7 +69,17 @@ func main() {
 	unpair := flag.Bool("unpair", false, "forget every paired browser and exit")
 	flag.BoolVar(&background, "background", false, "start without a notification (used by the automatic start)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
+	api := flag.Bool("api", false, "serve one request from the standard input (used by api.php on the server)")
+	licenses := flag.Bool("licenses", false, "print the licenses and exit")
 	flag.Parse()
+	if *api {
+		serveOnce()
+		return
+	}
+	if *licenses {
+		fmt.Println(licenseText)
+		return
+	}
 	if *showVersion {
 		fmt.Println(version)
 		return
@@ -101,6 +111,7 @@ func main() {
 		os.Exit(1)
 	}
 	say(fmt.Sprintf("%s helper %s (%s/%s), listening on http://%s", programName, version, runtime.GOOS, runtime.GOARCH, address))
+	say("Free software under the GNU AGPL 3.0 license; the source code is at " + sourceURL)
 	if len(state.Pairings) > 0 {
 		say(fmt.Sprintf("%d paired browser(s). To forget them, start the program with -unpair.", len(state.Pairings)))
 	}

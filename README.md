@@ -19,6 +19,13 @@ it contains no code from it.
 - Browse, view, edit, copy, move and delete files on the server, with progress bars and the familiar
   overwrite / append / skip questions.
 - Run shell commands on the server; their output scrolls under the panels (Ctrl+O hides the panels).
+- **Archives as folders**: Enter opens zip, 7z, rar, iso, tar and gz, bz2, xz, zst files, on the server, on
+  your computer and on network connections. Files can be viewed and copied out of all of them; zip and tar
+  (also .tar.gz, .tar.xz, .tar.zst) can be changed in place, and Shift+F5 packs files into a new one. Nothing
+  has to be installed for it: on the server the same program does the work as on your computer
+  (`helper/server-linux-amd64` or `-arm64`, started by `archive.php` for one request at a time). A change always
+  writes a new file first, so an interrupted operation leaves the old archive intact. Not supported yet:
+  password-protected archives, UDF disc images, and archives in "local folders" (see below).
 - **Local folders** (Chrome, Edge): in the drive chooser (Alt+F1, Alt+F2) "Add local folder" opens a folder
   of the computer running the browser as drive L: (then M:, N:, O:, P:). Copying between such a folder and
   the server uploads or downloads.
@@ -50,7 +57,7 @@ Requirements: PHP 8.3 or newer with a web server (Apache with PHP-FPM is what it
 Either copy `commander/` to the web server, or build the single-file installer:
 
 ```sh
-tools/build-helper.sh              # optional: the helper programs, needs Go
+tools/build-helper.sh              # the helper programs, needs Go; without them archives can't be opened
 php tools/pack.php                 # makes dist/commander-install.php, with the helpers if they were built
 php dist/commander-install.php /var/www/commander example.com
 ```
@@ -94,9 +101,16 @@ go test ./...   # also runs the SFTP tests against OpenSSH's sftp-server, if it 
 |-------------|----------------------------------------------------------------------|
 | `commander` | The web program: `index.html`, `js/`, and the PHP API (`api.php`)   |
 | `helper`    | The local helper program (Go; SSH and SFTP from golang.org/x/crypto and pkg/sftp; the FTP client is its own) |
-| `tools`     | `pack.php`, the installer builder, and `build-helper.sh`             |
+| `tools`     | `pack.php`, the installer builder, `build-helper.sh`, and `licenses.sh`, which collects the licenses of the libraries |
 
 ## Fonts
 
 The panels use [Victor Mono](https://github.com/rubjo/victor-mono-font) (SIL Open Font License 1.1, see
 `commander/fonts/LICENSE-VictorMono.txt`). Box-drawing characters are drawn by the program itself.
+
+## License
+
+Copyright (C) 2026 tszazados. Free software under the [GNU Affero General Public License 3.0](LICENSE): you may
+use, change and share it, but whoever gets a changed version, or uses one over the network, must be able to get
+its source code too. The licenses of the libraries in the helper program are in `helper/licenses.txt`; the
+program prints them with `-licenses`.

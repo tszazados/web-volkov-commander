@@ -1,7 +1,7 @@
 // @ts-check
 import { call, stream } from "./api.js";
 import { Dialog } from "./dialog.js";
-import { prefixOf } from "./paths.js";
+import { archiveOf, isArchive, prefixOf } from "./paths.js";
 import { humanSize, shorten } from "./text.js";
 /**
  * F5, F6, F7, F8: az eredeti ablakaival (VCCOPY.INC, VCF1.INC), kiegészítve az összesítő csíkkal.
@@ -14,6 +14,7 @@ import { humanSize, shorten } from "./text.js";
 
 const WIDTH = 64;
 const BATCH = 500; // ennyi tétel megy egy kérésben
+const ARCHIVE_BATCH = 20000; // archívumnál több, mert minden kérés végén újra kell írni
 const SHOW_MS = 150; // ennél rövidebb műveletnél nem villan fel az ablak
 const OK = [" Ok "];
 
@@ -95,14 +96,17 @@ async function processEntries(ui, action, title, entries, describeProgress) {
   let first = "";
   let skipErrors = false;
   let index = 0;
+  const size = entries.some(({ from, to }) => `${from}/${to ?? ""}`.split("/").some(isArchive)) ? ARCHIVE_BATCH : BATCH;
   try {
     while (index < entries.length) {
-      const batch = entries.slice(index, index + BATCH);
+      const batch = entries.slice(index, index + size);
       const data = JSON.stringify(batch.map(({ from, to, remove, dir }) => ({ from, to, remove, dir })));
       let stopped = null;
       let done = false;
       for await (const message of stream({ action, data, mode, first }, progress.signal)) {
         if (message.at !== undefined) progress.update(describeProgress(batch[message.at], index + message.at, message.bytes ?? 0));
+        if (message.archive) progress.update(["Updating the archive", message.archive, "", bar(message.size ? (message.bytes ?? 0) / message.size : 0)]);
+        if (message.failed) throw new Error(message.failed);
         if (message.stop !== undefined) stopped = message;
         if (message.done) done = true;
       }
@@ -161,15 +165,43 @@ export async function copyOrMove(ui, action, path, items, target) {
   const name = move ? "Move" : "Copy";
   const title = ` ${name} `;
   const what = items.length === 1 ? `"${shorten(items[0].fullName, WIDTH - 12)}"` : describe(items);
+  if (target && archiveOf(target) === target) target += "/"; // az archívumba, ne a helyére
   const answer = await ui.ask({ title, text: [`${move ? "Rename or move" : "Copy"} ${what} to`], input: { value: target, width: WIDTH }, buttons: [`[ ${name} ]`, "[ Cancel ]"] });
   if (!answer?.value || answer.button === 1) return null;
-  const entries = await scan(ui, title, path, items, answer.value, move);
+  return transfer(ui, action, title, path, items, answer.value, move ? "Renaming or moving" : "Copying");
+}
+
+/**
+ * Shift+F5: a fájlok egy tömörített fájlba; ha már van ilyen, abba kerülnek bele.
+ * @param {Ui} ui @param {string} path @param {Item[]} items @param {string} target a felkínált archívum
+ * @param {(name: string) => boolean} possible ilyen nevűt tudunk-e készíteni
+ */
+export async function packFiles(ui, path, items, target, possible) {
+  const title = " Pack ";
+  const what = items.length === 1 ? `"${shorten(items[0].fullName, WIDTH - 12)}"` : describe(items);
+  const answer = await ui.ask({
+    title, text: [`Pack ${what} into the archive`, "(.zip, .tar, .tar.gz, .tar.xz or .tar.zst)"], input: { value: target, width: WIDTH }, buttons: ["[ Pack ]", "[ Cancel ]"],
+  });
+  if (!answer?.value.trim() || answer.button === 1) return null;
+  let archive = answer.value.trim().replace(/\/+$/, "");
+  if (!possible(archive)) {
+    if (isArchive(archive)) {
+      await fail(ui, title, "This kind of archive can only be read:", archive);
+      return null;
+    }
+    archive += ".zip";
+  }
+  return transfer(ui, "copy", title, path, items, `${archive}/`, "Packing");
+}
+
+/** @param {Ui} ui @param {"copy" | "move"} action @param {string} title @param {string} path @param {Item[]} items @param {string} target @param {string} doing */
+async function transfer(ui, action, title, path, items, target, doing) {
+  const entries = await scan(ui, title, path, items, target, action === "move");
   if (!entries) return null;
 
   const before = [0]; // before[i]: ennyi bájt van az i. tétel előtt
   for (const entry of entries) before.push(before[before.length - 1] + entry.size);
   const total = before[entries.length];
-  const doing = move ? "Renaming or moving" : "Copying";
   const done = await processEntries(ui, action, title, entries, (entry, index, bytes) => [
     entry.dir ? `${doing} the directory` : `${doing} the file`,
     entry.from,

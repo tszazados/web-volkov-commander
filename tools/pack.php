@@ -34,6 +34,7 @@ function collect(string $dir, string $prefix): array
 }
 
 $files = collect("$root/commander", '') + collect("$root/helper/dist", 'helper/');
+$files['LICENSE'] = "$root/LICENSE";
 if (!isset($files['api.php'])) {
     fwrite(STDERR, "commander/api.php not found\n");
     exit(1);

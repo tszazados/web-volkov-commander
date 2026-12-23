@@ -12,10 +12,10 @@ import { Help } from "./help.js";
 import { DirTree, TreeDialog } from "./tree.js";
 import { FindWindow } from "./finder.js";
 import { Saver, drawClock } from "./saver.js";
-import { copyOrMove, deleteItems, makeDirectory } from "./operations.js";
+import { copyOrMove, deleteItems, makeDirectory, packFiles } from "./operations.js";
 import { call, loadFile, loadImage, saveFile, stream } from "./api.js";
 import { groupDigits, humanSize, shorten } from "./text.js";
-import { baseName, dirName, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, listDirectory, loadDrives, loadInfo, maskToRegExp, networkName, prefixOf, resolvePath } from "./files.js";
+import { archiveOf, baseName, canCreateArchive, dirName, isArchive, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, listDirectory, loadDrives, loadInfo, maskToRegExp, networkName, opensOnEnter, prefixOf, resolvePath } from "./files.js";
 import { DROP_DRIVE, addLocalDrive, hooks as localHooks, localDrives, removeLocalDrive, setDropped } from "./local.js";
 import { DOWNLOADS, HelperTooOld, confirmPairing, helperBlocked, knowsHelper, networkCall, networkHooks, newerHelper, probeHelper, startPairing } from "./helper.js";
 /** @typedef {import("./files.js").Sort} Sort */
@@ -39,7 +39,7 @@ const BLANK_DELAYS = [0, 1, 5, 10, 30];
 // Az alsó sor feliratai, ahogy a VC-ben: lenyomott módosítóval mások.
 const KEY_LABELS = {
   plain: ["Help", "Menu", "View", "Edit", "Copy", "RenMov", "Mkdir", "Delete", "PullDn", "Quit"],
-  shift: ["", "Main", "View", "Edit", "Copy", "RenMov", "Mkdir", "Delete", "SavSet", "PullDn"],
+  shift: ["", "Main", "View", "Edit", "Pack", "RenMov", "Mkdir", "Delete", "SavSet", "PullDn"],
   ctrl: ["Left", "Right", "", "Label", "Copy", "RenMov", "", "Delete", "", ""],
   alt: ["Left", "Right", "View..", "Edit..", "Memory", "DirSiz", "Find", "Histry", "EGA Ln", "Tree"],
   // A nézőkében: tördelve, tördelés nélkül, hexában.
@@ -80,6 +80,13 @@ const picture = document.createElement("img");
 picture.id = "picture";
 picture.hidden = true;
 document.body.append(picture);
+/** A súgóban lévő hivatkozás fölé kerülő igazi link, hogy kattintani lehessen rá. */
+const link = document.createElement("a");
+link.id = "link";
+link.target = "_blank";
+link.rel = "noopener noreferrer";
+link.hidden = true;
+document.body.append(link);
 
 const panels = [new Panel(), new Panel()];
 const state = loadState();
@@ -214,10 +221,24 @@ async function enter() {
     open(panel, joinPath(panel.path, item.fullName), item.fullName === ".." ? baseName(panel.path) : undefined);
     return;
   }
-  if (isLocal(panel.path) || isHelper(panel.path)) return; // helyi fájlt a szerver nem tud futtatni
-  const command = await extensionCommand(item);
+  const remote = isLocal(panel.path) || isHelper(panel.path) || archiveOf(panel.path) !== ""; // ezeket a szerver nem tudja futtatni
+  const command = remote ? "" : await extensionCommand(item);
   if (command) runCommand(substitute(command, panel));
-  else if (item.mode & 0o111) runCommand(`./${quote(item.fullName)}`);
+  else if (opensOnEnter(item.fullName)) openArchive();
+  else if (!remote && item.mode & 0o111) runCommand(`./${quote(item.fullName)}`);
+}
+
+/** Enter vagy Ctrl+PgDn egy tömörített fájlon: mappaként nyílik meg. Ctrl+PgDn a mappákba is belép. */
+function openArchive() {
+  const panel = activePanel();
+  const item = panel.currentItem;
+  if (!item || item.fullName === "..") return;
+  if (!item.dir && !isArchive(item.fullName)) return;
+  if (!item.dir && isLocal(panel.path)) {
+    showError("Archives can't be opened in a local folder.", "Reach it through This computer (Alt+F1) instead.");
+    return;
+  }
+  void open(panel, joinPath(panel.path, item.fullName));
 }
 
 /** Ctrl+PgUp: a szülőmappa. */
@@ -854,6 +875,17 @@ async function copy() {
   if (result) await refresh(panel, panel.currentItem?.fullName, result.done ? undefined : marks);
 }
 
+/** Shift+F5: a fájlok egy tömörített fájlba, alapból a másik panel mappájába. */
+async function pack() {
+  const { panel, items, marks } = operation();
+  if (!items.length) return;
+  const other = otherPanel(panel);
+  const folder = other.visible && !isLocal(other.path) && !archiveOf(other.path) ? other.path : panel.path;
+  const name = items.length === 1 ? (items[0].dir ? items[0].fullName : items[0].name) : baseName(panel.path) || "files";
+  const result = await packFiles(ui, panel.path, items, joinPath(folder, `${name}.zip`), canCreateArchive);
+  if (result) await refresh(panel, panel.currentItem?.fullName, result.done ? undefined : marks);
+}
+
 /** F6; Ctrl+F6-ra csak a kurzor alatti fájl, a saját nevét felkínálva. @param {boolean} [rename] */
 async function move(rename = false) {
   const { panel, items: operands, names, marks } = operation();
@@ -1427,6 +1459,10 @@ async function execute() {
     showError("Commands run on the server.", "Change to a server drive (Alt+F1) to run them.");
     return;
   }
+  if (archiveOf(path)) {
+    showError("Commands can't run inside an archive.", "Leave it (Ctrl+PgUp) to run them.");
+    return;
+  }
   const command = commandLine.take();
   /** @type {Job} */
   const job = { pid: 0, stops: 0, visible: false };
@@ -1645,12 +1681,20 @@ async function quit() {
   terminal.write("\r\nThe Commander has finished. Press any key to start it again.\r\n");
 }
 
+/** @param {string} url @param {number} x @param {number} y @param {number} width */
+function placeLink(url, x, y, width) {
+  const box = screen.cellBox(x, y, width, 1);
+  link.href = url;
+  Object.assign(link.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
+  link.hidden = false;
+}
+
 async function showHelp() {
   await new Promise((resolve) => {
     overlay = new Help(() => {
       overlay = null;
       resolve(null);
-    });
+    }, placeLink);
     screen.invalidate();
   });
 }
@@ -1702,6 +1746,7 @@ function buildMenu() {
         { text: text("View", 14, "F3"), action: onFiles(view) },
         { text: text("Edit", 14, "F4"), action: onFiles(edit) },
         { text: text("Copy", 14, "F5"), action: onFiles(copy) },
+        { text: text("Pack files", 8, "Shift-F5"), action: onFiles(() => void pack()) },
         { text: text("Rename or move", 4, "F6"), action: onFiles(() => void move()) },
         { text: text("Make directory", 4, "F7"), action: onFiles(createDirectory) },
         { text: text("Delete", 12, "F8"), action: onFiles(remove) },
@@ -1776,6 +1821,7 @@ screen.onFrame = () => {
   const height = panelHeight();
 
   placePicture(height);
+  link.hidden = true;
   if (saver.active) return saver.draw(screen);
   screen.attr(0x07);
   screen.fill(0, 0, screen.cols, screen.rows, " ");
@@ -1913,6 +1959,7 @@ const actions = {
   "Enter": () => (commandLine.text.trim() ? execute() : onPanel(() => void enter())()),
   "Ctrl+Enter": insertFileName,
   "Ctrl+PageUp": onPanel(parent),
+  "Ctrl+PageDown": onPanel(openArchive),
   "Backspace": () => commandLine.backspace(),
   "Delete": () => commandLine.delete(),
   "Escape": () => { commandLine.text = ""; },
@@ -1941,6 +1988,7 @@ const actions = {
   "F4": edit,
   "Shift+F4": () => void editNamed(),
   "F5": () => void copy(),
+  "Shift+F5": () => void pack(),
   "F6": () => void move(),
   "Ctrl+F6": () => void move(true),
   "F7": () => void createDirectory(),

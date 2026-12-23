@@ -1,5 +1,6 @@
 // @ts-check
 import { call } from "./api.js";
+import { openedArchives } from "./paths.js";
 /**
  * @typedef {{ fullName: string, name: string, ext: string, dir: boolean, size: number, date: Date, order: number, selected: boolean, mode: number, sized?: boolean }} Item
  * @typedef {{ device: string, mount: string, total: number, free: number, memory: number, memoryFree: number, dirinfo: string | null, local?: boolean, helper?: string, network?: string }} Info
@@ -17,7 +18,9 @@ export const loadDrives = async () => (await call({ action: "drives" })).drives;
 
 /** Egy szerveroldali mappa tartalma, rendezetlenül. @param {string} path @returns {Promise<Item[]>} */
 export async function listDirectory(path) {
-  const { items } = await call({ action: "list", path });
+  const { items, archive } = await call({ action: "list", path });
+  if (archive) openedArchives.add(archive);
+  else openedArchives.delete(path);
   return items.map((/** @type {{ name: string, dir: boolean, size: number, time: number, mode: number }} */ raw, /** @type {number} */ order) => {
     const dot = raw.dir ? -1 : raw.name.lastIndexOf(".");
     return {
@@ -60,4 +63,4 @@ export function maskToRegExp(mask) {
   return new RegExp(`^${source}$`, "iu");
 }
 
-export { baseName, dirName, driveRoot, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, networkName, prefixOf, resolvePath } from "./paths.js";
+export { archiveOf, baseName, canCreateArchive, dirName, driveRoot, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, networkName, opensOnEnter, isArchive, prefixOf, resolvePath } from "./paths.js";

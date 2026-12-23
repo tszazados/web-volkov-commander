@@ -15,6 +15,11 @@ build windows arm64 dist/$name-windows-arm64.exe
 build linux amd64 dist/linux/$name-linux-amd64
 build linux arm64 dist/linux/$name-linux-arm64
 cp start.sh dist/linux/ && chmod 755 dist/linux/*
+# Ugyanez a program nyitja meg a tömörített fájlokat a szerveren is (commander/archive.php).
+cp dist/linux/$name-linux-amd64 dist/server-linux-amd64
+cp dist/linux/$name-linux-arm64 dist/server-linux-arm64
+cp licenses.txt dist/licenses.txt
+cp licenses.txt dist/linux/
 tar -C dist/linux --owner=0 --group=0 -czf dist/$name-linux.tar.gz .
 rm -rf dist/linux
 echo "$version" > dist/version.txt # ebből tudja a Commander, hogy van-e újabb a futónál

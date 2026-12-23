@@ -1,6 +1,6 @@
 // @ts-check
-import { remoteCall, remoteRequest, serverCall } from "./api.js";
-import { baseName, dirName, isLocal, isRoot, joinPath, normalize, resolvePath, splitDrive } from "./paths.js";
+import { remoteCall, remoteRequest, remoteStream, serverCall } from "./api.js";
+import { baseName, dirName, isLocal, isRoot, joinPath, maybeInArchive, normalize, resolvePath, splitDrive } from "./paths.js";
 /**
  * A böngésző gépének helyi mappái (File System Access API, Chrome és Edge). A felhasználó választja ki őket,
  * L:, M:, N:, O:, P: meghajtóként látszanak, és ugyanazt tudják, mint a szerver mappái. A szerver és a helyi
@@ -549,10 +549,12 @@ export const findFiles = (path, mask, text, signal) => channel(async (send) => {
 
 /**
  * Egy útvonal állapota, akár helyi, akár a szerveren van.
- * @param {string} path @returns {Promise<{ exists: boolean, dir: boolean, size: number }>}
+ * Archívumban lévőnél az archívum, a rajta belüli hely, és ha nem írható, annak az oka.
+ * @param {string} path @returns {Promise<{ exists: boolean, dir: boolean, size: number, archive?: string, inner?: string, readonly?: string }>}
  */
 async function stat(path) {
-  if (!isLocal(path)) return remoteCall(path, { action: "stat", path });
+  // A target miatt a még nem létező archívumba szánt fájlról is kiderül, hogy oda való.
+  if (!isLocal(path)) return remoteCall(path, { action: "stat", path, target: 1 });
   const found = await entryAt(path);
   if (!found) return { exists: false, dir: false, size: 0 };
   if (found.kind === "directory") return { exists: true, dir: true, size: 0 };
@@ -583,8 +585,79 @@ async function removePath(path, emptied) {
   await parent.removeEntry(baseName(path));
 }
 
-/** A forrás tartalma darabokban, és az ideje másodpercben. @param {string} path @param {AbortSignal} signal */
-async function openSource(path, signal) {
+/**
+ * Több fájl egy archívumból egyetlen kéréssel, sorban: külön letöltve mindegyikhez elölről kellene kibontani.
+ */
+class BulkSource {
+  #paths;
+  #signal;
+  /** @type {ReadableStreamDefaultReader<Uint8Array> | null} */
+  #reader = null;
+  #rest = new Uint8Array(0);
+
+  /** @param {string[]} paths ebben a sorrendben kérik majd @param {AbortSignal} signal */
+  constructor(paths, signal) {
+    this.#paths = paths;
+    this.#signal = signal;
+  }
+
+  /** @returns {Promise<Uint8Array>} a következő darab */
+  async #more() {
+    if (this.#rest.length) {
+      const data = this.#rest;
+      this.#rest = new Uint8Array(0);
+      return data;
+    }
+    const { done, value } = await /** @type {ReadableStreamDefaultReader<Uint8Array>} */ (this.#reader).read();
+    if (done) throw new Error("The archive couldn't be read completely");
+    return value;
+  }
+
+  /** @param {string} path */
+  async open(path) {
+    if (!this.#reader) {
+      const wanted = this.#paths.slice(this.#paths.indexOf(path));
+      const response = await remoteRequest(path, { action: "bulk", data: JSON.stringify(wanted) }, this.#signal);
+      this.#reader = /** @type {ReadableStream<Uint8Array>} */ (response.body).getReader();
+    }
+    let line = new Uint8Array(0);
+    for (;;) {
+      const data = await this.#more();
+      const end = data.indexOf(10);
+      const joined = new Uint8Array(line.length + (end < 0 ? data.length : end));
+      joined.set(line);
+      joined.set(end < 0 ? data : data.subarray(0, end), line.length);
+      line = joined;
+      if (end >= 0) {
+        this.#rest = data.slice(end + 1);
+        break;
+      }
+    }
+    const header = JSON.parse(new TextDecoder().decode(line));
+    if (header.error) throw new Error(header.error);
+    if (header.from !== path) throw new Error("The archive couldn't be read completely");
+    const source = this;
+    return {
+      time: header.time,
+      async* chunks() {
+        for (let left = header.size; left > 0;) {
+          const data = await source.#more();
+          source.#rest = data.slice(left);
+          left -= Math.min(left, data.length);
+          yield data.length - source.#rest.length === data.length ? data : data.subarray(0, data.length - source.#rest.length);
+        }
+      },
+    };
+  }
+
+  close() {
+    this.#reader?.cancel().catch(() => {});
+  }
+}
+
+/** A forrás tartalma darabokban, és az ideje másodpercben. @param {string} path @param {AbortSignal} signal @param {BulkSource} [bulk] */
+async function openSource(path, signal, bulk) {
+  if (bulk && !isLocal(path) && maybeInArchive(path)) return bulk.open(path);
   if (isLocal(path)) {
     const file = await fileAt(path);
     return {
@@ -618,10 +691,10 @@ async function openSource(path, signal) {
  * Egy fájl átvitele bárhonnan bárhová (ahol legalább az egyik oldal helyi). A kész fájl csak a végén
  * kapja meg a nevét, így megszakadáskor a régi ép marad.
  * @param {string} from @param {string} to @param {boolean} append a meglévő fájl végére
- * @param {number} existingSize @param {(bytes: number) => void} report @param {AbortSignal} signal
+ * @param {number} existingSize @param {(bytes: number) => void} report @param {AbortSignal} signal @param {BulkSource} [bulk]
  */
-async function transferFile(from, to, append, existingSize, report, signal) {
-  const source = await openSource(from, signal);
+async function transferFile(from, to, append, existingSize, report, signal, bulk) {
+  const source = await openSource(from, signal, bulk);
   let copied = 0;
   report(0);
 
@@ -681,25 +754,92 @@ async function transferFile(from, to, append, existingSize, report, signal) {
   }
 }
 
-/** @param {Entry} entry @param {string} mode @param {(bytes: number) => void} report @param {AbortSignal} signal */
-async function copyEntry(entry, mode, report, signal) {
-  const to = /** @type {string} */ (entry.to);
-  if (entry.dir) return makeDirectories(to);
-  const target = await stat(to);
-  if (target.dir) throw new Error("A directory with this name already exists");
-  if (mode === "ask" && target.exists) throw new FileExists();
-  await transferFile(entry.from, to, mode === "append" && target.exists, target.size, report, signal);
+/**
+ * Ami egy másik gépen lévő archívumba kerül, előbb egy átmeneti mappába megy az archívum mellé, és a végén
+ * egyszerre kerül bele: így nem kell az archívumot fájlonként újraírni. Az eredeti törlése (áthelyezésnél)
+ * is a végére marad; ha az eredeti van archívumban, azok törlése is egy lépés.
+ */
+class ArchiveQueue {
+  /** @type {Map<string, string>} archívum → átmeneti mappa */
+  #staged = new Map();
+  /** @type {Entry[]} */
+  #removals = [];
+  bulk;
+
+  /** @param {BulkSource} bulk az archívumból jövő fájlok */
+  constructor(bulk) {
+    this.bulk = bulk;
+  }
+
+  /** Hová kell feltölteni, ha a cél archívumban van; különben null. @param {{ archive?: string, inner?: string, readonly?: string }} target */
+  place(target) {
+    if (!target.archive) return null;
+    if (target.readonly) throw new Error(target.readonly);
+    let folder = this.#staged.get(target.archive);
+    if (!folder) {
+      const token = Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      folder = joinPath(dirName(target.archive), `.commander-pack-${token}`);
+      this.#staged.set(target.archive, folder);
+    }
+    return folder + target.inner;
+  }
+
+  /** Törlés most, vagy ha várni kell vele, a végén. @param {Entry} entry @param {boolean} emptied */
+  async remove(entry, emptied) {
+    if (this.#staged.size || this.#removals.length || (!isLocal(entry.from) && maybeInArchive(entry.from))) this.#removals.push({ ...entry, remove: emptied });
+    else await removePath(entry.from, emptied);
+  }
+
+  /** @param {(message: import("./api.js").WorkMessage) => void} send @param {AbortSignal} signal */
+  async finish(send, signal) {
+    for (const [archive, folder] of this.#staged) {
+      await finished(remoteStream(archive, { action: "pack", path: archive, staged: folder }, signal), send);
+      this.#staged.delete(archive);
+    }
+    const removals = this.#removals.splice(0);
+    const inside = removals.filter(({ from }) => !isLocal(from) && maybeInArchive(from));
+    for (const { from, remove } of removals) if (isLocal(from) || !maybeInArchive(from)) await removePath(from, Boolean(remove));
+    if (inside.length) {
+      const data = JSON.stringify(inside.map(({ from, remove }) => ({ from, remove })));
+      await finished(remoteStream(inside[0].from, { action: "delete", data }, signal), send);
+    }
+  }
+
+  /** Megszakításkor az archívum és az eredetik is érintetlenek maradnak. */
+  async cancel() {
+    for (const [archive, folder] of this.#staged) await remoteCall(archive, { action: "unstage", staged: folder }).catch(() => {});
+    this.#staged.clear();
+  }
 }
 
-/** @param {Entry} entry @param {string} mode @param {(bytes: number) => void} report @param {AbortSignal} signal */
-async function moveEntry(entry, mode, report, signal) {
+/** @param {AsyncGenerator<import("./api.js").WorkMessage>} messages @param {(message: import("./api.js").WorkMessage) => void} send */
+async function finished(messages, send) {
+  let done = false;
+  for await (const message of messages) {
+    if (message.archive) send(message);
+    if (message.failed || message.error) throw new Error(message.failed ?? message.error);
+    if (message.done) done = true;
+  }
+  if (!done) throw new Error("The connection was lost");
+}
+
+/** @param {Entry} entry @param {string} mode @param {(bytes: number) => void} report @param {AbortSignal} signal @param {ArchiveQueue} queue */
+async function copyEntry(entry, mode, report, signal, queue) {
   const to = /** @type {string} */ (entry.to);
-  if (entry.dir) return makeDirectories(to); // a mappa maga a tartalma után, a remove tétellel megy
-  const target = await stat(to);
-  if (target.dir) throw new Error("A directory with this name already exists");
-  if (mode === "ask" && target.exists) throw new FileExists();
-  // Helyben a böngésző át tudja nevezni; ha nem megy, marad a másolás és törlés.
-  if (isLocal(entry.from) && isLocal(to) && mode !== "append" && !target.exists) {
+  const target = entry.dir && !(maybeInArchive(to) && !isLocal(to)) ? null : await stat(to);
+  const staged = target && queue.place(target);
+  if (entry.dir) return makeDirectories(staged ?? to);
+  if (target?.dir) throw new Error("A directory with this name already exists");
+  if (mode === "ask" && target?.exists) throw new FileExists();
+  if (staged && mode === "append" && target?.exists) throw new Error("Can't append to a file inside an archive from another computer");
+  await transferFile(entry.from, staged ?? to, mode === "append" && Boolean(target?.exists), target?.size ?? 0, report, signal, queue.bulk);
+}
+
+/** @param {Entry} entry @param {string} mode @param {(bytes: number) => void} report @param {AbortSignal} signal @param {ArchiveQueue} queue */
+async function moveEntry(entry, mode, report, signal, queue) {
+  const to = /** @type {string} */ (entry.to);
+  // Helyben a böngésző át tudja nevezni; ha nem megy, marad a másolás és törlés. (A mappa a tartalma után, a remove tétellel megy.)
+  if (!entry.dir && isLocal(entry.from) && isLocal(to) && mode !== "append" && !(await stat(to)).exists) {
     try {
       const handle = /** @type {any} */ (await fileHandle(entry.from));
       if (typeof handle.move === "function") {
@@ -711,8 +851,8 @@ async function moveEntry(entry, mode, report, signal) {
       // másolással próbáljuk
     }
   }
-  await transferFile(entry.from, to, mode === "append" && target.exists, target.size, report, signal);
-  await removePath(entry.from, false);
+  await copyEntry(entry, mode, report, signal, queue);
+  if (!entry.dir) await queue.remove(entry, false);
 }
 
 /**
@@ -722,6 +862,22 @@ async function moveEntry(entry, mode, report, signal) {
  */
 export const processEntries = (action, entries, mode, first, signal = new AbortController().signal) => channel(async (send) => {
   const due = every(REPORT_MS);
+  const packed = entries.filter(({ from, dir, remove }) => !dir && !remove && !isLocal(from) && maybeInArchive(from));
+  const queue = new ArchiveQueue(new BulkSource(packed.map(({ from }) => from), signal));
+  /** Az archívumok kiírása. @returns {Promise<boolean>} */
+  const finish = async () => {
+    queue.bulk.close();
+    try {
+      await queue.finish(send, signal);
+      return true;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      send({ failed: explain(error) });
+      return false;
+    } finally {
+      await queue.cancel();
+    }
+  };
   for (const [index, entry] of entries.entries()) {
     const entryMode = index === 0 && first ? first : mode;
     const report = (/** @type {number} */ bytes) => {
@@ -730,17 +886,21 @@ export const processEntries = (action, entries, mode, first, signal = new AbortC
     send({ at: index, bytes: 0 });
     try {
       if (action === "delete") await removePath(entry.from, false);
-      else if (action === "move" && entry.remove) await removePath(entry.from, true);
-      else if (action === "move") await moveEntry(entry, entryMode, report, signal);
-      else await copyEntry(entry, entryMode, report, signal);
+      else if (action === "move" && entry.remove) await queue.remove(entry, true);
+      else if (action === "move") await moveEntry(entry, entryMode, report, signal, queue);
+      else await copyEntry(entry, entryMode, report, signal, queue);
     } catch (error) {
-      if (signal.aborted) throw error;
+      if (signal.aborted) {
+        await queue.cancel();
+        throw error;
+      }
+      if (!(await finish())) return;
       if (error instanceof FileExists) send({ stop: index, exists: true });
       else send({ stop: index, error: explain(error) });
       return;
     }
   }
-  send({ done: true });
+  if (await finish()) send({ done: true });
 });
 
 /**
@@ -810,6 +970,13 @@ export const scan = (base, names, target, move) => guard(async () => {
       if (entry.dir) open.push(item);
     }
     while (move && open.length) items.push({ .../** @type {Entry} */ (open.pop()), remove: true });
+  }
+  if (!isLocal(base) && maybeInArchive(joinPath(base, "x"))) {
+    // Az archívum a fájlokat a saját sorrendjében sorolja (a mappák elöl), hogy egyszer kelljen végigolvasni:
+    // a kiürült mappák törlése ezért az egész végére kerül, a legmélyebb előbb.
+    const rest = items.filter((item) => !item.remove);
+    const removals = items.filter((item) => item.remove).sort((a, b) => b.from.length - a.from.length);
+    return { items: [...rest, ...removals] };
   }
   return { items };
 });

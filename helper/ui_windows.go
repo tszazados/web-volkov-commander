@@ -24,7 +24,7 @@ const (
 	nimAdd, nimModify, nimDelete, nimSetVersion   = 0, 1, 2, 4
 	nifMessage, nifIcon, nifTip, nifInfo, nifShow = 1, 2, 4, 16, 128
 	niifUser, niifLargeIcon                       = 4, 32
-	menuOpen, menuExit, menuAutomatic             = 1, 2, 3
+	menuOpen, menuExit, menuAutomatic, menuSource = 1, 2, 3, 4
 	emSetSel, emScrollCaret, emSetLimit           = 0x00B1, 0x00B7, 0x00C5
 )
 
@@ -68,6 +68,7 @@ var (
 	getSysColorBrush      = user32.NewProc("GetSysColorBrush")
 	setBkColor            = gdi32.NewProc("SetBkColor")
 	registerWindowMessage = user32.NewProc("RegisterWindowMessageW")
+	shellExecute          = shell32.NewProc("ShellExecuteW")
 	notifyIcon            = shell32.NewProc("Shell_NotifyIconW")
 	createFont            = gdi32.NewProc("CreateFontW")
 	getModuleHandle       = kernel.NewProc("GetModuleHandleW")
@@ -271,6 +272,7 @@ func showMenu() {
 		checked = 8 // MF_CHECKED
 	}
 	appendMenu.Call(menu, checked, menuAutomatic, pointer(wide("&Start with Windows")))
+	appendMenu.Call(menu, 0, menuSource, pointer(wide("&GitHub page")))
 	appendMenu.Call(menu, 0x0800, 0, 0)
 	appendMenu.Call(menu, 0, menuExit, pointer(wide("E&xit")))
 	setMenuDefaultItem.Call(menu, menuOpen, 0)
@@ -284,6 +286,8 @@ func showMenu() {
 		openWindow()
 	case menuAutomatic:
 		toggleAutostart()
+	case menuSource:
+		shellExecute.Call(ui.window, 0, pointer(wide(sourceURL)), 0, 0, 1) // az alapértelmezett böngészőben
 	case menuExit:
 		destroyWindow.Call(ui.window)
 	}

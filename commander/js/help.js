@@ -5,6 +5,7 @@ import { clamp, printCentered } from "./text.js";
  * @typedef {import("./screen.js").Screen} Screen
  */
 
+const SOURCE_URL = "https://github.com/tszazados/web-volkov-commander";
 const WINDOW = 0x30;
 const BOLD = 0x3f;
 const TITLE = 0x3e;
@@ -12,6 +13,9 @@ const TITLE = 0x3e;
 const TEXT = `
 **Commander**: a web based Volkov Commander. It works on the files of the
 server; everything runs with the rights of the web server's user.
+
+Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
+  https://github.com/tszazados/web-volkov-commander    (**G** opens it)
 
 **Panels**
   Tab            Other panel                 Insert        Select / unselect
@@ -55,6 +59,14 @@ server; everything runs with the rights of the web server's user.
   paths starting with pc:/. The first time, type the code it shows. It sits
   next to the clock: click its icon for its messages, right click to exit.
   Commands run only on the server.
+
+**Archives** (zip, 7z, rar, iso, tar, gz, bz2, xz, zst, on the server and through the helper)
+  Enter opens an archive like a directory; Ctrl+PgUp leaves it. Ctrl+PgDn also
+  opens the files that are archives inside, like docx, epub or apk. You can view
+  and copy files out of every kind. Zip and tar (also .tar.gz, .tar.xz, .tar.zst)
+  can be changed too: copy into them, delete, rename, edit. Shift+F5 packs the
+  selected files into a new or an existing archive. Password-protected archives
+  aren't supported yet.
 
 **Network connections** (SFTP, FTPS, FTP, through the helper program)
   "Network connections" in the drive list keeps a list of servers:
@@ -105,10 +117,12 @@ export class Help {
   #top = 0;
   #height = 10;
   #done;
+  #placeLink;
 
-  /** @param {() => void} done */
-  constructor(done) {
+  /** @param {() => void} done @param {(url: string, x: number, y: number, width: number) => void} placeLink a látható hivatkozás helye */
+  constructor(done, placeLink) {
     this.#done = done;
+    this.#placeLink = placeLink;
   }
 
   get hasCursor() {
@@ -121,7 +135,8 @@ export class Help {
     const moves = /** @type {Record<string, number>} */ ({
       ArrowUp: -1, ArrowDown: 1, PageUp: -this.#height, PageDown: this.#height, Home: -Infinity, End: Infinity,
     });
-    if (key in moves) this.#top = clamp(this.#top + moves[key], 0, max);
+    if (key.toLowerCase() === "g") open(SOURCE_URL, "_blank", "noopener");
+    else if (key in moves) this.#top = clamp(this.#top + moves[key], 0, max);
     else if (key === "Escape" || key === "F10" || key === "F1" || key === "Enter") this.#done();
   }
 
@@ -146,6 +161,8 @@ export class Help {
     screen.attr(TITLE);
     printCentered(screen, x + width / 2, y, " Help ");
     TEXT.slice(this.#top, this.#top + this.#height).forEach((line, i) => {
+      const at = line.indexOf(SOURCE_URL);
+      if (at >= 0) this.#placeLink(SOURCE_URL, x + 3 + at, y + 2 + i, SOURCE_URL.length);
       let column = x + 3;
       line.split("**").forEach((part, n) => {
         screen.attr(n % 2 ? BOLD : WINDOW);

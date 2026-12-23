@@ -50,6 +50,7 @@ const KEY_LABELS = {
   edit: ["Help", "Save", "", "", "", "", "Search", "", "", "Quit"],
   editShift: ["", "Save..", "", "", "", "", "Search", "", "", "Q&Save"],
   modal: ["Help", "", "", "", "", "", "", "", "", "Quit"],
+  image: ["", "", "Quit", "Text", "", "", "", "", "", "Quit"],
 };
 
 const MENU_TEMPLATE = `' User menu. A line "key: Label" starts an entry, the indented lines under it
@@ -107,6 +108,11 @@ let editor = /** @type {Editor | null} */ (null);
  * @type {import("./panel.js").Quick & { file: string, timer: number, controller: AbortController | null, url: string }}
  */
 let quick = { viewer: null, error: "", summary: null, image: null, file: "", timer: 0, controller: null, url: "" };
+/**
+ * F3 egy képen: a kép az egész képernyőn. Közben ez az overlay.
+ * @type {{ path: string, url: string, width: number, height: number, error: string, controller: AbortController } | null}
+ */
+let shownImage = null;
 /** Alt+betű: gyorskeresés a panelen. */
 let speed = /** @type {{ text: string } | null} */ (null);
 /** F10 után: a képernyő a parancsok kimenetét mutatja, és egy billentyűre újraindul. */
@@ -1047,6 +1053,78 @@ function createViewer(path) {
   return new Viewer(path, () => screen.invalidate(), (error) => void showError("Can't read the file", path, error.message));
 }
 
+/** Egy kép letöltése és kibontása. @param {string} path @param {AbortSignal} signal */
+async function fetchImage(path, signal) {
+  const url = URL.createObjectURL(await loadImage(path, signal));
+  const image = new Image();
+  image.src = url;
+  try {
+    await image.decode();
+  } catch {
+    URL.revokeObjectURL(url);
+    throw new Error("The image can't be displayed");
+  }
+  return { url, width: image.naturalWidth, height: image.naturalHeight };
+}
+
+/** @param {string} path */
+function showImage(path) {
+  closeImage();
+  const shown = { path, url: "", width: 0, height: 0, error: "", controller: new AbortController() };
+  shownImage = shown;
+  overlay = { hasCursor: false, draw: () => {}, key: imageKey };
+  fetchImage(path, shown.controller.signal).then((image) => {
+    if (shownImage !== shown) return URL.revokeObjectURL(image.url);
+    Object.assign(shown, image);
+    picture.src = image.url;
+  }).catch((error) => {
+    if (shownImage === shown) shown.error = messageOf(error);
+  }).finally(() => screen.invalidate());
+  screen.invalidate();
+}
+
+function closeImage() {
+  if (!shownImage) return;
+  shownImage.controller.abort();
+  if (shownImage.url) URL.revokeObjectURL(shownImage.url);
+  shownImage = null;
+  overlay = null;
+  if (quick.url) picture.src = quick.url; // a gyorsnézet képe újra a helyére kerül
+}
+
+/** @param {string} key */
+function imageKey(key) {
+  const path = shownImage?.path ?? "";
+  if (["Escape", "F3", "F10", "Enter"].includes(key)) closeImage();
+  else if (key === "F4") {
+    closeImage();
+    void openText(path);
+  } else {
+    const step = ["ArrowRight", "ArrowDown", "PageDown", " "].includes(key) ? 1 : ["ArrowLeft", "ArrowUp", "PageUp", "Backspace"].includes(key) ? -1 : 0;
+    const panel = activePanel();
+    // Csak a panelről nyitott képnél lapozhatunk, a keresésből nyitottnál nem.
+    if (!step || !panel.currentItem || joinPath(panel.path, panel.currentItem.fullName) !== path) return;
+    for (let i = panel.current + step; panel.items[i]; i += step) {
+      if (panel.items[i].dir || !IMAGE.test(panel.items[i].fullName)) continue;
+      panel.current = i;
+      return showImage(joinPath(panel.path, panel.items[i].fullName));
+    }
+  }
+}
+
+function drawImageView() {
+  if (!shownImage) return;
+  const { path, url, width, height, error } = shownImage;
+  const size = url ? `${width} × ${height}` : "";
+  screen.attr(0x30);
+  screen.fill(0, 0, screen.cols, 1, " ");
+  screen.printAt(0, 0, `View: ${shorten(path, screen.cols - 10 - size.length)}`);
+  screen.printAt(screen.cols - size.length - 1, 0, size);
+  screen.attr(0x07);
+  if (!url) screen.printAt(2, 2, error ? `${error}. F4 shows it as text.` : "Loading...");
+  drawKeyBar(KEY_LABELS.image);
+}
+
 async function view() {
   const panel = activePanel();
   const item = panel.currentItem;
@@ -1056,6 +1134,12 @@ async function view() {
 
 /** @param {string} path */
 async function openViewer(path) {
+  if (state.viewImages && IMAGE.test(path) && !viewer) return showImage(path);
+  await openText(path);
+}
+
+/** @param {string} path */
+async function openText(path) {
   const next = createViewer(path);
   try {
     await next.open();
@@ -1115,7 +1199,7 @@ function updateQuickView() {
   quick.timer = setTimeout(async () => {
     try {
       if (item.dir) await quickSummary(request, file.slice(0, -1), controller.signal);
-      else if (IMAGE.test(item.fullName)) await quickImage(request, file, controller.signal);
+      else if (state.viewImages && IMAGE.test(item.fullName)) await quickImage(request, file, controller.signal);
       else {
         const next = createViewer(file);
         await next.open();
@@ -1143,27 +1227,23 @@ async function quickSummary(request, path, signal) {
 
 /** @param {typeof quick} request @param {string} path @param {AbortSignal} signal */
 async function quickImage(request, path, signal) {
-  const blob = await loadImage(path, signal);
-  const url = URL.createObjectURL(blob);
-  const image = new Image();
-  image.src = url;
-  try {
-    await image.decode();
-  } catch {
-    URL.revokeObjectURL(url);
-    throw new Error("The image can't be displayed");
-  }
+  const { url, width, height } = await fetchImage(path, signal);
   if (signal.aborted) return URL.revokeObjectURL(url);
   request.url = url;
-  request.image = { width: image.naturalWidth, height: image.naturalHeight };
-  picture.src = url;
+  request.image = { width, height };
+  if (!shownImage) picture.src = url;
 }
 
 /**
- * A kép a Quick view panel belsejében: ha nagyobb, arányosan kicsinyítve, ha kisebb, eredeti méretben középen.
+ * A kép a Quick view panel belsejében, vagy F3 után az egész képernyőn: ha nagyobb, arányosan kicsinyítve, ha kisebb, eredeti méretben középen.
  * @param {number} panelHeight
  */
 function placePicture(panelHeight) {
+  if (shownImage) {
+    if (!shownImage.url || dialog || saver.active || quitted) picture.hidden = true;
+    else fitPicture(shownImage, screen.cellBox(0, 1, screen.cols, screen.rows - 2));
+    return;
+  }
   const index = panels.findIndex((panel) => panel.visible && panel.kind === "view");
   const covered = dialog || overlay || progress || menu.active || viewer || editor || saver.active || quitted || (running?.visible ?? false);
   if (index < 0 || !quick.image || !quick.url || covered) {
@@ -1171,10 +1251,14 @@ function placePicture(panelHeight) {
     return;
   }
   const width = screen.cols / 2;
-  const box = screen.cellBox(index * width + 1, 1, width - 2, panelHeight - 4);
-  const scale = Math.min(1, box.width / quick.image.width, box.height / quick.image.height);
-  const shownWidth = quick.image.width * scale;
-  const shownHeight = quick.image.height * scale;
+  fitPicture(quick.image, screen.cellBox(index * width + 1, 1, width - 2, panelHeight - 4));
+}
+
+/** @param {{ width: number, height: number }} image @param {{ left: number, top: number, width: number, height: number }} box */
+function fitPicture(image, box) {
+  const scale = Math.min(1, box.width / image.width, box.height / image.height);
+  const shownWidth = image.width * scale;
+  const shownHeight = image.height * scale;
   Object.assign(picture.style, {
     left: `${box.left + (box.width - shownWidth) / 2}px`, top: `${box.top + (box.height - shownHeight) / 2}px`,
     width: `${shownWidth}px`, height: `${shownHeight}px`,
@@ -1513,13 +1597,14 @@ async function configuration() {
       [{ type: "check", name: "pathPrompt", text: "Path prompt", value: state.pathPrompt },
         { type: "check", name: "fullScreen", text: "Full screen", value: state.fullScreen },
         { type: "check", name: "autoMenus", text: "Auto menus", value: state.autoMenus }],
+      [{ type: "check", name: "viewImages", text: "View images as pictures", value: state.viewImages }],
       [{ type: "label", text: "─" }],
       [{ type: "button", text: "[ Save ]", id: "save" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
     ],
   });
   if (!result || result.id === "cancel") return;
   const { values } = result;
-  for (const key of ["showHidden", "insertDown", "autoTree", "autoSizes", "keyBar", "miniStatus", "clock", "pathPrompt", "fullScreen", "autoMenus"]) {
+  for (const key of ["showHidden", "insertDown", "autoTree", "autoSizes", "keyBar", "miniStatus", "clock", "pathPrompt", "fullScreen", "autoMenus", "viewImages"]) {
     /** @type {Record<string, unknown>} */ (state)[key] = values[key] === true;
   }
   state.blank = Number(values.blank ?? state.blank);
@@ -1663,6 +1748,7 @@ function buildMenu() {
         { text: text(" Key bar", 12, "Ctrl-B"), checked: state.keyBar, action: toggle("keyBar") },
         { text: " Full screen", checked: state.fullScreen, action: toggle("fullScreen") },
         { text: " auto Directory sizes", checked: state.autoSizes, action: toggle("autoSizes") },
+        { text: " View images as pictures", checked: state.viewImages, action: toggle("viewImages") },
         { text: " miNi status", checked: state.miniStatus, action: toggle("miniStatus") },
         { text: " cLock", checked: state.clock, action: toggle("clock") },
         { text: " Memory allocation" },
@@ -1702,6 +1788,12 @@ screen.onFrame = () => {
     terminal.draw(screen, screen.rows);
     dialog?.draw(screen);
     screen.cursor(!dialog || dialog.hasCursor);
+    return;
+  }
+  if (shownImage) {
+    drawImageView();
+    dialog?.draw(screen);
+    screen.cursor(Boolean(dialog?.hasCursor));
     return;
   }
   if (editor) {
@@ -2119,6 +2211,7 @@ function loadState() {
     pathPrompt: saved.pathPrompt !== false,
     fullScreen: saved.fullScreen !== false,
     autoSizes: saved.autoSizes === true,
+    viewImages: saved.viewImages !== false,
     autoMenus: saved.autoMenus === true,
     showHidden: saved.showHidden !== false,
     insertDown: saved.insertDown !== false,

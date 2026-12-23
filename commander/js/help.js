@@ -73,6 +73,8 @@ server; everything runs with the rights of the web server's user.
 **Viewer (F3)**
   F2  Wrap / unwrap      F4, Enter  Hex / text      F7  Search
   Shift+F7  Next         Ctrl+Left, Right  40 columns     Esc, F10  Quit
+  An image is shown as a picture: arrows, PgUp, PgDn  Previous / next image,
+  F4  As text. Options / View images as pictures turns this off.
 
 **Editor (F4)**
   F2, Ctrl+S  Save       Shift+F2  Save as          Shift+F10  Save and quit

@@ -449,6 +449,8 @@ async function goTo(panel, path) {
  * @typedef {{ name: string, host: string, port: number, user: string, key: string, path: string, saved: boolean, connected: boolean }} Site
  */
 
+/** A szerkesztőben beírt jelszó; save: "1", ha meg kell jegyezni. @typedef {{ password: string, save: string }} Login */
+
 /** user@gép, a nem szokásos port is. @param {Site} site */
 const siteAddress = (site) => `${site.user}@${site.host}${site.port === 22 ? "" : `:${site.port}`}`;
 
@@ -490,14 +492,23 @@ async function chooseSite(side, chosen) {
   });
   if (!result) return;
   const site = sites[result.button];
+  /** @param {string} name @param {Login} [login] */
+  const enter = async (name, login) => {
+    const path = await connectSite(name, login);
+    if (path) await goTo(panel, isNetwork(panel.path) && networkName(panel.path) === name ? panel.path : path);
+    return path !== null;
+  };
+  // A szerkesztőben beírt jelszóval rögtön csatlakozunk: így derül ki, jó-e, és csak a jót jegyezzük meg.
+  const enterEdited = async (/** @type {{ name: string, login?: Login } | null} */ edited, /** @type {string} */ before = "") => {
+    if (edited?.login && (await enter(edited.name, edited.login))) return;
+    return chooseSite(side, (edited?.name ?? before) || undefined);
+  };
   if (result.key === "Insert" || result.key === "+" || (!result.key && !site)) {
-    const name = await editSite(null);
-    return chooseSite(side, name ?? undefined);
+    return enterEdited(await editSite(null));
   }
   if (!site) return chooseSite(side);
   if (result.key === "F4") {
-    const name = await editSite(site);
-    return chooseSite(side, name ?? site.name);
+    return enterEdited(await editSite(site), site.name);
   }
   if (result.key === "Delete" || result.key === "-") {
     const removing = result.key === "Delete";
@@ -516,13 +527,14 @@ async function chooseSite(side, chosen) {
     for (const other of panels) if (networkName(other.path) === site.name && isNetwork(other.path)) await open(other, "/");
     return chooseSite(side);
   }
-  const path = await connectSite(site.name);
-  if (path) await goTo(panel, isNetwork(panel.path) && networkName(panel.path) === site.name ? panel.path : path);
+  await enter(site.name);
 }
 
-/** Új kapcsolat (site: null), vagy egy meglévő módosítása; a mentett nevet adja vissza. @param {Site | null} site @returns {Promise<string | null>} */
+/** Új kapcsolat (site: null), vagy egy meglévő módosítása; a mentett nevet adja vissza, és a jelszót, ha beírták. @param {Site | null} site @returns {Promise<{ name: string, login?: Login } | null>} */
 async function editSite(site) {
   const values = { name: site?.name ?? "", host: site?.host ?? "", port: String(site?.port ?? 22), user: site?.user ?? "", key: site?.key ?? "", path: site?.path ?? "" };
+  let password = "";
+  let remember = site?.saved ?? false;
   for (;;) {
     const label = (/** @type {string} */ text) => /** @type {import("./form.js").Field} */ ({ type: "label", text: text.padEnd(11) });
     const input = (/** @type {keyof typeof values} */ name, width = 44) => /** @type {import("./form.js").Field} */ ({ type: "input", name, value: values[name], width });
@@ -531,8 +543,11 @@ async function editSite(site) {
       rows: [
         [label("Server"), input("host", 30), { type: "label", text: "Port" }, input("port", 5)],
         [label("User"), input("user")],
+        [label("Password"), { type: "input", name: "password", value: password, width: 44, secret: true }],
+        [{ type: "label", text: site?.saved ? "           Empty: keeps what is saved" : "           Empty: asks when connecting" }],
+        [label(""), { type: "check", name: "remember", text: "Remember the password on this computer", value: remember }],
         [label("Key file"), input("key")],
-        [{ type: "label", text: "           Empty: password. For example ~/.ssh/id_ed25519" }],
+        [{ type: "label", text: "           Only for key login. For example ~/.ssh/id_ed25519" }],
         [label("Directory"), input("path")],
         [{ type: "label", text: "           Empty: the home directory" }],
         [label("Name"), input("name")],
@@ -543,10 +558,13 @@ async function editSite(site) {
     });
     if (!result || result.id === "cancel") return null;
     for (const name of /** @type {(keyof typeof values)[]} */ (Object.keys(values))) values[name] = String(result.values[name] ?? "").trim();
+    password = String(result.values.password ?? "");
+    remember = result.values.remember === true;
     const port = Number(values.port);
     try {
       const data = JSON.stringify({ name: values.name, host: values.host, port: Number.isInteger(port) ? port : 0, user: values.user, key: values.key, path: values.path });
-      return (await networkCall({ action: "sitesave", data, old: site?.name ?? "" })).name;
+      const { name } = await networkCall({ action: "sitesave", data, old: site?.name ?? "" });
+      return password ? { name, login: { password, save: remember ? "1" : "0" } } : { name };
     } catch (error) {
       if (error instanceof HelperTooOld) {
         await offerNewHelper();
@@ -559,11 +577,11 @@ async function editSite(site) {
 
 /**
  * Csatlakozás; ha a segédprogram kérdez (a kiszolgáló kulcsa, jelszó, a kulcsfájl jelmondata), itt válaszolunk.
- * @param {string} name @returns {Promise<string | null>} a kezdőmappa, vagy null
+ * @param {string} name @param {Login} [login] a már beírt jelszó @returns {Promise<string | null>} a kezdőmappa, vagy null
  */
-async function connectSite(name) {
+async function connectSite(name, login) {
   /** @type {Record<string, string>} */
-  let params = { action: "connect", name };
+  let params = { action: "connect", name, ...login };
   for (;;) {
     let answer;
     try {
@@ -596,7 +614,7 @@ async function connectSite(name) {
         [{ type: "label", text: answer.message, bright: true }],
         [{ type: "label", text: passphrase ? "Passphrase of the key file:" : "Password:" }],
         [{ type: "input", name: "secret", value: "", width: 40, secret: true }],
-        [{ type: "check", name: "save", text: passphrase ? "Save the passphrase on this computer" : "Save the password on this computer", value: false }],
+        [{ type: "check", name: "save", text: passphrase ? "Save the passphrase on this computer" : "Save the password on this computer", value: params.save === "1" }],
         [{ type: "label", text: "─" }],
         [{ type: "button", text: "[ Connect ]", id: "connect" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
       ],
@@ -604,7 +622,7 @@ async function connectSite(name) {
     if (!form || form.id === "cancel") return null;
     const secret = String(form.values.secret ?? "");
     if (!secret) continue;
-    params = { action: "connect", name, ...(params.accept ? { accept: params.accept } : {}), [passphrase ? "passphrase" : "password"]: secret, save: form.values.save ? "1" : "0" };
+    params = { ...params, [passphrase ? "passphrase" : "password"]: secret, save: form.values.save ? "1" : "0" };
   }
 }
 

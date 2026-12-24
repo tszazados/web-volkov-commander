@@ -68,6 +68,8 @@ func connectUI(update func(), notify func(title, text string)) {
 	journal.lock.Unlock()
 }
 
+var upgraded bool // az előző változat indította, frissítés után
+
 var background bool // bejelentkezéskor, magától indult: nem kell róla értesítés
 
 // welcome: az indulás utáni értesítés; a place: hol található meg ezután a program.
@@ -76,6 +78,10 @@ func welcome(place string) {
 		if err := setAutostart(true); err != nil {
 			say("Can't update the automatic start: " + explain(err))
 		}
+	}
+	if upgraded {
+		announce("Upgraded", "This is version "+version+" now.")
+		return
 	}
 	if background {
 		say("Started automatically at sign-in.")
@@ -104,6 +110,11 @@ func toggleAutostart() bool {
 const inTray = "It stays in the system tray while you use the Commander."
 
 func quit() {
+	closeSessions()
+	os.Exit(0)
+}
+
+func closeSessions() {
 	networkLock.Lock()
 	names := []string{}
 	for name := range sessions {
@@ -121,5 +132,4 @@ func quit() {
 	case <-done:
 	case <-time.After(2 * time.Second):
 	}
-	os.Exit(0)
 }

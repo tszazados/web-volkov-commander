@@ -28,7 +28,7 @@ import { KeyboardWindow } from "./keyboard.js";
 import { decide, pairUp, plan } from "./sync.js";
 import { SyncWindow } from "./syncer.js";
 import { passwordHooks } from "./passwords.js";
-import { DOWNLOADS, HelperTooOld, confirmPairing, helperBlocked, knowsHelper, networkCall, networkHooks, newerHelper, probeHelper, startPairing } from "./helper.js";
+import { DOWNLOADS, HelperTooOld, confirmPairing, handOverUpdate, helperBlocked, installUpdate, knowsHelper, networkCall, networkHooks, newerHelper, probeHelper, startPairing } from "./helper.js";
 /** @typedef {import("./files.js").Sort} Sort */
 /** @typedef {import("./files.js").Item} Item */
 /** @typedef {{ pid: number, stops: number, visible: boolean, path: string }} Job */
@@ -949,9 +949,24 @@ async function offerNewHelper(title = " Network connections ") {
 /** Induláskor: ha a szerveren újabb segédprogram van, mint ami fut, szól; ugyanarról a változatról elhalasztás után nem kérdez újra. */
 async function offerHelperUpdate() {
   const version = await newerHelper();
-  if (!version || localStorage.getItem(HELPER_SKIP_KEY) === version) return;
+  if (!version) return;
+  const ready = await handOverUpdate().catch(() => false); // a tálcaikon menüjéből is telepíthető, ha itt elhalasztja
+  if (localStorage.getItem(HELPER_SKIP_KEY) === version) return;
   if (dialog || overlay || progress || menu.active || viewer || editor || quitted) return; // majd legközelebb
   const title = " This computer ";
+  if (ready) {
+    const chosen = await ask({
+      title, buttons: ["Upgrade", "Later"],
+      text: [`A new version of the helper program is ready: ${version}`, "It restarts itself; pairings and connections are kept.", "Later you find it in the menu of its tray icon."],
+    });
+    if (chosen?.button !== 0) return localStorage.setItem(HELPER_SKIP_KEY, version);
+    try {
+      await installUpdate(version);
+    } catch (error) {
+      return void (await showError(/** @type {Error} */ (error).message));
+    }
+    return void (await ask({ title, buttons: ["OK"], text: [`The helper program is version ${version} now.`] }));
+  }
   const answer = await ask({
     title, buttons: ["Download", "Later"],
     text: [`A new version of the helper program is available: ${version}`, "Download it, exit the running one (right click on its icon),", "and start the new one. Pairings and connections are kept."],
@@ -3790,3 +3805,4 @@ for (const panel of panels) if (panel.kind === "tree") void setTree(panel);
 fetchDrives().catch(() => {});
 if (state.autoMenus) void userMenu();
 else offerHelperUpdate().catch(() => {});
+setInterval(() => offerHelperUpdate().catch(() => {}), 6 * 3600 * 1000); // a sokáig nyitva hagyott oldal is szól

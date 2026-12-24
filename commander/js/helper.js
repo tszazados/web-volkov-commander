@@ -11,7 +11,7 @@ export const HELPER_URL = "http://127.0.0.1:36715";
 const TOKEN_KEY = "commander-helper-token";
 const PROBE_MS = 700;
 
-/** @typedef {{ app: string, version: string, os: string, authorized: boolean, commands?: boolean }} HelperState */
+/** @typedef {{ app: string, version: string, os: string, platform?: string, authorized: boolean, commands?: boolean }} HelperState */
 
 /** @param {Record<string, string | number>} params */
 const encode = (params) => new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)]));
@@ -152,6 +152,34 @@ export async function newerHelper() {
   const offered = versionParts(version);
   const difference = offered?.map((part, i) => part - running[i]).find((part) => part !== 0) ?? 0;
   return difference > 0 ? version : null;
+}
+
+/**
+ * Az új változat átadása a futó segédprogramnak, amely az aláírását ellenőrzi, és szól, hogy frissíthető.
+ * A program maga nem tölt le semmit. Hamis, ha a futó változat ezt még nem tudja, vagy a szerveren nincs aláírt jegyzék.
+ */
+export async function handOverUpdate() {
+  const platform = (await probeHelper())?.platform;
+  if (!platform) return false;
+  const response = await fetch("helper/update.txt", { cache: "no-store" }).catch(() => null);
+  const manifest = response?.ok ? await response.text() : "";
+  const file = manifest.split("\n").map((line) => line.split(" ")).find((fields) => fields.length === 3 && fields[0] === platform)?.[2];
+  if (!file || !/^[\w.-]+$/.test(file)) return false;
+  if ((await helperCall({ action: "update", step: "check", manifest })).ready) return true;
+  const program = await fetch(`helper/${file}`, { cache: "no-store" });
+  if (!program.ok) return false;
+  const sent = await sendToHelper({ action: "update", step: "file", manifest }, undefined, new Uint8Array(await program.arrayBuffer()));
+  return (await sent.json()).ready === true;
+}
+
+/** Telepíti az átadott változatot, és megvárja, amíg az új elindul. @param {string} version */
+export async function installUpdate(version) {
+  await helperCall({ action: "update", step: "install", version });
+  for (let wait = 0; wait < 60; wait++) {
+    if ((await probeHelper())?.version === version) return;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error("The new version of the helper program did not start");
 }
 
 /** A letölthető változatok; a telepítő a Commander helper/ mappájába teszi őket. */

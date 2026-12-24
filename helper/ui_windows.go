@@ -4,7 +4,9 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"runtime"
+	"strconv"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -25,7 +27,7 @@ const (
 	nifMessage, nifIcon, nifTip, nifInfo, nifShow = 1, 2, 4, 16, 128
 	niifUser, niifLargeIcon                       = 4, 32
 	menuOpen, menuExit, menuAutomatic, menuSource = 1, 2, 3, 4
-	menuPhone, menuCommands                       = 5, 6
+	menuPhone, menuCommands, menuUpgrade          = 5, 6, 7
 	emSetSel, emScrollCaret, emSetLimit           = 0x00B1, 0x00B7, 0x00C5
 )
 
@@ -125,6 +127,7 @@ var ui struct {
 	modern             bool // az ikon az új (4-es) fajta üzeneteket küldi
 	lock               sync.Mutex
 	balloons           []balloon
+	lastBalloon        string // a legutóbbi értesítés címe
 }
 
 func wide(text string) *uint16 {
@@ -187,6 +190,23 @@ func replaceOlder() bool {
 	return true
 }
 
+const howToUpgrade = "Click here to upgrade, or choose it later in the menu of this icon."
+
+// restart: az új változat zárja be ezt a példányt (replaceOlder), amikor már fut.
+func restart(program string) error {
+	command := exec.Command(program, "-upgraded", "-port", strconv.Itoa(port))
+	if err := command.Start(); err != nil {
+		return err
+	}
+	return command.Process.Release()
+}
+
+func upgradeNow() {
+	if err := installUpdate(readyVersion()); err != nil {
+		announce("Can't upgrade", explain(err))
+	}
+}
+
 func runUI() {
 	runtime.LockOSThread() // az ablak üzenetei ahhoz a szálhoz jönnek, amelyik létrehozta
 	instance, _, _ := getModuleHandle.Call(0)
@@ -246,7 +266,7 @@ func runUI() {
 func trayIcon(action uintptr, show *balloon) {
 	data := notifyIconData{window: ui.window, id: 1, flags: nifMessage | nifIcon | nifTip | nifShow, callback: wmTray, icon: ui.smallIcon}
 	data.size = uint32(unsafe.Sizeof(data))
-	copyWide(data.tip[:], programName)
+	copyWide(data.tip[:], programName+" "+version)
 	if show != nil {
 		data.flags |= nifInfo
 		data.infoFlags = niifUser | niifLargeIcon
@@ -283,6 +303,10 @@ func refreshText() {
 
 func showMenu() {
 	menu, _, _ := createPopupMenu.Call()
+	if ready := readyVersion(); ready != "" {
+		appendMenu.Call(menu, 0, menuUpgrade, pointer(wide("&Upgrade to "+ready)))
+		appendMenu.Call(menu, 0x0800, 0, 0)
+	}
 	appendMenu.Call(menu, 0, menuOpen, pointer(wide("&Open")))
 	checked := uintptr(0)
 	if autostartEnabled() {
@@ -313,6 +337,8 @@ func showMenu() {
 	chosen, _, _ := trackPopupMenu.Call(menu, 0x0100|0x0002, uintptr(at.x), uintptr(at.y), 0, ui.window, 0)
 	destroyMenu.Call(menu)
 	switch chosen {
+	case menuUpgrade:
+		go upgradeNow()
 	case menuOpen:
 		openWindow()
 	case menuAutomatic:
@@ -335,6 +361,8 @@ func windowProc(window, kind, wParam, lParam uintptr) uintptr {
 	case wmTray:
 		event := lParam & 0xFFFF
 		switch {
+		case event == ninBalloonClick && ui.lastBalloon == updateTitle:
+			go upgradeNow()
 		case event == ninSelect, event == ninKeySelect, event == ninBalloonClick, event == wmLButtonUp && !ui.modern:
 			openWindow()
 		case event == wmContextMenu, event == wmRButtonUp && !ui.modern:
@@ -353,6 +381,7 @@ func windowProc(window, kind, wParam, lParam uintptr) uintptr {
 		ui.balloons = nil
 		ui.lock.Unlock()
 		for i := range balloons {
+			ui.lastBalloon = balloons[i].title
 			trayIcon(nimModify, &balloons[i])
 		}
 		return 0

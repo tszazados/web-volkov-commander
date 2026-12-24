@@ -14,4 +14,8 @@ func alreadyRunning() bool { return false }
 
 func replaceOlder() bool { return false }
 
+const howToUpgrade = "Choose Upgrade in the Commander."
+
+func restart(string) error { return fail("Not supported here") }
+
 func runUI() { select {} }

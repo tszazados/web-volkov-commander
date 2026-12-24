@@ -39,6 +39,8 @@ it contains no code from it.
   copy, the deletions are listed first, and what can't be read is never touched.
 - **Your own keys** (Options menu, Keyboard): every key of the panels, the viewer and the editor can be changed, and
   commands without a key can get one. The menus and the key bar follow it.
+- **Mouse**: click, double click, drag, wheel and right button (select) work everywhere, with a character cursor.
+- **Read-only server** (Options menu): refuses every change and command on the server, from any browser.
 - Run shell commands on the server; their output scrolls under the panels (Ctrl+O hides the panels).
 - **Archives as folders**: Enter opens zip, 7z, rar, iso, tar and gz, bz2, xz, zst files, on the server, on
   your computer and on network connections. Files can be viewed and copied out of all of them; zip and tar
@@ -72,7 +74,9 @@ it contains no code from it.
   computer running the browser into the drive chooser, with paths starting with `pc:/`. It listens only on
   127.0.0.1, and a page gets access only after you type the code the helper shows in a notification.
   It has no window in the way: only an icon in the system tray (click: its messages; right click: automatic
-  start, exit). When the server has a newer version than the running one, the Commander offers it.
+  start, exit). When the server has a newer version than the running one, the Commander hands it over, and one
+  click (there, or in the menu of the icon) upgrades it. The helper downloads nothing by itself, and accepts only
+  newer programs signed with the key of the releases (`helper/update.pub`).
   On Linux the icon needs a desktop with a tray (KDE, or GNOME with the AppIndicator extension); without
   one it runs in the terminal.
   It can also run commands in this computer's directories and open files with their programs (Enter), but only after
@@ -143,6 +147,10 @@ go build        # on Windows: go build -ldflags "-H windowsgui", so that no cons
 go test ./...   # also runs the SFTP tests against OpenSSH's sftp-server, if it is installed,
                 # and the FTP tests against a small built-in server
 ```
+
+Upgrades are signed by `UPDATE_KEY=key.pem tools/sign-update.sh` after `tools/build-helper.sh`. For your own builds make
+your own key (`openssl genpkey -algorithm ed25519`), and put its public half in `helper/update.pub`; without a signed
+`update.txt` the Commander only offers the download.
 
 The Android app needs no Gradle, only the Android SDK and a JDK: `ANDROID_HOME=… tools/build-android.sh`.
 

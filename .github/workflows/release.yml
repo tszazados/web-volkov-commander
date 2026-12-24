@@ -19,6 +19,14 @@ jobs:
           (cd helper && go vet . && GOOS=windows go vet . && go test ./...)
           node --test tests/*.test.mjs
           VERSION="$GITHUB_REF_NAME" tools/build-helper.sh
+      - name: Sign the update of the helper
+        env:
+          KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          [ -n "$KEY" ] || { echo "The signing key is missing" >&2; exit 1; }
+          (umask 077; printf '%s\n' "$KEY" > "$RUNNER_TEMP/update.pem")
+          UPDATE_KEY="$RUNNER_TEMP/update.pem" tools/sign-update.sh
+          rm "$RUNNER_TEMP/update.pem"
       - name: Android app
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}

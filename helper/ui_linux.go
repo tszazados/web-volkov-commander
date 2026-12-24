@@ -9,7 +9,9 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
+	"time"
 
 	"fyne.io/systray"
 	"github.com/godbus/dbus/v5"
@@ -29,6 +31,20 @@ func startProblem(text string) {
 func alreadyRunning() bool { return false }
 
 func replaceOlder() bool { return false }
+
+const howToUpgrade = "Choose Upgrade in the Commander or in the menu of the tray icon."
+
+// restart: ugyanebben a folyamatban az új program fut tovább; előbb a válasz még kimegy a böngészőnek.
+func restart(program string) error {
+	arguments := []string{program, "-upgraded", "-port", strconv.Itoa(port)}
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		closeSessions()
+		err := syscall.Exec(program, arguments, os.Environ())
+		announce("The new version doesn't start", explain(err))
+	}()
+	return nil
+}
 
 func notifier(bus *dbus.Conn) func(title, text string) {
 	return func(title, text string) {
@@ -59,11 +75,19 @@ func runUI() {
 	systray.Run(func() {
 		systray.SetIcon(iconPNG)
 		systray.SetTitle(programName)
-		systray.SetTooltip(programName)
+		systray.SetTooltip(programName + " " + version)
 		systray.SetOnTapped(showJournal) // bal gomb
 		open := systray.AddMenuItem("Open", "Show the messages")
 		automatic := systray.AddMenuItemCheckbox("Start at sign-in", "Start automatically", autostartEnabled())
 		commands := systray.AddMenuItemCheckbox("Allow commands from the Commander", "Let the paired browsers run programs on this computer", commandsAllowed())
+		upgrade := systray.AddMenuItem("Upgrade", "Install the new version")
+		upgrade.Hide()
+		updates.lock.Lock()
+		updates.changed = func(version string) {
+			upgrade.SetTitle("Upgrade to " + version)
+			upgrade.Show()
+		}
+		updates.lock.Unlock()
 		source := systray.AddMenuItem("GitHub page", "Open the page of the program")
 		systray.AddSeparator()
 		exit := systray.AddMenuItem("Exit", "Stop the program")
@@ -83,6 +107,10 @@ func runUI() {
 						commands.Check()
 					} else {
 						commands.Uncheck()
+					}
+				case <-upgrade.ClickedCh:
+					if err := installUpdate(readyVersion()); err != nil {
+						announce("Can't upgrade", explain(err))
 					}
 				case <-source.ClickedCh:
 					launch("xdg-open", sourceURL)

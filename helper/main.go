@@ -71,6 +71,7 @@ func main() {
 	unpair := flag.Bool("unpair", false, "forget every paired browser and exit")
 	commands := flag.String("commands", "", "\"on\" or \"off\": let the paired browsers run commands on this computer, and exit")
 	flag.BoolVar(&background, "background", false, "start without a notification (used by the automatic start)")
+	flag.BoolVar(&upgraded, "upgraded", false, "started by the previous version, after an upgrade")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	api := flag.Bool("api", false, "serve one request from the standard input (used by api.php on the server)")
 	licenses := flag.Bool("licenses", false, "print the licenses and exit")
@@ -136,6 +137,7 @@ func main() {
 	}
 	server := &http.Server{Handler: http.HandlerFunc(handle), ReadHeaderTimeout: 30 * time.Second}
 	loadPhone()
+	go finishUpdate()
 	go func() {
 		err := server.Serve(listener)
 		announce("Stopped", err.Error())
@@ -245,7 +247,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 
 	switch r.URL.Path {
 	case "/hello":
-		writeJSON(w, http.StatusOK, map[string]any{"app": "web-volkov-commander-helper", "version": version, "os": runtime.GOOS, "authorized": authorized(r), "commands": pairedCommands(r)})
+		writeJSON(w, http.StatusOK, map[string]any{"app": "web-volkov-commander-helper", "version": version, "os": runtime.GOOS, "platform": platform, "authorized": authorized(r), "commands": pairedCommands(r)})
 	case "/pair":
 		handlePairing(w, r)
 	case "/api":

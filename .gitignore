@@ -4,3 +4,5 @@
 /commander/helper/
 /helper/helper
 /helper/*.exe
+/android/dist/
+/android/build/

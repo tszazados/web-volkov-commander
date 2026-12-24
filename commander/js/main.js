@@ -18,6 +18,7 @@ import { canShareFiles, copiedFiles, copiedId, forgetCopied, onThisComputer, pas
 import { groupDigits, humanSize, shorten } from "./text.js";
 import { archiveOf, baseName, canCreateArchive, dirName, isArchive, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, listDirectory, loadDrives, loadInfo, maskToRegExp, networkName, opensOnEnter, prefixOf, resolvePath } from "./files.js";
 import { DROP_DRIVE, addLocalDrive, hooks as localHooks, localDrives, removeLocalDrive, setDropped } from "./local.js";
+import { CodeWindow, boxReachable, forgetPhone, offerPhone, offerWaiting, pausePhone, phoneState } from "./phone.js";
 import { passwordHooks } from "./passwords.js";
 import { DOWNLOADS, HelperTooOld, confirmPairing, helperBlocked, knowsHelper, networkCall, networkHooks, newerHelper, probeHelper, startPairing } from "./helper.js";
 /** @typedef {import("./files.js").Sort} Sort */
@@ -689,9 +690,85 @@ async function connectSite(name, login) {
   }
 }
 
-/** A régi segédprogram nem ismeri a hálózati kapcsolatokat. */
-async function offerNewHelper() {
-  const title = " Network connections ";
+/** A párosítás kódja a képernyőn; akkor zárul be, ha a telefon elvitte, vagy Escre. @param {import("./phone.js").Offer} offer */
+async function showPhoneCode(offer) {
+  let open = true;
+  const code = document.createElement("img");
+  code.id = "code";
+  code.alt = offer.link;
+  const closed = new Promise((resolve) => {
+    const window = new CodeWindow(offer.qr, () => {
+      open = false;
+      overlay = null;
+      code.remove();
+      resolve(null);
+      screen.invalidate();
+    }, (x, y, cols, rows) => {
+      const box = screen.cellBox(x, y, cols, rows);
+      const size = Math.min(box.width, box.height);
+      Object.assign(code.style, { left: `${box.left + (box.width - size) / 2}px`, top: `${box.top + (box.height - size) / 2}px`, width: `${size}px`, height: `${size}px` });
+      code.hidden = Boolean(dialog || saver.active);
+    });
+    code.src = window.image();
+    document.body.append(code);
+    overlay = window;
+    screen.invalidate();
+    void (async () => {
+      while (open) {
+        await new Promise((next) => setTimeout(next, 1500));
+        if (open && !(await offerWaiting(offer.offer).catch(() => true))) {
+          window.key("Escape");
+          await ask({ title: " Phone clipboard ", text: ["The phone has received the connection.", "Allow it in the app on the phone."], buttons: [" Ok "] });
+        }
+      }
+    })();
+  });
+  await closed;
+}
+
+/** Közös vágólap a telefonnal: párosítás, szünet, bontás. */
+async function phoneClipboard() {
+  const title = " Phone clipboard ";
+  try {
+    const phone = await phoneState();
+    if (phone === "old") return void (await offerNewHelper(title));
+    if (!phone) return void (await showError("This needs the helper program running on this computer.", "Choose This computer in the drive list (Alt+F1)."));
+    if (!phone.paired) {
+      const answer = await ask({
+        title, buttons: ["Connect a phone", "Cancel"],
+        text: [
+          "What you copy on the phone can be pasted on this computer.",
+          phone.sends ? "What you copy on this computer appears on the phone by itself." : "From this computer to the phone it works only on Windows.",
+          "It goes encrypted, through the Commander's server.",
+          ...(phone.receives ? [] : ["Install wl-clipboard or xclip on this computer first."]),
+        ],
+      });
+      if (answer?.button !== 0) return;
+    } else {
+      const answer = await ask({
+        title, buttons: ["Close", "Add a phone", phone.paused ? "Resume" : "Pause", "Disconnect"],
+        text: [phone.paused ? "It is paused." : phone.problem ? `Problem: ${phone.problem}` : "It is on.", phone.server],
+      });
+      if (!answer || answer.button === 0) return;
+      if (answer.button === 2) return void (await pausePhone(!phone.paused));
+      if (answer.button === 3) {
+        const sure = await ask({ title, text: ["Disconnect every phone from this computer?"], buttons: ["Disconnect", "Cancel"] });
+        if (sure?.button === 0) await forgetPhone();
+        return;
+      }
+    }
+    if (!(await boxReachable())) {
+      await showError("The phone can't reach the server's clip folder without a password.", "The README of the program tells what to set in Apache.");
+      return;
+    }
+    await showPhoneCode(await offerPhone());
+  } catch (error) {
+    await showError("Phone clipboard", messageOf(error));
+  }
+}
+
+/** A régi segédprogram ezt még nem ismeri. */
+async function offerNewHelper(title = " Network connections ") {
   const answer = await ask({
     title, buttons: ["Download", "Cancel"],
     text: ["The helper program on this computer is too old", "for this. Download the new version,", "close the running one, and start the new one."],
@@ -1886,6 +1963,7 @@ function buildMenu() {
         null,
         { text: text("Swap panels", 11, "Ctrl-U"), action: activePanel().visible ? swapPanels : undefined },
         { text: text("Panels on/off", 9, "Ctrl-O"), action: toggleBoth },
+        { text: "Phone clipboard...", action: () => void phoneClipboard() },
         { text: text("Compare directories"), action: () => void compareDirectories() },
         null,
         { text: "Menu file edit", action: () => void editConfigFile("vc.mnu", MENU_TEMPLATE) },

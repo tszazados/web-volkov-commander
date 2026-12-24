@@ -25,6 +25,7 @@ const (
 	nifMessage, nifIcon, nifTip, nifInfo, nifShow = 1, 2, 4, 16, 128
 	niifUser, niifLargeIcon                       = 4, 32
 	menuOpen, menuExit, menuAutomatic, menuSource = 1, 2, 3, 4
+	menuPhone                                     = 5
 	emSetSel, emScrollCaret, emSetLimit           = 0x00B1, 0x00B7, 0x00C5
 )
 
@@ -205,6 +206,7 @@ func runUI() {
 	sendMessage.Call(ui.edit, wmSetFont, font, 0)
 	sendMessage.Call(ui.edit, emSetLimit, 0, 0)
 
+	addClipboardListener.Call(window)
 	trayIcon(nimAdd, nil)
 	connectUI(func() { postMessage.Call(window, wmRefresh, 0, 0) }, func(title, text string) {
 		ui.lock.Lock()
@@ -272,6 +274,14 @@ func showMenu() {
 		checked = 8 // MF_CHECKED
 	}
 	appendMenu.Call(menu, checked, menuAutomatic, pointer(wide("&Start with Windows")))
+	paired, paused := phonePaired()
+	if paired {
+		checked = 8
+		if paused {
+			checked = 0
+		}
+		appendMenu.Call(menu, checked, menuPhone, pointer(wide("&Phone clipboard")))
+	}
 	appendMenu.Call(menu, 0, menuSource, pointer(wide("&GitHub page")))
 	appendMenu.Call(menu, 0x0800, 0, 0)
 	appendMenu.Call(menu, 0, menuExit, pointer(wide("E&xit")))
@@ -286,6 +296,10 @@ func showMenu() {
 		openWindow()
 	case menuAutomatic:
 		toggleAutostart()
+	case menuPhone:
+		if err := setPaused(!paused); err != nil {
+			say(explain(err))
+		}
 	case menuSource:
 		shellExecute.Call(ui.window, 0, pointer(wide(sourceURL)), 0, 0, 1) // az alapértelmezett böngészőben
 	case menuExit:
@@ -318,6 +332,9 @@ func windowProc(window, kind, wParam, lParam uintptr) uintptr {
 		for i := range balloons {
 			trayIcon(nimModify, &balloons[i])
 		}
+		return 0
+	case wmClipboardUpdate:
+		clipboardChanged()
 		return 0
 	case wmShow:
 		openWindow()

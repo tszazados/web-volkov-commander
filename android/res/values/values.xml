@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app">Web Commander</string>
+  <string name="share">Computer\'s clipboard</string>
+  <string name="tile">Clipboard to PC</string>
+  <!-- A próbaváltozat (tools/build-android.sh) ezt átállítja, hogy a gépen futó szervert is elérje. -->
+  <bool name="cleartext">false</bool>
+  <style name="Main" parent="android:Theme.Material.NoActionBar">
+    <item name="android:windowBackground">#0000AA</item>
+    <item name="android:colorAccent">#55FFFF</item>
+  </style>
+  <style name="Invisible" parent="android:Theme.Translucent.NoTitleBar" />
+</resources>

@@ -135,6 +135,9 @@ func (s *testServer) cut() {
 // testPasswords: az archívumok jelszavai, amiket a Commander küldene.
 var testPasswords map[string]string
 
+// testOrigin: a Commander oldalának címe, ha számít.
+var testOrigin string
+
 func ask(t *testing.T, params map[string]string, body []byte) (int, []byte) {
 	t.Helper()
 	form := url.Values{}
@@ -150,6 +153,9 @@ func ask(t *testing.T, params map[string]string, body []byte) (int, []byte) {
 	if len(testPasswords) > 0 {
 		data, _ := json.Marshal(testPasswords)
 		request.Header.Set(passwordHeader, base64.StdEncoding.EncodeToString(data))
+	}
+	if testOrigin != "" {
+		request.Header.Set("Origin", testOrigin)
 	}
 	recorder := httptest.NewRecorder()
 	handleAPI(recorder, request)

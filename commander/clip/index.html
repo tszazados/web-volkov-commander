@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Phone clipboard</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <link rel="stylesheet" href="page.css">
+</head>
+<body>
+  <main>
+    <h1>Phone clipboard</h1>
+    <p id="intro">Copy on the phone, paste on the computer, and back.</p>
+    <ol>
+      <li><p>Install the app on this Android phone. The phone asks whether it may install from the browser.</p>
+        <a class="button" href="web-commander.apk" download>Download the app</a></li>
+      <li><p>Come back to this page, and connect.</p>
+        <a class="button" id="open" hidden>Connect in the app</a>
+        <p id="missing">Open this page by scanning the code the Commander shows (F9, Commands, Phone clipboard).</p></li>
+    </ol>
+    <p class="note">What you copy is encrypted on your devices. The server only passes it on, and forgets it after ten minutes.
+      The code works once, for ten minutes.</p>
+  </main>
+  <script src="page.js"></script>
+</body>
+</html>

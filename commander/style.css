@@ -13,6 +13,8 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   color: #ccc; font: 13px/1.5 monospace; white-space: pre; pointer-events: none; }
 #stats[hidden] { display: none; }
 #picture { position: fixed; pointer-events: none; image-rendering: auto; }
+#code { position: fixed; image-rendering: pixelated; }
+#code[hidden] { display: none; }
 #picture[hidden] { display: none; }
 #link { position: fixed; }
 #link[hidden] { display: none; }

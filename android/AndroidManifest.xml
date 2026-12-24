@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.tszazados.webcommander">
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+  <application android:label="@string/app" android:icon="@mipmap/icon" android:allowBackup="false"
+      android:dataExtractionRules="@xml/no_backup" android:theme="@style/Main" android:usesCleartextTraffic="@bool/cleartext">
+
+    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+      <!-- A QR-kód oldaláról; a párosítás előtt mindig kérdez. -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="webcommander" android:host="pair" />
+      </intent-filter>
+    </activity>
+
+    <activity android:name=".ShareActivity" android:exported="true" android:theme="@style/Invisible"
+        android:label="@string/share" android:excludeFromRecents="true" android:taskAffinity="">
+      <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="text/*" />
+        <data android:mimeType="image/*" />
+      </intent-filter>
+    </activity>
+
+    <activity android:name=".ClipActivity" android:exported="false" android:theme="@style/Invisible"
+        android:excludeFromRecents="true" android:taskAffinity="" android:launchMode="singleInstance" />
+
+    <service android:name=".ClipTile" android:exported="true" android:icon="@drawable/tile" android:label="@string/tile"
+        android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+    </service>
+
+    <service android:name=".ReceiveService" android:exported="false" android:foregroundServiceType="specialUse">
+      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+          android:value="Receives the clipboard of the user's own computer while the screen is on" />
+    </service>
+
+    <receiver android:name=".BootReceiver" android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+      </intent-filter>
+    </receiver>
+
+    <provider android:name=".ImageProvider" android:authorities="io.github.tszazados.webcommander.images"
+        android:exported="false" android:grantUriPermissions="true" />
+  </application>
+</manifest>

@@ -47,6 +47,12 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Ctrl+Ins  Copy the names; Files / copy full paThs. Shift+Ins pastes into the
   command line. Ctrl+V does too when something is already typed there.
 
+**Phone clipboard** (Android, F9, Commands)
+  What you copy on the computer appears on the phone; what you share to the app
+  on the phone, or send with its quick settings tile, can be pasted on the
+  computer. The first time, scan the code shown with the phone's camera.
+  It goes encrypted, through the Commander's server.
+
 **Command line**
   Enter          Run the command             Ctrl+C        Stop it (twice: kill)
   Ctrl+E, Ctrl+X Previous / next command*    Alt+F8        History

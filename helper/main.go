@@ -116,6 +116,7 @@ func main() {
 		say(fmt.Sprintf("%d paired browser(s). To forget them, start the program with -unpair.", len(state.Pairings)))
 	}
 	server := &http.Server{Handler: http.HandlerFunc(handle), ReadHeaderTimeout: 30 * time.Second}
+	loadPhone()
 	go func() {
 		err := server.Serve(listener)
 		announce("Stopped", err.Error())

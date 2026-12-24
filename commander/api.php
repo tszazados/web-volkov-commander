@@ -32,6 +32,7 @@ declare(strict_types=1);
  *   action=pack path staged             egy átmeneti mappa tartalma egy archívumba (archive.php)
  *   action=bulk data                    több fájl egy válaszban (data: útvonalak)
  *   action=unstage staged               az átmeneti mappa törlése
+ *   action=clipcreate, clipoffer, clipremove   a telefonos vágólap csatornái (clip.php)
  *
  * Ha egy útvonal tömörített fájl belsejébe vezet, a kérést a helper/ mappa programja végzi el (archive.php).
  *
@@ -73,6 +74,7 @@ require __DIR__ . '/operations.php';
 require __DIR__ . '/tools.php';
 require __DIR__ . '/transfer.php';
 require __DIR__ . '/archive.php';
+require __DIR__ . '/clip.php';
 
 /** @return list<array{name: string, dir: bool, size: int, time: int}> */
 function listDirectory(string $path): array
@@ -347,6 +349,9 @@ try {
         'uploadabort' => abortUpload(param('path'), param('token')),
         'mkdirs' => ensureDirectory(param('path')),
         'remove' => removePath(param('path'), param('emptied') === '1'),
+        'clipcreate' => clipCreate(),
+        'clipoffer' => clipOffer(),
+        'clipremove' => clipRemove(),
         'stop' => stopCommand((int) param('pid'), param('force') === '1'),
         default => throw new ApiError('Unknown action'),
     };

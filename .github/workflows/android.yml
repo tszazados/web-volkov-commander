@@ -36,9 +36,11 @@ jobs:
           timeout 400 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done; sleep 15; settings put global window_animation_scale 0; settings put system screen_off_timeout 1800000; locksettings set-disabled true'
       - name: Test
         working-directory: helper
+        shell: bash
         run: |
           mkdir -p ../shots
-          ANDROID_TEST_APK="$PWD/../android/dist/web-commander.apk" ANDROID_TEST_SHOTS="$PWD/../shots" go test -count=1 -timeout 15m -v -run 'TestAndroid|TestPhone' .
+          ANDROID_TEST_APK="$PWD/../android/dist/web-commander.apk" ANDROID_TEST_SHOTS="$PWD/../shots" go test -count=1 -timeout 15m -v -run 'TestAndroid|TestPhone' . | tee test.log
+          grep -q -- '--- PASS: TestAndroid' test.log
       - if: always()
         uses: actions/upload-artifact@v4
         with:

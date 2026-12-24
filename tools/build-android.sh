@@ -6,8 +6,8 @@
 set -e
 cd "$(dirname "$0")/../android"
 sdk="${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK}"
-tools=$(ls -d "$sdk"/build-tools/*.*.* | grep -v -- - | sort -V | tail -1)
-platform=$(ls -d "$sdk"/platforms/android-[0-9]* | grep -E 'android-[0-9]+$' | sort -V | tail -1)
+tools="$sdk/build-tools/$(ls "$sdk/build-tools" | grep -E '^[0-9.]+$' | sort -V | tail -1)"
+platform="$sdk/platforms/$(ls "$sdk/platforms" | grep -E '^android-[0-9]+$' | sort -V | tail -1)"
 version="${VERSION:-v0.0.0}"
 number=$(echo "$version" | sed -E 's/^v?([0-9]+)\.([0-9]+)\.([0-9]+).*/\1 \2 \3/' | awk '{ print $1 * 1000000 + $2 * 1000 + $3 + 1 }')
 rm -rf dist build && mkdir -p dist build/classes build/java

@@ -59,6 +59,18 @@ export const dirName = (path) => joinPath(path, "..");
 /** Egy találat mappája a panel mappájához képest ("" maga a panel mappája); az átmeneti panelen a teljes útvonala. @param {string} base @param {string} name */
 export const folderOf = (base, name) => (base === TEMP ? dirName(name) : name.slice(0, Math.max(0, name.lastIndexOf("/"))));
 
+/** A Windows egy mappája vagy fájlja a segédprogramon át. @param {string} path */
+export const isWindows = (path) => /^pc:\/[A-Z]:/i.test(path);
+
+/** Ahogyan azon a gépen írják: "C:\\mappa", vagy "/home/én". @param {string} path */
+export const nativePath = (path) => (isWindows(path) ? path.slice(4).replaceAll("/", "\\").replace(/^(.:)$/, "$1\\") : isHelper(path) && !isNetwork(path) ? path.slice(3) : path);
+
+/** Parancssorba írva: ha kell, idézőjelek közt, a bash vagy (a Windows mappáiban) a cmd szabályai szerint. @param {string} text @param {string} folder ahol a parancs fut */
+export function quote(text, folder) {
+  if (isWindows(folder)) return /^[\p{L}\p{N}._\\/:~#$@-]+$/u.test(text) ? text.replaceAll("/", "\\") : `"${text.replaceAll("/", "\\")}"`;
+  return /^[\p{L}\p{N}._/+:@%,-]+$/u.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
+}
+
 /** Kié az útvonal: a szerveré, a segédprogramé, vagy egy hálózati kapcsolaté; a böngésző helyi mappái mind egyek. @param {string} path */
 export const ownerOf = (path) => (isLocal(path) ? "local" : isNetwork(path) ? splitDrive(path).drive : isHelper(path) ? "helper" : "server");
 

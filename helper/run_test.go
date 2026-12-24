@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -194,6 +195,23 @@ func TestWindowsAndLinuxCommands(t *testing.T) {
 	got = runIn(t, server, folder, windowsOr(`for /l %i in (1,1,3) do @echo "sor %i"`, `for i in 1 2 3; do echo "\"sor $i\""; done`), nil)
 	if strings.TrimSpace(got.out) != "\"sor 1\"\r\n\"sor 2\"\r\n\"sor 3\"" {
 		t.Fatalf("loop: %+v", got)
+	}
+	if runtime.GOOS == "windows" {
+		for command, want := range map[string]string{
+			`echo %OS%&echo "a & b" ^& (c) 100% !x! | findstr a`: "Windows_NT\r\n\"a & b\" & (c) 100% !x!",
+			`set "X=1 & 2" & cmd /v:on /c echo !X!`:              "1 & 2",
+			`echo %OS:NT=xx%`:                                    "Windows_xx",
+			`echo "félbehagyott idézőjel`:                        `"félbehagyott idézőjel`,
+			`exit`:                                               "",
+		} {
+			if got := runIn(t, server, folder, command, nil); strings.TrimSpace(got.out) != want {
+				t.Errorf("%s: %+v", command, got)
+			}
+		}
+		if got := runIn(t, server, folder, "charmap", nil); got.took > 5*time.Second { // a grafikus programot nem várja meg
+			t.Errorf("window program: %v", got.took)
+		}
+		_ = exec.Command("taskkill", "/f", "/im", "charmap.exe").Run()
 	}
 	// Leállítás: a gyerekfolyamat is megáll.
 	got = runIn(t, server, folder, windowsOr("ping -n 60 127.0.0.1", "sleep 60"), func(pid string) {

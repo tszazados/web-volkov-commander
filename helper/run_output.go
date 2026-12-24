@@ -145,3 +145,19 @@ func (c *cmdOutput) convert(data []byte) []byte {
 	}
 	return result
 }
+
+// escapeForCmd: a külső cmd a parancsból semmit ne értelmezzen, és betűről betűre adja tovább a belsőnek.
+// A % után is kell a ^, különben egy létező változót már a külső behelyettesítene.
+func escapeForCmd(command string) string {
+	const special = `"&|<>^()%!`
+	var result strings.Builder
+	percent := false
+	for _, char := range command {
+		if percent || strings.ContainsRune(special, char) {
+			result.WriteByte('^')
+		}
+		result.WriteRune(char)
+		percent = char == '%'
+	}
+	return result.String()
+}

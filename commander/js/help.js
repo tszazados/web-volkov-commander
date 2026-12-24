@@ -116,7 +116,10 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Linux. While it runs, every drive of this computer is in the list, with
   paths starting with pc:/. The first time, type the code it shows. It sits
   next to the clock: click its icon for its messages, right click to exit.
-  Commands run only on the server.
+  Commands typed in its directories run on this computer (on Windows in cmd),
+  and Enter opens a file with its own program, once you allow it: right click
+  the icon, "Allow commands from the Commander". It is off by default, no page
+  can turn it on, and the window of the program lists every command.
 
 **Archives** (zip, 7z, rar, iso, tar, gz, bz2, xz, zst, on the server and through the helper)
   Enter opens an archive like a directory; Ctrl+PgUp leaves it. Ctrl+PgDn also

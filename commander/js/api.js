@@ -175,7 +175,7 @@ function streamPath(params) {
 /** A hosszú művelet böngészőből vezényelt változata, ha helyi mappát vagy két külön gazdát érint; különben null. @param {Params} params @param {AbortSignal} [signal] */
 function localStream(params, signal) {
   const action = String(params.action);
-  if (action === "run" && (isLocal(String(params.path)) || isHelper(String(params.path)))) throw new Error("Commands run on the server: change to a server drive first");
+  if (action === "run" && isLocal(String(params.path))) throw new Error("Commands can't run in a local folder");
   if (action === "findfiles" && isLocal(String(params.path))) {
     return local_.findFiles(String(params.path), String(params.mask), decodeText(String(params.text)), JSON.parse(String(params.options || "{}")), signal);
   }

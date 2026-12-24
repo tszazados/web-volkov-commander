@@ -11,7 +11,7 @@ export const HELPER_URL = "http://127.0.0.1:36715";
 const TOKEN_KEY = "commander-helper-token";
 const PROBE_MS = 700;
 
-/** @typedef {{ app: string, version: string, os: string, authorized: boolean }} HelperState */
+/** @typedef {{ app: string, version: string, os: string, authorized: boolean, commands?: boolean }} HelperState */
 
 /** @param {Record<string, string | number>} params */
 const encode = (params) => new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)]));

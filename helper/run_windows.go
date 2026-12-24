@@ -13,7 +13,8 @@ import (
 )
 
 // startCommand: a cmd /k módban fut, mert így a grafikus programokat nem várja meg, mint a megszokott ablakában;
-// a bemenete üres, ezért a parancs után magától kilép. A chcp miatt a kimenet UTF-8.
+// a bemenete üres, ezért a parancs után magától kilép. A cmd az induláskori kódlappal ír, ezért egy külső
+// cmd előbb UTF-8-ra állítja a közös konzolt.
 func startCommand(folder, command string, _, _ uint16) (*job, error) {
 	if strings.ContainsAny(command, "\r\n") {
 		return nil, fail("Only one line can be run")
@@ -21,7 +22,7 @@ func startCommand(folder, command string, _, _ uint16) (*job, error) {
 	shellPath := filepath.Join(systemFolder(), "cmd.exe")
 	shell := &exec.Cmd{Path: shellPath, Dir: folder}
 	shell.SysProcAttr = &syscall.SysProcAttr{
-		CmdLine:       `"` + shellPath + `" /d /s /k "chcp 65001>nul & ` + command + `"`,
+		CmdLine:       `"` + shellPath + `" /d /s /c "chcp 65001>nul & ` + shellPath + ` /d /s /k ^"` + escapeForCmd(command) + `^""`,
 		CreationFlags: windows.CREATE_NO_WINDOW,
 	}
 	shell.Env = append(os.Environ(), "PROMPT="+cmdPrompt, "PYTHONIOENCODING=utf-8", "PYTHONUNBUFFERED=1", "GIT_PAGER=cat", "PAGER=")

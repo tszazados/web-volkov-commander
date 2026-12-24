@@ -73,7 +73,7 @@ export function maskToRegExp(mask) {
   return new RegExp(`^${source}$`, "iu");
 }
 
-export { TEMP, archiveOf, baseName, canCreateArchive, dirName, folderOf, driveRoot, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, networkName, opensOnEnter, isArchive, maybeInArchive, prefixOf, resolvePath } from "./paths.js";
+export { TEMP, archiveOf, baseName, canCreateArchive, dirName, folderOf, isWindows, nativePath, quote, driveRoot, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, networkName, opensOnEnter, isArchive, maybeInArchive, prefixOf, resolvePath } from "./paths.js";
 
 /** A Windows attribútumai; csak ott van az Item-nek attributes mezője. */
 export const READONLY = 1, HIDDEN = 2, SYSTEM = 4, ARCHIVE = 32;

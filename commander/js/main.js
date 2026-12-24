@@ -16,7 +16,7 @@ import { copyOrMove, deleteItems, makeDirectory, packFiles, renameSteps, syncFil
 import { call, loadFile, loadImage, saveFile, stream } from "./api.js";
 import { canShareFiles, copiedAs, copiedFiles, copiedId, forgetCopied, onThisComputer, pastedFiles, pathList, rememberFiles, shareFiles, shareFolder } from "./clipboard.js";
 import { groupDigits, humanSize, shorten } from "./text.js";
-import { ARCHIVE, HIDDEN, READONLY, SYSTEM, TEMP, archiveOf, baseName, canCreateArchive, dirName, folderOf, isArchive, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, listDirectory, maybeInArchive, loadDrives, loadInfo, makeItem, maskToRegExp, networkName, opensOnEnter, prefixOf, resolvePath } from "./files.js";
+import { ARCHIVE, HIDDEN, READONLY, SYSTEM, TEMP, archiveOf, baseName, canCreateArchive, dirName, folderOf, isWindows, nativePath, quote, isArchive, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, listDirectory, maybeInArchive, loadDrives, loadInfo, makeItem, maskToRegExp, networkName, opensOnEnter, prefixOf, resolvePath } from "./files.js";
 import { DROP_DRIVE, addLocalDrive, hooks as localHooks, localDrives, removeLocalDrive, setDropped } from "./local.js";
 import { CodeWindow, boxReachable, forgetPhone, offerPhone, offerWaiting, pausePhone, phoneState } from "./phone.js";
 import { PLAIN, follow, isTemporary, planSteps, reversed, sourceOf } from "./rename.js";
@@ -29,7 +29,7 @@ import { passwordHooks } from "./passwords.js";
 import { DOWNLOADS, HelperTooOld, confirmPairing, helperBlocked, knowsHelper, networkCall, networkHooks, newerHelper, probeHelper, startPairing } from "./helper.js";
 /** @typedef {import("./files.js").Sort} Sort */
 /** @typedef {import("./files.js").Item} Item */
-/** @typedef {{ pid: number, stops: number, visible: boolean }} Job */
+/** @typedef {{ pid: number, stops: number, visible: boolean, path: string }} Job */
 /** @typedef {{ key: (key: string) => void | Promise<void>, draw: (screen: Screen) => void, hasCursor: boolean, paste?: (text: string) => void }} Overlay */
 
 const FONT = '"Victor Mono"';
@@ -375,10 +375,11 @@ async function enter() {
   const full = joinPath(panel.path, item.fullName);
   const packed = archiveOf(panel.path) !== "" || (panel.results !== null && maybeInArchive(full));
   const remote = isLocal(full) || isHelper(full) || packed || panel.path === TEMP; // ezeket a szerver nem tudja futtatni
+  if (isHelper(full) && !isNetwork(full) && !packed && !opensOnEnter(item.fullName)) return void openHere(full, item);
   const command = remote ? "" : await extensionCommand(item);
   if (command) runCommand(substitute(command, panel));
   else if (opensOnEnter(item.fullName)) openArchive();
-  else if (!remote && item.mode & 0o111) runCommand(`./${quote(item.fullName)}`);
+  else if (!remote && item.mode & 0o111) runCommand(`./${quote(item.fullName, panel.path)}`);
 }
 
 /** Enter vagy Ctrl+PgDn egy tömörített fájlon: mappaként nyílik meg. Ctrl+PgDn a mappákba is belép. */
@@ -2487,21 +2488,18 @@ const editorActions = {
 
 // ------------------------------------------------------------------ Parancsok
 
-/** @param {string} text */
-const quote = (text) => (/^[\p{L}\p{N}._/+:@%,-]+$/u.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
-
 /** A menü- és kiterjesztésfájl változói (VC: !.! ! !\ !@ !!). @param {string} command @param {Panel} panel */
 function substitute(command, panel) {
   const item = panel.currentItem;
   const name = item?.fullName ?? "";
   const plain = item && !item.dir && item.ext ? item.name : name;
   return command.replace(/!(\.!|\\|@|!|:)?/g, (_, token) => {
-    if (token === ".!") return quote(name);
-    if (token === "\\") return quote(panel.path);
-    if (token === "@") return panel.operands.map((operand) => quote(operand.fullName)).join(" ");
+    if (token === ".!") return quote(name, panel.path);
+    if (token === "\\") return quote(nativePath(panel.path), panel.path);
+    if (token === "@") return panel.operands.map((operand) => quote(operand.fullName, panel.path)).join(" ");
     if (token === "!") return "!";
     if (token === ":") return "";
-    return quote(plain);
+    return quote(plain, panel.path);
   });
 }
 
@@ -2515,18 +2513,23 @@ async function execute() {
   const panel = activePanel();
   const { path } = panel;
   if (path === TEMP) return void showResultsOnly();
-  if (isLocal(path) || isHelper(path)) {
-    showError("Commands run on the server.", `Change to a server drive (${keyFor("Alt+F1")}) to run them.`);
+  if (isLocal(path) || isNetwork(path)) {
+    showError("Commands can't run here.", `Change to a server drive or to this computer (${keyFor("Alt+F1")}).`);
     return;
   }
   if (archiveOf(path)) {
     showError("Commands can't run inside an archive.", `Leave it (${keyFor("Ctrl+PageUp")}) to run them.`);
     return;
   }
-  const command = commandLine.take();
   /** @type {Job} */
-  const job = { pid: 0, stops: 0, visible: false };
+  const job = { pid: 0, stops: 0, visible: false, path };
   running = job;
+  if (isHelper(path) && !(await commandsHere())) {
+    running = null; // a beírt parancs megmarad
+    screen.invalidate();
+    return;
+  }
+  const command = commandLine.take();
   const timer = setTimeout(() => {
     job.visible = true;
     screen.invalidate();
@@ -2562,17 +2565,43 @@ async function execute() {
   if (state.autoMenus) void userMenu();
 }
 
+/** Szabad-e ezen a gépen parancsot futtatni; ha nem, megmondja, hol engedélyezhető. Az engedélyt a segédprogram maga is ellenőrzi. */
+async function commandsHere() {
+  const helper = await probeHelper(3000);
+  if (!helper?.authorized) return void (await showError("The helper program isn't running on this computer.", `Choose This computer in the drive list (${keyFor("Alt+F1")}).`));
+  if (helper.commands === undefined) return void (await offerNewHelper());
+  if (helper.commands) return true;
+  await ask({
+    title: " Commands on this computer ", buttons: [" Ok "],
+    text: ["For safety, this page can't run programs on your computer", "until you allow it in the helper program itself:", "",
+      "right click its icon next to the clock, and choose", '"Allow commands from the Commander".', "",
+      ...(helper.os === "linux" ? ["If there is no icon, exit it, start it once with", '"-commands on", then start it again.'] : ["It can be turned off there at any time."])],
+  });
+  return false;
+}
+
+/** Enter egy fájlon ezen a gépen: Linuxon a futtatható fájl elindul, minden más a hozzá rendelt programmal nyílik meg. @param {string} path @param {Item} item */
+async function openHere(path, item) {
+  if (!isWindows(path) && item.mode & 0o111 && activePanel().path !== TEMP) return runCommand(`./${quote(item.fullName, path)}`);
+  if (!(await commandsHere())) return;
+  try {
+    await call({ action: "open", path });
+  } catch (error) {
+    showError("Can't open the file", path, messageOf(error));
+  }
+}
+
 /** Ctrl+C: először szépen, másodszorra erővel. */
 function stop() {
   if (!running?.pid) return;
-  call({ action: "stop", pid: running.pid, force: running.stops++ ? 1 : 0 }).catch((error) =>
+  call({ action: "stop", path: running.path, pid: running.pid, force: running.stops++ ? 1 : 0 }).catch((error) =>
     showError("Can't stop the command", error.message));
 }
 
 /** A kurzor alatti fájl neve a parancssorba, ha kell, idézőjelek közt. */
 function insertFileName() {
   const name = activePanel().visible && activePanel().currentItem?.fullName;
-  if (name) commandLine.insert(quote(name) + " ");
+  if (name) commandLine.insert(quote(name, activePanel().path) + " ");
 }
 
 /** Alt+F8: a korábbi parancsok; a választott a parancssorba kerül. */

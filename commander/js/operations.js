@@ -1,7 +1,8 @@
 // @ts-check
 import { call, stream } from "./api.js";
 import { Dialog } from "./dialog.js";
-import { archiveOf, isArchive, prefixOf } from "./paths.js";
+import { archiveOf, canLockArchive, isArchive, prefixOf, resolvePath } from "./paths.js";
+import { sealWith } from "./passwords.js";
 import { humanSize, shorten } from "./text.js";
 /**
  * F5, F6, F7, F8: az eredeti ablakaival (VCCOPY.INC, VCF1.INC), kiegészítve az összesítő csíkkal.
@@ -9,6 +10,7 @@ import { humanSize, shorten } from "./text.js";
  * @typedef {{ from: string, to?: string, dir: boolean, size: number, remove?: boolean }} Entry
  * @typedef {object} Ui
  * @property {(options: import("./dialog.js").Options) => Promise<import("./dialog.js").Result | null>} ask
+ * @property {(options: import("./form.js").FormOptions) => Promise<import("./form.js").FormResult | null>} askForm
  * @property {(dialog: Dialog | null) => void} progress a háttérben futó művelet ablaka
  */
 
@@ -179,11 +181,21 @@ export async function copyOrMove(ui, action, path, items, target) {
 export async function packFiles(ui, path, items, target, possible) {
   const title = " Pack ";
   const what = items.length === 1 ? `"${shorten(items[0].fullName, WIDTH - 12)}"` : describe(items);
-  const answer = await ui.ask({
-    title, text: [`Pack ${what} into the archive`, "(.zip, .tar, .tar.gz, .tar.xz or .tar.zst)"], input: { value: target, width: WIDTH }, buttons: ["[ Pack ]", "[ Cancel ]"],
+  const answer = await ui.askForm({
+    title,
+    rows: [
+      [{ type: "label", text: `Pack ${what} into the archive` }],
+      [{ type: "input", name: "archive", value: target, width: WIDTH }],
+      [{ type: "label", text: "(.zip, .tar, .tar.gz, .tar.xz, .tar.zst; with 7-Zip or WinRAR .7z, .rar)" }],
+      [{ type: "label", text: "Password (optional; zip, 7z, rar)" }, { type: "input", name: "password", value: "", width: 28, secret: true }],
+      [{ type: "label", text: "─" }],
+      [{ type: "button", text: "[ Pack ]", id: "pack" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
+    ],
   });
-  if (!answer?.value.trim() || answer.button === 1) return null;
-  let archive = answer.value.trim().replace(/\/+$/, "");
+  const wanted = String(answer?.values.archive ?? "").trim();
+  if (!wanted || answer?.id === "cancel") return null;
+  const password = String(answer?.values.password ?? "");
+  let archive = resolvePath(path, wanted.replace(/\/+$/, ""));
   if (!possible(archive)) {
     if (isArchive(archive)) {
       await fail(ui, title, "This kind of archive can only be read:", archive);
@@ -191,7 +203,16 @@ export async function packFiles(ui, path, items, target, possible) {
     }
     archive += ".zip";
   }
-  return transfer(ui, "copy", title, path, items, `${archive}/`, "Packing");
+  if (password && !canLockArchive(archive)) {
+    await fail(ui, title, "Only zip, 7z and rar archives can have a password:", archive);
+    return null;
+  }
+  const finish = sealWith(archive, password);
+  try {
+    return await transfer(ui, "copy", title, path, items, `${archive}/`, "Packing");
+  } finally {
+    finish();
+  }
 }
 
 /**

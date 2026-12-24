@@ -5,6 +5,8 @@
  * a program ablakában megjelenő kódot egyszer be kell írni, utána egy titkos kulccsal kérdezünk.
  */
 
+import { checkPasswordNeeded, passwordHeaders, withPasswords } from "./passwords.js";
+
 export const HELPER_URL = "http://127.0.0.1:36715";
 const TOKEN_KEY = "commander-helper-token";
 const PROBE_MS = 700;
@@ -92,7 +94,7 @@ class LoginNeeded extends Error {
 export async function helperRequest(params, signal, body) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await sendToHelper(params, signal, body);
+      return await withPasswords(() => sendToHelper(params, signal, body), signal);
     } catch (error) {
       const site = error instanceof LoginNeeded ? error.site : "";
       if (!site || attempt > 0 || signal?.aborted || !(await login(site))) throw error;
@@ -102,7 +104,7 @@ export async function helperRequest(params, signal, body) {
 
 /** @param {Record<string, string | number>} params @param {AbortSignal} [signal] @param {Uint8Array} [body] */
 async function sendToHelper(params, signal, body) {
-  const headers = { Authorization: `Bearer ${token()}`, ...(body ? { "Content-Type": "application/octet-stream" } : {}) };
+  const headers = { Authorization: `Bearer ${token()}`, ...passwordHeaders(true), ...(body ? { "Content-Type": "application/octet-stream" } : {}) };
   const url = body ? `${HELPER_URL}/api?${encode(params)}` : `${HELPER_URL}/api`;
   let response;
   try {
@@ -114,6 +116,7 @@ async function sendToHelper(params, signal, body) {
   if (response.ok) return response;
   const data = await response.json().catch(() => ({}));
   if (response.status === 401) throw new Error("This browser is not paired with the helper: choose \"This computer\" in the drive list");
+  checkPasswordNeeded(response.status, data);
   if (response.status === 428 && data.login) throw new LoginNeeded(data.error, data.login);
   throw new Error(data.error ?? `Helper error (${response.status})`);
 }

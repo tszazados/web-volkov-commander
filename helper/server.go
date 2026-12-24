@@ -28,7 +28,8 @@ func serveOnce() {
 	input := bufio.NewReader(os.Stdin)
 	line, err := input.ReadBytes('\n')
 	var start struct {
-		Params map[string]string `json:"params"`
+		Params    map[string]string `json:"params"`
+		Passwords string            `json:"passwords"`
 	}
 	if err == nil {
 		err = json.Unmarshal(line, &start)
@@ -42,7 +43,7 @@ func serveOnce() {
 	for name, value := range start.Params {
 		form.Set(name, value)
 	}
-	r := (&http.Request{Method: http.MethodPost, Header: http.Header{}, Form: form, PostForm: form, Body: io.NopCloser(input)}).WithContext(ctx)
+	r := (&http.Request{Method: http.MethodPost, Header: http.Header{passwordHeader: {start.Passwords}}, Form: form, PostForm: form, Body: io.NopCloser(input)}).WithContext(ctx)
 	handleAPI(output, r)
 	output.WriteHeader(http.StatusOK)
 }

@@ -76,8 +76,10 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   opens the files that are archives inside, like docx, epub or apk. You can view
   and copy files out of every kind. Zip and tar (also .tar.gz, .tar.xz, .tar.zst)
   can be changed too: copy into them, delete, rename, edit. Shift+F5 packs the
-  selected files into a new or an existing archive. Password-protected archives
-  aren't supported yet.
+  selected files into a new or an existing archive. 7z and rar can be changed too
+  if 7-Zip or WinRAR is installed where the archive is. When a password is
+  needed, you are asked for it; it is forgotten when this page is closed.
+  Shift+F5 can also protect a new zip (AES-256), 7z or rar with a password.
 
 **Network connections** (SFTP, FTPS, FTP, through the helper program)
   "Network connections" in the drive list keeps a list of servers:

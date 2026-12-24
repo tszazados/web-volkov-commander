@@ -96,7 +96,10 @@ function runArchiveRequest(array $parameters): void
     }
     [$input, $output] = $pipes;
     try {
-        @fwrite($input, json_encode(['params' => (object) $parameters], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
+        @fwrite($input, json_encode([
+            'params' => (object) $parameters,
+            'passwords' => $_SERVER['HTTP_X_COMMANDER_PASSWORDS'] ?? '', // nem az URL-ben: az a naplóba kerülne
+        ], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
         if (str_starts_with($_SERVER['CONTENT_TYPE'] ?? '', 'application/octet-stream')) {
             @fwrite($input, (string) file_get_contents('php://input'));
         }

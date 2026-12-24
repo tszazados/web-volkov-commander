@@ -80,7 +80,11 @@ func (a *archiveFiles) commit(progress commitProgress) error {
 	}
 	defer a.host.Remove(temporary) // ha kész, már más a neve
 	buffered := bufio.NewWriterSize(output, 1<<20)
-	err = a.write(buffered, &state, report)
+	if a.kind.container == "zip" || a.kind.container == "tar" {
+		err = a.write(buffered, &state, report)
+	} else {
+		err = a.writeWithTool(buffered, &state, report)
+	}
 	if err == nil {
 		err = buffered.Flush()
 	}
@@ -136,7 +140,13 @@ func (a *archiveFiles) write(output io.Writer, state *commitState, report func()
 	var writer archiveWriter
 	var err error
 	if a.kind.container == "zip" {
-		writer = newZipWriter(a, output)
+		password := ""
+		if len(added) > 0 {
+			if password, err = a.sealing(); err != nil {
+				return err
+			}
+		}
+		writer = newZipWriter(a, output, password)
 	} else if writer, err = newTarWriter(a, output, kept); err != nil {
 		return err
 	}
@@ -167,7 +177,7 @@ func (a *archiveFiles) write(output io.Writer, state *commitState, report func()
 			return err
 		}
 		if err := a.writeNew(writer, n, state, report); err != nil {
-			if errors.Is(err, errAborted) {
+			if errors.Is(err, errAborted) || errors.As(err, new(passwordError)) {
 				return err
 			}
 			return fail(n.path() + ": " + explain(err))
@@ -208,13 +218,14 @@ func (r *countingReader) Read(data []byte) (int, error) {
 // ------------------------------------------------------------------ zip
 
 type zipWriter struct {
-	archive *archiveFiles
-	out     *zip.Writer
-	step    func(int64) error
+	archive  *archiveFiles
+	out      *zip.Writer
+	password string // az új tételekhez; "", ha nem kell titkosítani
+	step     func(int64) error
 }
 
-func newZipWriter(a *archiveFiles, output io.Writer) *zipWriter {
-	w := &zipWriter{archive: a, out: zip.NewWriter(output)}
+func newZipWriter(a *archiveFiles, output io.Writer, password string) *zipWriter {
+	w := &zipWriter{archive: a, out: zip.NewWriter(output), password: password}
 	if old, found := a.reader.(*zipReader); found {
 		_ = w.out.SetComment(old.Comment)
 	}
@@ -318,6 +329,14 @@ func (w *zipWriter) add(name string, n *node, content io.Reader) error {
 	header.SetMode(mode)
 	if n.dir() || n.link != "" || n.size == 0 || packed.MatchString(name) {
 		header.Method = zip.Store
+	}
+	if w.password != "" && !n.dir() {
+		if n.link != "" {
+			content = strings.NewReader(n.link)
+		} else if n.size == 0 {
+			content = strings.NewReader("")
+		}
+		return w.addLocked(header, content)
 	}
 	target, err := w.out.CreateHeader(header)
 	if err != nil || n.dir() {
@@ -508,6 +527,9 @@ func packAction(q request) error {
 	archive, inside := target.(*archiveFiles)
 	if !inside {
 		return fail("Not an archive")
+	}
+	if _, err := archive.sealing(); err != nil {
+		return err
 	}
 	stream := startStream(q)
 	err = func() error {

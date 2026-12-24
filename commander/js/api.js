@@ -1,6 +1,7 @@
 // @ts-check
 import * as local_ from "./local.js";
 import { helperRequest } from "./helper.js";
+import { checkPasswordNeeded, passwordHeaders, withPasswords } from "./passwords.js";
 import { driveRoot, isHelper, isLocal, isNetwork, resolvePath, splitDrive } from "./paths.js";
 /**
  * @typedef {Record<string, string | number>} Params
@@ -23,13 +24,17 @@ const encode = (params) => new URLSearchParams(Object.entries(params).map(([key,
 const decodeText = (base) => Uint8Array.from(atob(base), (char) => char.charCodeAt(0));
 
 /** @param {Params} params @param {AbortSignal} [signal] @param {Uint8Array} [body] nyers törzs; ekkor a paraméterek az URL-ben */
-export async function serverRequest(params, signal, body) {
+export const serverRequest = (params, signal, body) => withPasswords(() => sendToServer(params, signal, body), signal);
+
+/** @param {Params} params @param {AbortSignal} [signal] @param {Uint8Array} [body] */
+async function sendToServer(params, signal, body) {
   // A fejléc nélkül a szerver nem válaszol: más weboldal ilyet nem tud küldeni.
-  const headers = { "X-Commander": "1", ...(body ? { "Content-Type": "application/octet-stream" } : {}) };
+  const headers = { "X-Commander": "1", ...passwordHeaders(false), ...(body ? { "Content-Type": "application/octet-stream" } : {}) };
   const url = body ? `api.php?${encode(params)}` : "api.php";
   const response = await fetch(url, { method: "POST", headers, body: body ? /** @type {BodyInit} */ (body) : encode(params), signal });
   if (response.ok) return response;
   const data = await response.json().catch(() => ({}));
+  checkPasswordNeeded(response.status, data);
   throw new Error(data.error ?? `Server error (${response.status})`);
 }
 

@@ -44,10 +44,12 @@ type archiveSession struct {
 	order []*archiveFiles
 	item  int      // a hosszú művelet éppen soros tétele
 	spare []string // átmeneti fájlok ezen a gépen
+
+	passwords map[string]string // archívumonként (archive_lock.go)
 }
 
 func newArchiveSession(ctx context.Context) *archiveSession {
-	return &archiveSession{ctx: ctx, open: map[string]*archiveFiles{}, item: -1}
+	return &archiveSession{ctx: ctx, open: map[string]*archiveFiles{}, item: -1, passwords: map[string]string{}}
 }
 
 func (s *archiveSession) close() {
@@ -151,6 +153,7 @@ type archiveEntry struct {
 	Time   time.Time
 	Link   string // szimbolikus link célja
 	Target int    // másik tétel tartalma + 1 (kemény link); 0, ha saját
+	Locked bool   // jelszó kell hozzá
 	Skip   bool   // nem fájl (pl. a tar általános fejléce), de újraíráskor meg kell maradnia
 }
 
@@ -292,6 +295,10 @@ type archiveFiles struct {
 	root    *node
 	changed bool
 	added   int
+	hidden  bool // a nevek is titkosítva vannak
+	tried   bool // a jelszó egy egész fájlon bevált (7z)
+	probed  bool // a jelszót már kipróbáltuk olvasáshoz,
+	sealed  bool // illetve íráshoz
 }
 
 func (a *archiveFiles) release() {
@@ -304,6 +311,12 @@ func (a *archiveFiles) release() {
 func (a *archiveFiles) readOnly() error {
 	if _, nested := a.host.(*archiveFiles); nested {
 		return errNestedArchive
+	}
+	if a.kind.container == "7z" || a.kind.container == "rar" {
+		if archiver(a.kind.container) == "" {
+			return missingArchiver(a.kind.container)
+		}
+		return nil
 	}
 	if !a.kind.writable() {
 		return errReadOnlyArchive
@@ -410,7 +423,7 @@ func (a *archiveFiles) openNode(n *node) (io.ReadCloser, error) {
 	if target := a.entries[index].Target; target > 0 {
 		index = target - 1
 	}
-	return a.reader.open(index)
+	return a.openEntry(index)
 }
 
 func (a *archiveFiles) OpenFile(path string, flags int, perm os.FileMode) (fileHandle, error) {
@@ -800,6 +813,19 @@ func bulkAction(q request) error {
 	var paths []string
 	if err := q.list(&paths); err != nil {
 		return err
+	}
+	for _, path := range paths { // amíg még jelszót lehet kérni
+		fs, native, err := q.archives.resolve(path, asFile)
+		if errors.As(err, new(passwordError)) || errors.As(err, new(loginError)) {
+			return err
+		}
+		if archive, inside := fs.(*archiveFiles); inside && err == nil {
+			if found, err := archive.lookup(native, true); err == nil {
+				if err := archive.readable(found); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	q.w.Header().Set("Content-Type", "application/octet-stream")
 	header := func(fields map[string]any) error {

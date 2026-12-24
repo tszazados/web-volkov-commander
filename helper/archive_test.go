@@ -187,11 +187,11 @@ func TestRar(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	if code, answer := ask(t, map[string]string{"action": "scan", "path": base + "/rar.rar", "data": `["test.txt"]`, "target": toClient(target) + "/", "move": "1"}, nil); code != 400 || !strings.Contains(string(answer), "only be read") {
+	if code, answer := ask(t, map[string]string{"action": "scan", "path": base + "/rar.rar", "data": `["test.txt"]`, "target": toClient(target) + "/", "move": "1"}, nil); archiver("rar") == "" && (code != 400 || !strings.Contains(string(answer), "WinRAR")) {
 		t.Fatalf("moving out of a rar: %s", answer)
 	}
 	code, answer := ask(t, map[string]string{"action": "download", "path": base + "/rar_encryption_data.rar/foo.txt"}, nil)
-	if code != 400 || !strings.Contains(string(answer), "Password") {
+	if code != 428 || !strings.Contains(string(answer), "password") {
 		t.Fatalf("encrypted: %d %s", code, answer)
 	}
 }

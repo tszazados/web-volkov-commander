@@ -91,6 +91,7 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 32<<20)
 	}
 	q := request{r, w, newArchiveSession(r.Context())}
+	q.archives.passwords = readPasswords(r.Header.Get(passwordHeader))
 	defer q.archives.close()
 	result, err := dispatch(q)
 	if err == nil {
@@ -99,6 +100,11 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 	var login loginError
 	if errors.As(err, &login) {
 		writeJSON(w, http.StatusPreconditionRequired, map[string]string{"error": login.Error(), "login": login.site})
+		return
+	}
+	var locked passwordError
+	if errors.As(err, &locked) {
+		writeJSON(w, http.StatusPreconditionRequired, map[string]any{"error": locked.Error(), "password": locked.label, "wrong": locked.wrong})
 		return
 	}
 	if err != nil {

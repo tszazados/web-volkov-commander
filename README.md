@@ -24,8 +24,11 @@ it contains no code from it.
   (also .tar.gz, .tar.xz, .tar.zst) can be changed in place, and Shift+F5 packs files into a new one. Nothing
   has to be installed for it: on the server the same program does the work as on your computer
   (`helper/server-linux-amd64` or `-arm64`, started by `archive.php` for one request at a time). A change always
-  writes a new file first, so an interrupted operation leaves the old archive intact. Not supported yet:
-  password-protected archives, UDF disc images, and archives in "local folders" (see below).
+  writes a new file first, so an interrupted operation leaves the old archive intact. With 7-Zip or
+  WinRAR (`7z`, `rar`) on the computer or server where the archive is, 7z and rar files can be changed and created
+  too; neither program is included. Password-protected zip, 7z and rar files open after asking for the password,
+  which only the browser tab remembers, and Shift+F5 can create them. Not supported yet: UDF disc images, and
+  archives in "local folders" (see below).
 - **Local folders** (Chrome, Edge): in the drive chooser (Alt+F1, Alt+F2) "Add local folder" opens a folder
   of the computer running the browser as drive L: (then M:, N:, O:, P:). Copying between such a folder and
   the server uploads or downloads.
@@ -34,7 +37,6 @@ it contains no code from it.
   copied in Explorer or another file manager, and screenshots, can be pasted into a panel. With the helper on
   Windows it works the other way too: files copied in the Commander can be pasted into Explorer. Ctrl+Ins copies
   the file names. (Comparing directories, Ctrl+C in Volkov Commander, is in the Commands menu.)
-
 - **This computer**: a small helper program for Windows and Linux (`helper/`) puts every drive of the
   computer running the browser into the drive chooser, with paths starting with `pc:/`. It listens only on
   127.0.0.1, and a page gets access only after you type the code the helper shows in a notification.

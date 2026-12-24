@@ -296,6 +296,9 @@ func processAction(q request) error {
 	if _, _, err := q.archives.resolve(items[0].From, asFile); err != nil { // a stream előtt, hogy a bejelentkezést még kérni lehessen
 		return err
 	}
+	if err := needPasswords(q, action, items); err != nil {
+		return err
+	}
 	stream := startStream(q)
 	last := time.Time{}
 	// Ami archívumba kerül, annak az eredetijét csak akkor töröljük, amikor az archívum már kész.

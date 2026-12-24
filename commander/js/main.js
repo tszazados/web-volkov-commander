@@ -18,6 +18,7 @@ import { canShareFiles, copiedFiles, copiedId, forgetCopied, onThisComputer, pas
 import { groupDigits, humanSize, shorten } from "./text.js";
 import { archiveOf, baseName, canCreateArchive, dirName, isArchive, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, listDirectory, loadDrives, loadInfo, maskToRegExp, networkName, opensOnEnter, prefixOf, resolvePath } from "./files.js";
 import { DROP_DRIVE, addLocalDrive, hooks as localHooks, localDrives, removeLocalDrive, setDropped } from "./local.js";
+import { passwordHooks } from "./passwords.js";
 import { DOWNLOADS, HelperTooOld, confirmPairing, helperBlocked, knowsHelper, networkCall, networkHooks, newerHelper, probeHelper, startPairing } from "./helper.js";
 /** @typedef {import("./files.js").Sort} Sort */
 /** @typedef {import("./files.js").Item} Item */
@@ -173,6 +174,7 @@ function askForm(options) {
 /** @type {import("./operations.js").Ui} */
 const ui = {
   ask,
+  askForm,
   progress(next) {
     progress = next;
     screen.invalidate();
@@ -1986,8 +1988,8 @@ screen.onFrame = () => {
   if (state.clock) drawClock(screen);
 
   if (menu.active) menu.draw(screen);
-  overlay?.draw(screen);
   progress?.draw(screen);
+  overlay?.draw(screen);
   dialog?.draw(screen);
   screen.cursor(dialog ? dialog.hasCursor : overlay ? overlay.hasCursor : speed ? true : !progress && !menu.active);
 };
@@ -2422,6 +2424,22 @@ try {
 networkHooks.login = async (site) => {
   if (dialog || overlay || progress || menu.active) return false; // épp mással foglalkozik
   return (await connectSite(site)) !== null;
+};
+// Jelszavas archívum; másolás közben is jöhet, akkor a folyamatjelző fölé kerül.
+passwordHooks.ask = async (archive, wrong) => {
+  if (dialog || overlay || menu.active) return null;
+  const form = await askForm({
+    title: " Password ",
+    rows: [
+      ...(wrong ? [[{ type: /** @type {const} */ ("label"), text: "Wrong password, try again.", bright: true }]] : []),
+      [{ type: "label", text: "The password of the archive" }],
+      [{ type: "label", text: shorten(archive, 60), bright: true }],
+      [{ type: "input", name: "password", value: "", width: 40, secret: true }],
+      [{ type: "label", text: "─" }],
+      [{ type: "button", text: "[ Ok ]", id: "ok" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
+    ],
+  });
+  return form && form.id !== "cancel" ? String(form.values.password ?? "") || null : null;
 };
 await Promise.all(panels.map(async (panel) => {
   const { path } = panel;

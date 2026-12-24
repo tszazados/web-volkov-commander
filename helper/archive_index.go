@@ -36,6 +36,9 @@ func indexed(a *archiveFiles, info os.FileInfo) ([]archiveEntry, error) {
 	default:
 		return a.reader.entries()
 	}
+	if a.password() != "" { // a titkos nevek listája ne maradjon meg sehol
+		return a.reader.entries()
+	}
 	key := fmt.Sprintf("1\n%s\n%s\n%d\n%d\n%v", version, a.label, info.Size(), info.ModTime().UnixNano(), a.kind)
 	if list, found := recall(key); found {
 		return list, nil

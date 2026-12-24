@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"net"
@@ -131,6 +132,9 @@ func (s *testServer) cut() {
 	s.conns = nil
 }
 
+// testPasswords: az archívumok jelszavai, amiket a Commander küldene.
+var testPasswords map[string]string
+
 func ask(t *testing.T, params map[string]string, body []byte) (int, []byte) {
 	t.Helper()
 	form := url.Values{}
@@ -142,6 +146,10 @@ func ask(t *testing.T, params map[string]string, body []byte) (int, []byte) {
 	if body != nil {
 		request = httptest.NewRequest("POST", "/api?"+form.Encode(), bytes.NewReader(body))
 		request.Header.Set("Content-Type", "application/octet-stream")
+	}
+	if len(testPasswords) > 0 {
+		data, _ := json.Marshal(testPasswords)
+		request.Header.Set(passwordHeader, base64.StdEncoding.EncodeToString(data))
 	}
 	recorder := httptest.NewRecorder()
 	handleAPI(recorder, request)

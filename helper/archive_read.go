@@ -13,6 +13,8 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"hash"
+	"hash/crc32"
 	"io"
 	iofs "io/fs"
 	"os"
@@ -46,7 +48,7 @@ type archiveReader interface {
 	Close()
 }
 
-var newArchiveName = regexp.MustCompile(`(?i)\.(?:zip|cbz|(?:tar|tar\.gz|tgz|tar\.xz|txz|tar\.zst|tzst))$`)
+var newArchiveName = regexp.MustCompile(`(?i)\.(?:zip|cbz|7z|cb7|rar|cbr|(?:tar|tar\.gz|tgz|tar\.xz|txz|tar\.zst|tzst))$`)
 
 // creatable: ilyen nevű új archívumot tudunk készíteni.
 func creatable(name string) bool { return newArchiveName.MatchString(name) }
@@ -122,13 +124,9 @@ func tarHeader(block []byte) bool {
 
 // archiveProblem: a könyvtárak hibái érthetően.
 func archiveProblem(err error) error {
-	var sevenError *sevenzip.ReadError
 	switch {
-	case err == nil, err == io.EOF, errors.Is(err, context.Canceled), errors.As(err, new(apiError)), errors.As(err, new(loginError)):
+	case err == nil, err == io.EOF, errors.Is(err, context.Canceled), errors.As(err, new(apiError)), errors.As(err, new(loginError)), errors.As(err, new(passwordError)):
 		return err
-	case errors.Is(err, rardecode.ErrArchiveEncrypted), errors.Is(err, rardecode.ErrArchivedFileEncrypted),
-		errors.As(err, &sevenError) && sevenError.Encrypted:
-		return errEncrypted
 	case errors.Is(err, zip.ErrAlgorithm):
 		return fail("The file is packed with a method that isn't supported")
 	case errors.Is(err, os.ErrPermission), errors.Is(err, os.ErrNotExist):
@@ -136,8 +134,6 @@ func archiveProblem(err error) error {
 	}
 	return fail("The archive is damaged or can't be read (" + strings.TrimPrefix(err.Error(), "rardecode: ") + ")")
 }
-
-var errEncrypted = fail("Password-protected archives aren't supported yet")
 
 // ------------------------------------------------------------------ Megnyitás
 
@@ -274,9 +270,13 @@ func openArchive(s *archiveSession, host filesystem, file, label string, info os
 	}
 	switch a.kind.container {
 	case "zip":
-		a.reader, err = newZipReader(handle, random, info.Size())
+		a.reader, err = newZipReader(handle, random, info.Size(), a.password())
 	case "7z":
-		a.reader, err = newSevenReader(handle, random, info.Size())
+		a.reader, err = newSevenReader(handle, random, info.Size(), a.password())
+		if err == nil && a.password() != "" {
+			_, plain := sevenzip.NewReader(random, info.Size())
+			a.hidden = plain != nil
+		}
 	case "iso":
 		a.reader, err = newDiscReader(handle, random, info.Size())
 	case "tar":
@@ -284,7 +284,18 @@ func openArchive(s *archiveSession, host filesystem, file, label string, info os
 		a.reader = &tarReader{stream: func() (io.ReadCloser, error) { return unpack(open, a.kind.packing) }}
 	case "rar":
 		handle.Close()
-		a.reader = &rarReader{host: host, file: a.file, first: open}
+		a.reader = &rarReader{host: host, file: a.file, first: open, password: a.password()}
+		if a.password() != "" {
+			plain := &rarReader{host: host, file: a.file, first: open}
+			if plain.start() == nil {
+				if _, err := plain.input.Next(); errors.Is(err, rardecode.ErrArchiveEncrypted) {
+					a.hidden = true
+				}
+			} else {
+				a.hidden = true
+			}
+			plain.Close()
+		}
 	case "single":
 		handle.Close()
 		name := slashpath.Base(label)
@@ -296,11 +307,11 @@ func openArchive(s *archiveSession, host filesystem, file, label string, info os
 	}
 	if err != nil {
 		handle.Close()
-		return nil, archiveProblem(err)
+		return nil, archiveProblem(a.problem(err, a.kind.container == "7z"))
 	}
 	if a.entries, err = indexed(a, info); err != nil {
 		a.release()
-		return nil, archiveProblem(err)
+		return nil, archiveProblem(a.problem(err, a.kind.container == "rar"))
 	}
 	a.root = buildTree(a.entries, info.ModTime())
 	return a, nil
@@ -370,18 +381,19 @@ func readLink(open func() (io.ReadCloser, error)) string {
 // ------------------------------------------------------------------ zip
 
 type zipReader struct {
-	file io.Closer
+	file     io.Closer
+	password string
 	*zip.Reader
 }
 
-func newZipReader(file io.Closer, source io.ReaderAt, size int64) (archiveReader, error) {
+func newZipReader(file io.Closer, source io.ReaderAt, size int64, password string) (archiveReader, error) {
 	reader, err := zip.NewReader(source, size)
 	if err != nil && !errors.Is(err, zip.ErrInsecurePath) { // a neveket mi magunk tisztítjuk
 		return nil, err
 	}
 	reader.RegisterDecompressor(12, func(r io.Reader) io.ReadCloser { return io.NopCloser(bzip2.NewReader(r)) })
 	reader.RegisterDecompressor(93, zstd.ZipDecompressor())
-	return &zipReader{file, reader}, nil
+	return &zipReader{file, password, reader}, nil
 }
 
 // zipName: a régi, nem UTF-8-as nevek a magyar DOS kódlapjával.
@@ -402,7 +414,7 @@ func (z *zipReader) entries() ([]archiveEntry, error) {
 	result := make([]archiveEntry, len(z.File))
 	for i, f := range z.File {
 		name := zipName(f)
-		entry := archiveEntry{Name: cleanName(name), Dir: strings.HasSuffix(name, "/"), Size: int64(f.UncompressedSize64), Mode: f.Mode(), Time: f.Modified}
+		entry := archiveEntry{Name: cleanName(name), Dir: strings.HasSuffix(name, "/"), Size: int64(f.UncompressedSize64), Mode: f.Mode(), Time: f.Modified, Locked: f.Flags&zipLocked != 0}
 		if !hasUnixTime(f.Extra) {
 			// Csak a DOS-os idő van meg: az helyi idő.
 			m := f.Modified
@@ -439,8 +451,8 @@ func hasUnixTime(extra []byte) bool {
 }
 
 func (z *zipReader) open(index int) (io.ReadCloser, error) {
-	if z.File[index].Flags&1 != 0 {
-		return nil, errEncrypted
+	if z.File[index].Flags&zipLocked != 0 {
+		return openLockedZip(z.File[index], z.password)
 	}
 	return z.File[index].Open()
 }
@@ -454,8 +466,8 @@ type sevenReader struct {
 	*sevenzip.Reader
 }
 
-func newSevenReader(file io.Closer, source io.ReaderAt, size int64) (archiveReader, error) {
-	reader, err := sevenzip.NewReader(source, size)
+func newSevenReader(file io.Closer, source io.ReaderAt, size int64, password string) (archiveReader, error) {
+	reader, err := sevenzip.NewReaderWithPassword(source, size, password)
 	if err != nil {
 		return nil, err
 	}
@@ -463,10 +475,12 @@ func newSevenReader(file io.Closer, source io.ReaderAt, size int64) (archiveRead
 }
 
 func (z *sevenReader) entries() ([]archiveEntry, error) {
+	guarded := sevenGuarded(z.Reader)
 	result := make([]archiveEntry, len(z.File))
 	for i, f := range z.File {
 		info := f.FileInfo()
 		entry := archiveEntry{Name: cleanName(f.Name), Dir: info.IsDir(), Size: int64(f.UncompressedSize), Mode: f.Mode(), Time: f.Modified}
+		entry.Locked = f.UncompressedSize > 0 && !entry.Dir && guarded(f.Stream)
 		if f.Attributes&0xf0000000 == 0 { // nincsenek benne unixos jogok
 			entry.Mode = plainMode(entry.Dir)
 		}
@@ -479,8 +493,31 @@ func (z *sevenReader) entries() ([]archiveEntry, error) {
 	return result, nil
 }
 
-func (z *sevenReader) open(index int) (io.ReadCloser, error) { return z.File[index].Open() }
-func (z *sevenReader) Close()                                { z.file.Close() }
+func (z *sevenReader) open(index int) (io.ReadCloser, error) {
+	stream, err := z.File[index].Open()
+	if err != nil {
+		return nil, err
+	}
+	return &checkedSeven{stream, z.File[index], crc32.NewIEEE()}, nil
+}
+
+func (z *sevenReader) Close() { z.file.Close() }
+
+// checkedSeven: az ellenőrző összeget a könyvtár nem nézi meg.
+type checkedSeven struct {
+	io.ReadCloser
+	file *sevenzip.File
+	sum  hash.Hash32
+}
+
+func (c *checkedSeven) Read(data []byte) (int, error) {
+	count, err := c.ReadCloser.Read(data)
+	c.sum.Write(data[:count])
+	if err == io.EOF && c.file.CRC32 != 0 && c.sum.Sum32() != c.file.CRC32 {
+		return count, fail("wrong checksum")
+	}
+	return count, err
+}
 
 // ------------------------------------------------------------------ tar
 
@@ -596,6 +633,8 @@ type rarReader struct {
 	input *rardecode.ReadCloser
 	next  int
 	busy  bool
+
+	password string
 }
 
 // rarVolumes: a kötetek az archívum mappájából.
@@ -612,7 +651,11 @@ const rarDictionary = 1 << 30 // ennyi memóriát engedünk a kibontásnak
 
 func (z *rarReader) start() error {
 	z.Close()
-	input, err := rardecode.OpenReader(z.host.base(z.file), rardecode.FileSystem(rarVolumes{z}), rardecode.MaxDictionarySize(rarDictionary))
+	options := []rardecode.Option{rardecode.FileSystem(rarVolumes{z}), rardecode.MaxDictionarySize(rarDictionary)}
+	if z.password != "" {
+		options = append(options, rardecode.Password(z.password))
+	}
+	input, err := rardecode.OpenReader(z.host.base(z.file), options...)
 	if err != nil {
 		return err
 	}
@@ -642,7 +685,7 @@ func (z *rarReader) entries() ([]archiveEntry, error) {
 		if err != nil {
 			return nil, err
 		}
-		entry := archiveEntry{Name: cleanName(header.Name), Dir: header.IsDir, Size: header.UnPackedSize, Mode: header.Mode() &^ os.ModeDir, Time: header.ModificationTime}
+		entry := archiveEntry{Name: cleanName(header.Name), Dir: header.IsDir, Size: header.UnPackedSize, Mode: header.Mode() &^ os.ModeDir, Time: header.ModificationTime, Locked: header.Encrypted && !header.IsDir}
 		if header.HostOS != rardecode.HostOSUnix {
 			entry.Mode = plainMode(entry.Dir)
 		}
@@ -675,7 +718,7 @@ func (z *rarReader) entries() ([]archiveEntry, error) {
 func (z *rarReader) open(index int) (io.ReadCloser, error) {
 	source := z
 	if z.busy {
-		source = &rarReader{host: z.host, file: z.file, first: z.first}
+		source = &rarReader{host: z.host, file: z.file, first: z.first, password: z.password}
 	}
 	if source.input == nil || source.next > index {
 		if err := source.start(); err != nil {
@@ -692,7 +735,7 @@ func (z *rarReader) open(index int) (io.ReadCloser, error) {
 			return nil, err
 		}
 		source.next++
-		if source.next > index && header.Encrypted {
+		if source.next > index && header.Encrypted && z.password == "" {
 			return nil, errEncrypted
 		}
 	}

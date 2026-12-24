@@ -201,7 +201,7 @@ func TestPhoneMailbox(t *testing.T) {
 
 func testPNG(t *testing.T) []byte {
 	t.Helper()
-	data, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8Dwn4EIwDiqEAAhdQGB8p2bWwAAAABJRU5ErkJggg==")
+	data, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAYAAABe3VzdAAAASUlEQVR4nO3OMQEAEBQAUV8kk0BiCWRSiQYMNzDcS/BitLLSx/LrwI1ByiBlkDJIGaQMUgYpg5RByiBlkDJIGaT+D9Y+43XiZAPfzAQ8ojvy7wAAAABJRU5ErkJggg==")
 	must(t, err)
 	return data
 }

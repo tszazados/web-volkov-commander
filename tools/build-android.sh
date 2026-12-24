@@ -16,7 +16,7 @@ cp -r res build/res
 "$tools/aapt2" compile --dir build/res -o build/res.zip
 "$tools/aapt2" link -I "$platform/android.jar" --manifest AndroidManifest.xml --java build/java -o build/app.apk \
   --min-sdk-version 28 --target-sdk-version 35 --version-code "$number" --version-name "${version#v}" build/res.zip
-javac -encoding UTF-8 -source 11 -target 11 -Xlint:-options -bootclasspath "$platform/android.jar" -d build/classes \
+javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$platform/android.jar" -d build/classes \
   $(find src build/java -name '*.java')
 "$tools/d8" --release --min-api 28 --lib "$platform/android.jar" --output build $(find build/classes -name '*.class')
 (cd build && zip -q app.apk classes.dex)

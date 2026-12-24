@@ -29,7 +29,17 @@ jobs:
           VERSION="$GITHUB_REF_NAME" tools/build-android.sh
           rm "$ANDROID_KEYSTORE"
       - name: Installer
-        run: php tools/pack.php
+        run: |
+          php tools/pack.php
+          php -d memory_limit=64M dist/commander-install.php "$RUNNER_TEMP/installed" example.com > /dev/null
+          rm "$RUNNER_TEMP/installed/config.php"
+          for folder in commander helper/dist; do
+            (cd "$folder" && find . -type f) | while read -r file; do
+              target="$RUNNER_TEMP/installed/$file"; [ "$folder" = commander ] || target="$RUNNER_TEMP/installed/helper/$file"
+              cmp "$folder/$file" "$target"
+            done
+          done
+          cmp android/dist/web-commander.apk "$RUNNER_TEMP/installed/clip/web-commander.apk"
       - name: VirusTotal
         env:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}

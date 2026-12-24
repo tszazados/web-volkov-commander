@@ -18,18 +18,34 @@ final class InstallError extends RuntimeException
 {
 }
 
-/** @return array{0: array{version: string, files: list<array{path: string, size: int, exec: bool}>}, 1: string} */
+/**
+ * Unpacks into a temporary stream (on disk if it is large), so PHP's usual memory limit is enough.
+ * @return array{0: array{version: string, files: list<array{path: string, size: int, exec: bool}>}, 1: resource}
+ */
 function payload(): array
 {
-    $raw = file_get_contents(__FILE__, false, null, __COMPILER_HALT_OFFSET__);
-    $data = $raw === false ? false : @gzinflate($raw);
-    $newline = $data === false ? false : strpos($data, "\n");
-    $header = $newline === false ? null : json_decode(substr((string) $data, 0, $newline), true);
+    $source = fopen(__FILE__, 'rb');
+    $data = fopen('php://temp', 'w+b');
+    $inflate = inflate_init(ZLIB_ENCODING_RAW);
+    if (!$source || !$data || !$inflate || fseek($source, __COMPILER_HALT_OFFSET__) !== 0) {
+        throw new InstallError("Can't read the installer");
+    }
+    while (inflate_get_status($inflate) !== ZLIB_STREAM_END && ($part = (string) fread($source, 1 << 16)) !== '') {
+        $unpacked = @inflate_add($inflate, $part);
+        if ($unpacked === false) {
+            break;
+        }
+        if (fwrite($data, $unpacked) !== strlen($unpacked)) {
+            throw new InstallError("Can't write into the temporary folder " . sys_get_temp_dir());
+        }
+    }
+    rewind($data);
+    $header = inflate_get_status($inflate) === ZLIB_STREAM_END ? json_decode((string) fgets($data), true) : null;
     if (!is_array($header)) {
         throw new InstallError('The installer is damaged; download it again');
     }
 
-    return [$header, substr((string) $data, (int) $newline + 1)];
+    return [$header, $data];
 }
 
 /**
@@ -42,7 +58,6 @@ function install(string $target, array $hosts): array
     if (!is_dir($target) && !@mkdir($target, 0755, true)) {
         throw new InstallError("Can't create $target: " . (error_get_last()['message'] ?? 'unknown error'));
     }
-    $offset = 0;
     foreach ($header['files'] as $file) {
         $path = $file['path'];
         if (!preg_match('#^(?:[\w.-]+/)*[\w.-]+$#', $path) || str_contains("/$path/", '/../')) {
@@ -52,11 +67,14 @@ function install(string $target, array $hosts): array
         if (!is_dir(dirname($full)) && !@mkdir(dirname($full), 0755, true)) {
             throw new InstallError("Can't create " . dirname($full));
         }
-        if (@file_put_contents($full, substr($data, $offset, $file['size'])) === false) {
-            throw new InstallError("Can't write $full: " . (error_get_last()['message'] ?? 'unknown error'));
+        $new = "$full.new"; // a running program can't be overwritten, only replaced
+        $output = @fopen($new, 'wb');
+        if (!$output || stream_copy_to_stream($data, $output, $file['size']) !== $file['size'] || !fclose($output)
+            || !@chmod($new, $file['exec'] ? 0755 : 0644) || !@rename($new, $full)) {
+            $reason = error_get_last()['message'] ?? 'unknown error';
+            @unlink($new);
+            throw new InstallError("Can't write $full: $reason");
         }
-        @chmod($full, $file['exec'] ? 0755 : 0644);
-        $offset += $file['size'];
     }
 
     $config = "$target/config.php";

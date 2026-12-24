@@ -1,5 +1,6 @@
 // @ts-check
-import { shorten } from "./text.js";
+import { isClick } from "./screen.js";
+import { clamp, shorten } from "./text.js";
 /** @typedef {import("./screen.js").Screen} Screen */
 
 const HISTORY_KEY = "commander.history";
@@ -71,6 +72,10 @@ export class CommandLine {
     screen.attr(0x07);
     screen.printAt(0, y, (prompt + this.#chars.slice(offset, offset + room).join("")).padEnd(screen.cols));
     screen.goto(prompt.length + this.#caret - offset, y);
+    screen.zone(0, y, screen.cols, 1, (mouse) => {
+      if (isClick(mouse)) this.#caret = clamp(mouse.x - prompt.length + offset, 0, this.#chars.length);
+      return "";
+    });
   }
 }
 

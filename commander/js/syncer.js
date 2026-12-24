@@ -1,4 +1,5 @@
 // @ts-check
+import { hintZones, listZone } from "./mouse.js";
 import { allowed, visibleRows } from "./sync.js";
 import { clamp, humanSize, printCentered, shorten } from "./text.js";
 /**
@@ -122,6 +123,9 @@ export class SyncWindow {
     screen.attr(BRIGHT);
     screen.printAt(x + 3, y + 1, `${shorten(this.#left, half).padEnd(half)}  │  ${shorten(this.#right, half)}`);
 
+    listZone(screen, x + 3, y + 3, inner, this.#height, {
+      top: this.#top, count: this.#shown.length, current: this.#current, set: (index) => { this.#current = index; }, double: "",
+    });
     this.#shown.slice(this.#top, this.#top + this.#height).forEach((row, i) => {
       const rowY = y + 3 + i;
       const current = this.#top + i === this.#current;
@@ -159,6 +163,7 @@ export class SyncWindow {
       `Enter: synchronize   =: ${this.#equal ? "hide" : "show"} the equal ones   O: options   Esc: close`,
     ];
     lines.forEach((line, i) => screen.printAt(x + 3, y + height - 4 + i, shorten(line, inner).padEnd(inner)));
+    lines.slice(1).forEach((line, i) => hintZones(screen, x + 3, y + height - 3 + i, line));
     if (deletes) {
       screen.attr(DELETE);
       const at = lines[0].indexOf("Delete:");

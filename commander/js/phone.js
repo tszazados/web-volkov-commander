@@ -1,4 +1,5 @@
 // @ts-check
+import { closeOutside } from "./mouse.js";
 import { clamp, printCentered } from "./text.js";
 import { helperCall, knowsHelper, probeHelper } from "./helper.js";
 import { serverCall } from "./api.js";
@@ -97,6 +98,7 @@ export class CodeWindow {
     const height = clamp(30, 12, screen.rows - 2);
     const x = Math.floor((screen.cols - width) / 2);
     const y = Math.floor((screen.rows - height) / 2);
+    closeOutside(screen, x, y, width, height);
     screen.attr(0x70);
     screen.fill(x, y, width, height, " ");
     screen.printAt(x + 1, y, `╔${"═".repeat(width - 4)}╗`);

@@ -10,6 +10,12 @@ const EDIT_LIMIT = 10 << 20;
 const IMAGE_LIMIT = 64 << 20;
 const FOUND_LIMIT = 5000;
 const CONFIG_DIR = '/var/lib/commander';
+/** Ha ez a fájl megvan, a szerver csak olvasható. */
+const READ_ONLY_FILE = CONFIG_DIR . '/readonly';
+/** A Commander saját fájljai a CONFIG_DIR-ben; ezek ilyenkor is menthetők. */
+const OWN_FILES = ['setup.json', 'vc.mnu', 'vc.ext'];
+/** Amelyik kérés a szerveren bármit megváltoztathat. */
+const CHANGING_ACTIONS = ['run', 'copy', 'move', 'delete', 'mkdir', 'save', 'attributes', 'upload', 'mkdirs', 'remove', 'pack'];
 /** Ezekbe a fájlrendszerekbe a keresés nem megy bele: nem valódi fájlok, és némelyik olvasása örökre várna. */
 const PSEUDO_FILESYSTEMS = ['proc', 'sysfs', 'devtmpfs', 'devpts', 'cgroup', 'cgroup2', 'securityfs', 'debugfs',
     'tracefs', 'pstore', 'bpf', 'mqueue', 'hugetlbfs', 'configfs', 'fusectl', 'autofs', 'binfmt_misc', 'efivarfs'];
@@ -279,7 +285,7 @@ function loadFile(string $path): void
     header('Content-Type: application/octet-stream');
     header("X-File-Time: {$stat['mtime']}");
     header("X-File-Size: {$stat['size']}");
-    header('X-File-Writable: ' . (is_writable($path) ? '1' : '0'));
+    header('X-File-Writable: ' . (is_writable($path) && (!serverReadOnly() || dirname($path) === CONFIG_DIR) ? '1' : '0'));
     echo stream_get_contents($file);
 }
 
@@ -307,6 +313,11 @@ function saveFile(string $path, string $data, string $time, string $size, bool $
     }
     // A link célját írjuk, a linket magát nem cseréljük le.
     $target = is_link($path) ? (realpath($path) ?: $path) : $path;
+    if ($exists && onlyInPlace($target)) {
+        rewriteFile($target, $data);
+        clearstatcache();
+        return ['time' => (int) filemtime($target), 'size' => (int) filesize($target)];
+    }
     $temporary = dirname($target) . '/.commander-' . bin2hex(random_bytes(6));
     $mask = umask(0077);
     $written = @file_put_contents($temporary, $data, LOCK_EX);
@@ -334,6 +345,25 @@ function saveFile(string $path, string $data, string $time, string $size, bool $
     clearstatcache();
 
     return ['time' => (int) filemtime($target), 'size' => (int) filesize($target)];
+}
+
+/** A meglévő fájl új tartalma helyben; ha nem sikerül végigírni, a régi kerül vissza. */
+function rewriteFile(string $path, string $data): void
+{
+    $file = @fopen($path, 'r+');
+    if (!$file) {
+        throw new ApiError(lastError());
+    }
+    flock($file, LOCK_EX);
+    $old = (string) stream_get_contents($file);
+    $write = function (string $text) use ($file): bool {
+        return rewind($file) && @fwrite($file, $text) === strlen($text) && fflush($file) && ftruncate($file, strlen($text));
+    };
+    if (!$write($data)) {
+        $write($old);
+        throw new ApiError("The file couldn't be written completely");
+    }
+    fclose($file);
 }
 
 /**
@@ -385,6 +415,39 @@ function memoryInfo(): array
     ];
 }
 
+/** Options / read-only server: be van-e kapcsolva. */
+function serverReadOnly(): bool
+{
+    clearstatcache();
+
+    return is_file(READ_ONLY_FILE);
+}
+
+/** Csak olvasható szerveren nem futhat, ami változtat; a Commander saját beállításai kivételek. */
+function checkReadOnly(string $action): void
+{
+    if (!in_array($action, CHANGING_ACTIONS, true) || !serverReadOnly()) {
+        return;
+    }
+    if ($action === 'save' && dirname(param('path')) === CONFIG_DIR && in_array(basename(param('path')), OWN_FILES, true)) {
+        return;
+    }
+    throw new ApiError('The server is read-only (Options menu)');
+}
+
+/** @return array{readonly: bool} */
+function setReadOnly(bool $on): array
+{
+    if (!is_dir(CONFIG_DIR)) {
+        @mkdir(CONFIG_DIR, 0700, true);
+    }
+    if ($on ? @file_put_contents(READ_ONLY_FILE, "1\n") === false : serverReadOnly() && !@unlink(READ_ONLY_FILE)) {
+        throw new ApiError(lastError());
+    }
+
+    return ['readonly' => serverReadOnly()];
+}
+
 /** A Commander saját fájljainak helye (felhasználói menü, kiterjesztések, beállítások). @return array<string, string> */
 function setup(): array
 {
@@ -393,5 +456,5 @@ function setup(): array
     }
     $user = currentUser();
 
-    return ['config' => CONFIG_DIR, 'home' => $user['dir'], 'user' => $user['name'], 'host' => (string) gethostname()];
+    return ['readonly' => serverReadOnly(), 'config' => CONFIG_DIR, 'home' => $user['dir'], 'user' => $user['name'], 'host' => (string) gethostname()];
 }

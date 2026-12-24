@@ -6,6 +6,19 @@ const FLASH_MS = 320; // Spectrum: 16 képkocka 50 Hz-en
 const BLINK_MS = 500;
 const ATLAS_COLS = 64;
 const ATLAS_ROWS = 32;
+/** Az egérkurzor alatti cella háttere, mint a szöveges módú egérkezelőknél. */
+const MOUSE = "#e07000";
+
+/**
+ * Egy egéresemény, karakterhelyben. up: a gomb felengedése, drag: mozgás lenyomott gombbal; ezek ahhoz a területhez
+ * mennek, ahol lenyomták. A wheel a görgetés sorokban, lefelé pozitív.
+ * @typedef {{ kind: "down" | "drag" | "up" | "wheel", x: number, y: number, button: number, double: boolean, shift: boolean, wheel: number }} Mouse
+ * @typedef {(mouse: Mouse) => string | void} Zone a válasza egy billentyű, amit le kell nyomni, "" ha nincs több
+ *   teendő; ha undefined, az alatta lévő terület is megkapja
+ */
+
+/** Bal gomb lenyomása. @param {Mouse} mouse */
+export const isClick = (mouse) => mouse.kind === "down" && mouse.button === 0;
 
 /** 0–7 a sima, 8–15 a BRIGHT színek, Spectrum-sorrendben. */
 const PALETTE = [
@@ -66,6 +79,8 @@ export class Screen {
   #blinkTimer = 0;
   #flashPhase = false; #hasFlash = false;
   #framePending = false;
+  #mouseCell = -1;
+  #zones = /** @type {{ x: number, y: number, w: number, h: number, act: Zone }[]} */ ([]);
 
   /**
    * @param {HTMLCanvasElement} canvas
@@ -195,6 +210,7 @@ export class Screen {
     this.#framePending = true;
     requestAnimationFrame(() => {
       const start = performance.now();
+      this.#zones = [];
       this.onFrame();
       this.#framePending = false;
       this.#draw();
@@ -215,6 +231,7 @@ export class Screen {
     // Azért külön kör, mert az atlasz felváltva írása és másolása nagyon lassú.
     if (this.#tiles.size >= ATLAS_COLS * ATLAS_ROWS) this.#tiles.clear();
     const changed = this.#changed;
+    const mousePaper = this.#mouseCell < 0 ? 0 : this.#colorId(MOUSE);
     let drawn = 0;
     let hasFlash = false;
     for (let i = 0; i < cols * rows; i++) {
@@ -224,6 +241,7 @@ export class Screen {
         hasFlash = true;
         if (this.#flashPhase) [ink, paper] = [paper, ink];
       }
+      if (i === this.#mouseCell) paper = mousePaper;
       // karakter (21 bit) | ink (16 bit) | paper (16 bit): pontosan elfér egy double egész részében
       const key = (this.#chars[i] * 65536 + ink) * 65536 + paper;
       if (this.#shown[i] === key) continue;
@@ -419,6 +437,36 @@ export class Screen {
       width: w * this.cellW * scale,
       height: h * this.cellH * scale,
     };
+  }
+
+  // ---------------------------------------------------------------- Egér
+
+  /**
+   * Kattintható terület. Rajzolás közben kell megadni, képkockánként újra; a később megadott van felül.
+   * @param {number} x @param {number} y @param {number} w @param {number} h @param {Zone} act
+   */
+  zone(x, y, w, h, act) {
+    this.#zones.push({ x, y, w, h, act });
+  }
+
+  /** A hely területei, felülről lefelé. @param {number} x @param {number} y */
+  zonesAt(x, y) {
+    return this.#zones.filter((zone) => x >= zone.x && x < zone.x + zone.w && y >= zone.y && y < zone.y + zone.h).map(({ act }) => act).reverse();
+  }
+
+  /** A lap egy pontja alatti cella; a rácson kívül a legközelebbi. @param {number} clientX @param {number} clientY */
+  cellAt(clientX, clientY) {
+    const { left, top, width, height } = this.cellBox(0, 0, 1, 1);
+    const inside = (/** @type {number} */ value, /** @type {number} */ count) => Math.max(0, Math.min(count - 1, Math.floor(value)));
+    return { x: inside((clientX - left) / width, this.cols), y: inside((clientY - top) / height, this.rows) };
+  }
+
+  /** Az egérkurzor cellája, vagy null, ha az egér nincs itt. @param {{ x: number, y: number } | null} cell */
+  mouse(cell) {
+    const index = cell ? cell.y * this.cols + cell.x : -1;
+    if (index === this.#mouseCell) return;
+    this.#mouseCell = index;
+    this.invalidate();
   }
 
   /** @param {boolean} visible */

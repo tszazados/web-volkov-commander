@@ -44,6 +44,10 @@ function uploadTemporary(string $path, string $token): string
         throw new ApiError('Invalid parameter: token');
     }
 
+    if (onlyInPlace($path)) { // a mappába nem kerülhet; a végén a fájlt helyben írjuk felül
+        return sys_get_temp_dir() . "/.commander-up-$token";
+    }
+
     return dirname($path) . "/.commander-up-$token";
 }
 
@@ -72,13 +76,13 @@ function uploadPart(string $path, string $token, int $offset, string $mode, bool
 
     $temporary = uploadTemporary($path, $token);
     if ($offset === 0) {
-        removeAbandonedUploads($dir);
+        removeAbandonedUploads(dirname($temporary));
     }
     $mask = umask(0077); // amíg nem kapja meg a végleges jogait, más ne olvashassa
     $file = @fopen($temporary, $offset === 0 ? 'x' : 'c');
     umask($mask);
     if (!$file) {
-        throw new ApiError(is_writable($dir) ? lastError() : 'Permission denied');
+        throw new ApiError(is_writable(dirname($temporary)) ? lastError() : 'Permission denied');
     }
     try {
         fseek($file, 0, SEEK_END);
@@ -91,6 +95,14 @@ function uploadPart(string $path, string $token, int $offset, string $mode, bool
         $size = (int) fstat($file)['size'];
         fclose($file);
         if ($last) {
+            if (onlyInPlace($path)) {
+                copyContents($temporary, $path, 'r+', fn(int $bytes) => null);
+                if ($time !== '') {
+                    @touch($path, (int) $time);
+                }
+                @unlink($temporary);
+                return ['size' => $size];
+            }
             @chmod($temporary, 0666 & ~umask());
             if ($time !== '') {
                 @touch($temporary, (int) $time);

@@ -65,6 +65,9 @@ export const isWindows = (path) => /^pc:\/[A-Z]:/i.test(path);
 /** Ahogyan azon a gépen írják: "C:\\mappa", vagy "/home/én". @param {string} path */
 export const nativePath = (path) => (isWindows(path) ? path.slice(4).replaceAll("/", "\\").replace(/^(.:)$/, "$1\\") : isHelper(path) && !isNetwork(path) ? path.slice(3) : path);
 
+/** Ahogyan a panelek tetején és a parancssorban látszik: a Windows mappái a saját írásmódjukkal. @param {string} path */
+export const shownPath = (path) => (isWindows(path) ? nativePath(path) : path);
+
 /** Parancssorba írva: ha kell, idézőjelek közt, a bash vagy (a Windows mappáiban) a cmd szabályai szerint. @param {string} text @param {string} folder ahol a parancs fut */
 export function quote(text, folder) {
   if (isWindows(folder)) return /^[\p{L}\p{N}._\\/:~#$@-]+$/u.test(text) ? text.replaceAll("/", "\\") : `"${text.replaceAll("/", "\\")}"`;
@@ -114,11 +117,13 @@ export function normalize(path) {
 
 /**
  * A beírt név teljes útvonala. Meghajtóbetűvel a helyi meghajtón, pc:-vel és net:névvel a segédprogramon, /-rel vagy ~-mal a szerveren,
- * különben a base mappához képest. A ~ feloldása a szerver dolga, ezért az változatlan marad.
+ * különben a base mappához képest. A Windows írásmódja ("C:\\mappa") mindig a segédprogram gépét jelenti. A ~ feloldása a szerver dolga, ezért az változatlan marad.
  * @param {string} base @param {string} input
  */
 export function resolvePath(base, input) {
   if (base === TEMP && !/^([/~]|pc:|net:|[a-z]:)/i.test(input)) throw new Error("Type the full path");
+  if (/^[a-z]:\\/i.test(input) || (isWindows(base) && /^[a-z]:/i.test(input) && !/^[l-p]:/i.test(input))) return normalize(`pc:/${input[0].toUpperCase()}:/${input.slice(2).replaceAll("\\", "/")}`);
+  if (isWindows(base) && !/^([/~]|pc:|net:|[a-z]:)/i.test(input)) input = input.replaceAll("\\", "/");
   if (/^pc:/i.test(input)) return normalize(`pc:/${input.slice(3)}`);
   const remote = /^net:([^/]+)(.*)$/i.exec(input);
   if (remote) return normalize(`net:${remote[1]}/${remote[2]}`);

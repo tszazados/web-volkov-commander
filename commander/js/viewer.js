@@ -262,6 +262,11 @@ export class Viewer {
 
   /** @param {Screen} screen @param {number} x @param {number} y @param {number} width @param {number} height */
   draw(screen, x, y, width, height) {
+    screen.zone(x, y, width, height, (mouse) => {
+      if (mouse.kind !== "wheel") return;
+      for (let i = 0; i < Math.abs(mouse.wheel); i++) this.key(mouse.wheel > 0 ? "ArrowDown" : "ArrowUp");
+      return "";
+    });
     if (width !== this.#width || height !== this.#height) { // átméretezték a képernyőt
       this.#run(async () => {
         this.#width = width;

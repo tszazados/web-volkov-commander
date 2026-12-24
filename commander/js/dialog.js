@@ -1,4 +1,6 @@
 // @ts-check
+import { closeOutside, listZone } from "./mouse.js";
+import { isClick } from "./screen.js";
 import { clamp, printCentered, shorten } from "./text.js";
 /**
  * Párbeszédablak a Volkov Commander méretezésével és színeivel (VCSUB1.INC, DialBox).
@@ -121,6 +123,7 @@ export class Dialog {
     const height = content + 4;
     const y = Math.floor((baseY * screen.rows) / 25);
 
+    if (list.length) closeOutside(screen, x, y, width, height); // a többinek van gombja
     screen.attr(normal);
     screen.fill(x, y, width, height, " ");
     const line = "═".repeat(longest + 2);
@@ -146,6 +149,11 @@ export class Dialog {
       }
       row++;
     }
+    if (list.length) {
+      listZone(screen, x + 4, row, longest + 2, Math.min(list.length, visible), {
+        top: this.#listTop, count: list.length, current: this.#button, set: (index) => { this.#button = index; },
+      });
+    }
     list.slice(this.#listTop, this.#listTop + visible).forEach((item, at) => {
       screen.attr(this.#listTop + at === this.#button ? cursor : normal);
       screen.printAt(x + 4, row++, ` ${shorten(item, longest).padEnd(longest)} `);
@@ -156,6 +164,12 @@ export class Dialog {
       if (this.#caret >= this.#offset + input.width) this.#offset = this.#caret - input.width + 1;
       screen.attr(cursor);
       screen.printAt(x + 5, row, [...this.#value].slice(this.#offset, this.#offset + input.width).join("").padEnd(input.width));
+      screen.zone(x + 5, row, input.width, 1, (mouse) => {
+        if (!isClick(mouse)) return "";
+        this.#onInput = this.#typed = true;
+        this.#caret = Math.min([...this.#value].length, this.#offset + mouse.x - x - 5);
+        return "";
+      });
       if (this.#onInput) screen.goto(x + 5 + this.#caret - this.#offset, row);
       row++;
     }
@@ -167,6 +181,12 @@ export class Dialog {
     buttons.forEach((label, i) => {
       screen.attr(i === this.#button && !this.#onInput ? cursor : normal);
       screen.printAt(buttonX, row, label);
+      screen.zone(buttonX, row, label.length, 1, (mouse) => {
+        if (!isClick(mouse)) return "";
+        this.#onInput = false;
+        this.#button = i;
+        return "Enter";
+      });
       buttonX += label.length + gap;
     });
   }

@@ -24,3 +24,9 @@ test("one request goes to one owner", () => {
   assert.equal(ownerOf("L:/a"), ownerOf("M:/b"));
   assert.equal(dirName("net:one/a/b"), "net:one/a");
 });
+
+test("a Windows mappái a saját írásmódjukkal látszanak, és úgy be is írhatók", async () => {
+  const { shownPath, resolvePath } = await import("../commander/js/paths.js");
+  for (const [path, shown] of [["pc:/C:", "C:\\"], ["pc:/C:/Users/én", "C:\\Users\\én"], ["pc:/home/tib", "pc:/home/tib"], ["/var/www", "/var/www"], ["L:/a", "L:/a"]]) assert.equal(shownPath(path), shown);
+  for (const [base, input, want] of [["/var", "C:\\Users\\x", "pc:/C:/Users/x"], ["pc:/C:/a", "d:/b", "pc:/D:/b"], ["pc:/C:/a", "b\\c", "pc:/C:/a/b/c"], ["pc:/C:/a", "L:/b", "L:/b"], ["pc:/C:/a", "/etc", "/etc"], ["/var", "a\\b", "/var/a\\b"], ["pc:/C:/a", "C:\\", "pc:/C:"]]) assert.equal(resolvePath(base, input), want, input);
+});

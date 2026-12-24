@@ -1,5 +1,7 @@
 // @ts-check
+import { closeOutside } from "./mouse.js";
 import { clamp, printCentered } from "./text.js";
+import { NAME, VERSION } from "./version.js";
 /**
  * F1: a súgó görgethető ablakban (VCHELP.INC színei). A **csillagok** közti rész kiemelt.
  * @typedef {import("./screen.js").Screen} Screen
@@ -11,8 +13,8 @@ const BOLD = 0x3f;
 const TITLE = 0x3e;
 
 const TEXT = `
-**Commander**: a web based Volkov Commander. It works on the files of the
-server; everything runs with the rights of the web server's user.
+**tszazados' web commander**: a web based Volkov Commander. It works on the
+files of the server; everything runs with the rights of the web server's user.
 
 Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   https://github.com/tszazados/web-volkov-commander    (**G** opens it)
@@ -28,12 +30,23 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Ctrl+F         Filter (file mask)          Ctrl+B        All files below
   Alt+F1, F2     Drive (mounted filesystems) Alt+F9        Screen size
   Alt+F10        Directory tree              Alt+F6        Directory sizes
+  Space          Size of the directory under the cursor (when nothing is typed)
+
+**Mouse**
+  Click          Move the cursor there       Double click  Open, as Enter does
+  Right click    Select / unselect; hold it down to do so with several files
+  Wheel          Move or scroll              Click on Name, Size, Date  Sort
+  The top line opens the menu, the bottom line works as the F keys. In the
+  editor drag to select, double click selects a word. A click beside a list,
+  the menu or this help closes it.
 
 **Files**
   F3  View        F4  Edit         Shift+F4  Edit a new file   F5  Copy
-  F6  Rename or move   Ctrl+F6  Rename the file under the cursor
+  F6  Rename or move   F8  Delete (permanently, there is no trash)
+  Ctrl+F5, Ctrl+F6, Ctrl+F8  Copy, rename, delete only the file under the
+  cursor, even if others are selected
   Ctrl+M  Rename many files at once
-  F7  Make directory   F8  Delete (permanently, there is no trash)
+  F7  Make directory   F12  Synchronize the directories of the two panels
   Ctrl+A  Attributes: permissions (on Windows read-only, hidden, system and
   archive) and modification time. [?] differs on the files, and stays so.
   Enter on a file runs it if it is executable, or the command of its
@@ -115,11 +128,11 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   "This computer" in the drive list offers a small program for Windows and
   Linux. While it runs, every drive of this computer is in the list, with
   paths starting with pc:/. The first time, type the code it shows. It sits
-  next to the clock: click its icon for its messages, right click to exit.
+  in the system tray: click its icon for its messages, right click to exit.
   Commands typed in its directories run on this computer (on Windows in cmd),
   and Enter opens a file with its own program, once you allow it: right click
   the icon, "Allow commands from the Commander". It is off by default, no page
-  can turn it on, and the window of the program lists every command.
+  can turn it on (Windows may hide the icon behind the ^ arrow), and the window of the program lists every command.
 
 **Archives** (zip, 7z, rar, iso, tar, gz, bz2, xz, zst, on the server and through the helper)
   Enter opens an archive like a directory; Ctrl+PgUp leaves it. Ctrl+PgDn also
@@ -141,8 +154,12 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   user). Plain FTP sends it unencrypted; choose FTPS or SFTP if you can.
 
 **Other**
-  F1 Help   F2 User menu   F9 Menu   F10 Quit   Alt+F5 Memory   Alt+F7 Find file
-  Shift+F9 Save the setup on the server. Ctrl+Q on a directory counts its
+  F1 Help   F2 User menu   F9 Menu   F10 Quit   F11 Full screen
+    Alt+F5 Memory   Alt+F7 Find file
+  The setup is saved by itself in the browser and on the server, where a new
+  browser finds it. With Options / auto save setUp off, only Shift+F9 saves it.
+  Options / read-only serveR: nothing can be changed on the server, and no
+  command runs there. It is for everyone who uses this Commander. Ctrl+Q on a directory counts its
   files and size, on an image it shows the picture,
   on a PDF the first page.
 
@@ -239,6 +256,11 @@ export class Help {
     const y = Math.floor((screen.rows - height) / 2);
     this.#height = height - 4;
     this.#top = clamp(this.#top, 0, Math.max(0, this.#text.length - this.#height));
+    closeOutside(screen, x, y, width, height);
+    screen.zone(x, y, width, height, (mouse) => {
+      if (mouse.kind === "wheel") this.#top = clamp(this.#top + mouse.wheel, 0, Math.max(0, this.#text.length - this.#height));
+      return "";
+    });
     screen.attr(WINDOW);
     screen.fill(x, y, width, height, " ");
     screen.printAt(x + 1, y, `╔${"═".repeat(width - 4)}╗`);
@@ -250,7 +272,7 @@ export class Help {
     for (let row = 1; row <= height; row++) screen.shadow(x + width, y + row, 2);
     screen.shadow(x + 2, y + height, width);
     screen.attr(TITLE);
-    printCentered(screen, x + width / 2, y, " Help ");
+    printCentered(screen, x + width / 2, y, ` Help: ${NAME} ${VERSION} `);
     this.#text.slice(this.#top, this.#top + this.#height).forEach((line, i) => {
       const at = line.indexOf(SOURCE_URL);
       if (at >= 0) this.#placeLink(SOURCE_URL, x + 3 + at, y + 2 + i, SOURCE_URL.length);

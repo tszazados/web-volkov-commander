@@ -185,6 +185,10 @@ export class RenameWindow {
     this.#height = this.#previewHeight();
     this.#top = Math.max(0, Math.min(this.#top, this.rows.length - this.#height));
     const old = Math.floor((width - 3) / 2);
+    screen.zone(x, y, width, this.#height, (mouse) => {
+      if (mouse.kind === "wheel") this.#top += mouse.wheel; // a határai közé a rajzolás igazítja
+      return "";
+    });
     this.rows.slice(this.#top, this.#top + this.#height).forEach((row, i) => {
       const note = row.note ? ` ${row.note}` : "";
       const rest = width - old - 3;

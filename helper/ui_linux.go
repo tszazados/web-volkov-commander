@@ -28,6 +28,8 @@ func startProblem(text string) {
 
 func alreadyRunning() bool { return false }
 
+func replaceOlder() bool { return false }
+
 func notifier(bus *dbus.Conn) func(title, text string) {
 	return func(title, text string) {
 		service := bus.Object("org.freedesktop.Notifications", "/org/freedesktop/Notifications")
@@ -89,7 +91,7 @@ func runUI() {
 				}
 			}
 		}()
-		welcome(besideClock)
+		welcome(inTray)
 	}, quit)
 }
 

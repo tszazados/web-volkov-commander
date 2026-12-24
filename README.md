@@ -71,7 +71,7 @@ it contains no code from it.
 - **This computer**: a small helper program for Windows and Linux (`helper/`) puts every drive of the
   computer running the browser into the drive chooser, with paths starting with `pc:/`. It listens only on
   127.0.0.1, and a page gets access only after you type the code the helper shows in a notification.
-  It has no window in the way: only an icon next to the clock (click: its messages; right click: automatic
+  It has no window in the way: only an icon in the system tray (click: its messages; right click: automatic
   start, exit). When the server has a newer version than the running one, the Commander offers it.
   On Linux the icon needs a desktop with a tray (KDE, or GNOME with the AppIndicator extension); without
   one it runs in the terminal.

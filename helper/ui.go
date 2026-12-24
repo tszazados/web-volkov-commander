@@ -101,7 +101,7 @@ func toggleAutostart() bool {
 	return autostartEnabled()
 }
 
-const besideClock = "It stays next to the clock while you use the Commander."
+const inTray = "It stays in the system tray while you use the Commander."
 
 func quit() {
 	networkLock.Lock()

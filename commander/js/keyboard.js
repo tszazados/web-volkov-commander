@@ -1,5 +1,6 @@
 // @ts-check
-import { COMMANDS, CONTEXTS, keyText } from "./keys.js";
+import { closeOutside, hintZones, listZone } from "./mouse.js";
+import { COMMANDS, CONTEXTS, defaultKey, keyText } from "./keys.js";
 import { clamp, printCentered, shorten } from "./text.js";
 /**
  * Options / Keyboard: a billentyűk átállítása. Enter után a következő leütés lesz a parancs új billentyűje.
@@ -86,8 +87,10 @@ export class KeyboardWindow {
   /** Az eredeti billentyű vissza. */
   async #restore() {
     const { command } = ROWS[this.#current];
-    if (command?.id.startsWith("#")) this.#assign("");
-    else if (command) await this.take(command.id);
+    if (!command) return;
+    const key = defaultKey(command.id);
+    if (key) await this.take(key);
+    else this.#assign("");
   }
 
   async #restoreAll() {
@@ -135,6 +138,11 @@ export class KeyboardWindow {
     screen.shadow(x + 2, y + height, width);
     printCentered(screen, x + width / 2, y, " Keyboard ");
 
+    closeOutside(screen, x, y, width, height);
+    listZone(screen, x + 4, y + 1, inner, this.#height, {
+      top: this.#top, count: ROWS.length, current: this.#current,
+      set: (index) => { if (!this.waiting) this.#move(index, index < this.#current ? -1 : 1); },
+    });
     ROWS.slice(this.#top, this.#top + this.#height).forEach(({ context, command }, i) => {
       const rowY = y + 1 + i;
       if (!command) {
@@ -157,5 +165,7 @@ export class KeyboardWindow {
     screen.printAt(x + 4, y + height - 3, shorten(first, inner).padEnd(inner));
     screen.attr(NORMAL);
     screen.printAt(x + 4, y + height - 2, second.padEnd(inner));
+    hintZones(screen, x + 4, y + height - 3, first);
+    hintZones(screen, x + 4, y + height - 2, second);
   }
 }

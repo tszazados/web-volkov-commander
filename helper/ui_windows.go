@@ -52,6 +52,8 @@ var (
 	setForegroundWindow   = user32.NewProc("SetForegroundWindow")
 	findWindow            = user32.NewProc("FindWindowW")
 	getWindowThread       = user32.NewProc("GetWindowThreadProcessId")
+	setWindowPos          = user32.NewProc("SetWindowPos")
+	getWindowLong         = user32.NewProc("GetWindowLongW")
 	allowSetForeground    = user32.NewProc("AllowSetForegroundWindow")
 	loadImage             = user32.NewProc("LoadImageW")
 	loadCursor            = user32.NewProc("LoadCursorW")
@@ -172,6 +174,19 @@ func alreadyRunning() bool {
 	return true
 }
 
+// replaceOlder: ha egy régebbi verzió fut, bezárja, hogy az újonnan elindított vehesse át a helyét.
+func replaceOlder() bool {
+	if !olderVersion(runningVersion(), version) {
+		return false
+	}
+	window, _, _ := findWindow.Call(pointer(wide(windowClass)), 0)
+	if window == 0 {
+		return false
+	}
+	postMessage.Call(window, wmDestroy, 0, 0) // a menü Exitje is ezt váltja ki: elköszön, és leveszi az ikonját
+	return true
+}
+
 func runUI() {
 	runtime.LockOSThread() // az ablak üzenetei ahhoz a szálhoz jönnek, amelyik létrehozta
 	instance, _, _ := getModuleHandle.Call(0)
@@ -214,7 +229,7 @@ func runUI() {
 		ui.lock.Unlock()
 		postMessage.Call(window, wmRefresh, 0, 0)
 	})
-	welcome(besideClock)
+	welcome(inTray)
 
 	var next message
 	for {

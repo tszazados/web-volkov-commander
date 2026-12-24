@@ -798,7 +798,7 @@ func (f ftpFiles) OpenFile(name string, flags int, _ os.FileMode) (fileHandle, e
 		return file, nil
 	case flags&os.O_APPEND != 0:
 		return file, file.start("APPE ", 0)
-	case flags&os.O_EXCL != 0:
+	case flags&(os.O_EXCL|os.O_TRUNC) != 0:
 		return file, file.start("STOR ", 0)
 	case flags&os.O_CREATE == 0: // csak azt nézik, írható-e
 		info, err := f.Lstat(name)

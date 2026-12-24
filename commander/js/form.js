@@ -1,4 +1,5 @@
 // @ts-check
+import { isClick } from "./screen.js";
 import { clamp, printCentered, shorten } from "./text.js";
 /**
  * Több mezős párbeszédablak a VC beállítóablakainak mintájára (Configuration, Find File, Attributes):
@@ -179,6 +180,18 @@ export class Form {
     for (const char of text) if (this.#current?.type === "input") this.key(char);
   }
 
+  /** @param {Exclude<Field, Label | View>} field @param {number} at a mezőn belüli hely @returns {string} a lenyomandó billentyű */
+  #click(field, at) {
+    const same = field === this.#current;
+    this.#focus = this.#focusable.findIndex((candidate) => candidate.field === field);
+    if (field.type === "button") return "Enter";
+    if (field.type !== "input") return " ";
+    if (!same) this.#offset = 0;
+    this.#caret = Math.min([...field.value].length, this.#offset + at);
+    this.#typed = true;
+    return "";
+  }
+
   /** @param {Field} field */
   #width(field) {
     switch (field.type) {
@@ -231,6 +244,10 @@ export class Form {
         ? x + 5 + Math.floor((longest - rowWidth(fields)) / 2) : x + 5;
       for (const field of fields) {
         const focused = field === this.#current;
+        if (field.type !== "label" && field.type !== "view") {
+          const start = column;
+          screen.zone(column, rowY, this.#width(field), 1, (mouse) => (isClick(mouse) ? this.#click(field, mouse.x - start) : ""));
+        }
         switch (field.type) {
           case "label":
             screen.attr(field.bright ? bright : normal);

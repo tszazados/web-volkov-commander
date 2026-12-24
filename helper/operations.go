@@ -437,7 +437,18 @@ func copyItem(source filesystem, from string, fs filesystem, to, mode string, re
 			return err
 		}
 	} else {
-		if err := copyContents(source, from, fs, temporary, false, report); err != nil {
+		err := copyContents(source, from, fs, temporary, os.O_CREATE|os.O_EXCL, report)
+		if err != nil && exists && onlyInPlace(fs, to, err) {
+			if sameFile(source, from, fs, to) {
+				return fail("You can't copy a file to itself")
+			}
+			if err := copyContents(source, from, fs, to, os.O_TRUNC, report); err != nil {
+				return err
+			}
+			_ = fs.Chtimes(to, info.ModTime())
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 		_ = fs.Chmod(temporary, info.Mode().Perm())
@@ -451,32 +462,55 @@ func appendFile(source filesystem, from string, fs filesystem, to string, report
 	if err != nil {
 		return err
 	}
-	if source == fs {
-		real, sourceError := fs.RealPath(from)
-		target, targetError := fs.RealPath(to)
-		same := sourceError == nil && targetError == nil && fs.samePath(real, target)
-		if input, err := fs.Stat(from); same || (err == nil && os.SameFile(input, info)) {
-			return fail("You can't append a file to itself")
-		}
+	if sameFile(source, from, fs, to) {
+		return fail("You can't append a file to itself")
 	}
-	if err := copyContents(source, from, fs, to, true, report); err != nil {
+	if err := copyContents(source, from, fs, to, os.O_APPEND, report); err != nil {
 		_ = fs.Truncate(to, info.Size())
 		return err
 	}
 	return nil
 }
 
-func copyContents(source filesystem, from string, fs filesystem, to string, appendTo bool, report func(int64) error) error {
+// sameFile: a két név ugyanaz a fájl-e.
+func sameFile(source filesystem, from string, fs filesystem, to string) bool {
+	if source != fs {
+		return false
+	}
+	real, sourceError := fs.RealPath(from)
+	target, targetError := fs.RealPath(to)
+	if sourceError == nil && targetError == nil && fs.samePath(real, target) {
+		return true
+	}
+	input, sourceError := fs.Stat(from)
+	output, targetError := fs.Stat(to)
+	return sourceError == nil && targetError == nil && os.SameFile(input, output)
+}
+
+// onlyInPlace: a mappába nem lehet új (átmeneti) fájlt tenni, de a meglévő fájl írható.
+func onlyInPlace(fs filesystem, path string, problem error) bool {
+	if !errors.Is(problem, os.ErrPermission) {
+		return false
+	}
+	if info, err := fs.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	file, err := fs.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return false
+	}
+	file.Close()
+	return true
+}
+
+// copyContents: a mode új fájlt kér (O_CREATE|O_EXCL), a meglévő folytatását (O_APPEND) vagy felülírását (O_TRUNC).
+func copyContents(source filesystem, from string, fs filesystem, to string, mode int, report func(int64) error) error {
 	input, _, err := openFile(source, from)
 	if err != nil {
 		return err
 	}
 	defer input.Close()
-	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
-	if appendTo {
-		flags = os.O_WRONLY | os.O_APPEND
-	}
-	output, err := fs.OpenFile(to, flags, 0o600) // amíg nem kapja meg a végleges jogait, más ne olvashassa
+	output, err := fs.OpenFile(to, os.O_WRONLY|mode, 0o600) // amíg nem kapja meg a végleges jogait, más ne olvashassa
 	if err != nil {
 		return err
 	}

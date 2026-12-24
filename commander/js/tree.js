@@ -1,4 +1,6 @@
 // @ts-check
+import { closeOutside } from "./mouse.js";
+import { isClick } from "./screen.js";
 import { driveRoot, joinPath, listDirectory, isHidden } from "./files.js";
 import { splitDrive } from "./paths.js";
 import { clamp, printCentered, shorten } from "./text.js";
@@ -110,6 +112,23 @@ export class DirTree {
    */
   draw(screen, x, y, width, height, colors, active) {
     this.#height = height;
+    screen.zone(x, y, width, height, (mouse) => {
+      if (mouse.kind === "wheel") {
+        this.#current = clamp(this.#current + mouse.wheel, 0, this.#visible.length - 1);
+        return;
+      }
+      if (!isClick(mouse)) return;
+      const index = this.#top + mouse.y - y;
+      const item = this.#visible[index];
+      if (!item) return "";
+      this.#current = index;
+      this.search = "";
+      if (mouse.double) return "Enter";
+      // Az ágra kattintva kinyílik vagy becsukódik.
+      let depth = 0;
+      for (let up = item.parent; up; up = up.parent) depth++;
+      if (item.parent && mouse.x < x + 3 * depth) return item.open && item.children?.length ? "ArrowLeft" : "ArrowRight";
+    });
     if (this.#current < this.#top) this.#top = this.#current;
     if (this.#current >= this.#top + height) this.#top = this.#current - height + 1;
     for (let i = 0; i < height; i++) {
@@ -172,6 +191,7 @@ export class TreeDialog {
     for (let row = 1; row <= height; row++) screen.shadow(x + width, y + row, 2);
     screen.shadow(x + 2, y + height, width);
     printCentered(screen, x + width / 2, y + 1, " Choose Directory ");
+    closeOutside(screen, x, y, width, height);
     this.tree.draw(screen, x + 4, y + 2, width - 8, height - 6, { normal: 0x70, cursor: 0x30 }, true);
     screen.attr(0x70);
     screen.printAt(x + 4, y + height - 3, "Speed search: ");

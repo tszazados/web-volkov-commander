@@ -58,3 +58,23 @@ test("ami nem lehet", () => {
   assert.equal(keyText("Ctrl++"), "Ctrl++");
   assert.equal(keyText("Alt+PageUp", "-"), "Alt-PgUp");
 });
+
+test("az F11 és az F12 alapból új parancsoké, de elvehetők", () => {
+  const keys = new KeyMap();
+  assert.equal(keys.lookup("panel", "F12"), "#sync");
+  assert.equal(keys.isCustom("panel", "F12"), false);
+  assert.equal(keys.assign("panel", "F5", "F12"), "");
+  assert.equal(keys.lookup("panel", "F12"), "F5");
+  assert.equal(keys.keyOf("panel", "#sync"), "");
+  assert.equal(keys.assign("panel", "#sync", "F12"), "");
+  assert.equal(keys.isChanged("panel", "#sync"), false);
+  keys.reset();
+  assert.equal(keys.assign("panel", "#sync", ""), "");
+  assert.equal(keys.lookup("panel", "F12"), "");
+});
+
+test("a verziószám mindenhol ugyanaz", async () => {
+  const { VERSION } = await import("../commander/js/version.js");
+  const { readFileSync } = await import("node:fs");
+  assert.ok(readFileSync(new URL("../helper/winres/winres.json", import.meta.url), "utf8").includes(`"FileVersion": "${VERSION}"`));
+});

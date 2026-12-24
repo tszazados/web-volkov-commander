@@ -220,6 +220,15 @@ function copyItem(string $from, string $to, string $mode, Closure $report): void
         return;
     }
 
+    if (!is_link($from) && !is_link($to) && is_file($to) && onlyInPlace($to)) {
+        if (sameFile($from, $to)) {
+            throw new ApiError("You can't copy a file to itself");
+        }
+        copyContents($from, $to, 'r+', $report);
+        @touch($to, (int) filemtime($from));
+        return;
+    }
+
     // Átmeneti néven készül, így megszakadáskor a régi fájl ép marad, és félkész sem keletkezik.
     $temporary = dirname($to) . '/.commander-' . bin2hex(random_bytes(6));
     try {
@@ -257,7 +266,23 @@ function appendFile(string $from, string $to, Closure $report): void
     }
 }
 
-/** @param 'x'|'c' $mode új fájl, vagy a meglévő folytatása @param Closure(int): void $report */
+/** A mappába nem lehet új (átmeneti) fájlt tenni, de a meglévő fájl írható: csak helyben írható felül. */
+function onlyInPlace(string $path): bool
+{
+    clearstatcache();
+
+    return is_file($path) && is_writable($path) && !is_writable(dirname($path));
+}
+
+/** A két név ugyanaz a fájl-e. */
+function sameFile(string $a, string $b): bool
+{
+    [$first, $second] = [@stat($a), @stat($b)];
+
+    return $first && $second && $first['dev'] === $second['dev'] && $first['ino'] === $second['ino'];
+}
+
+/** @param 'x'|'c'|'r+' $mode új fájl, a meglévő folytatása, vagy a felülírása @param Closure(int): void $report */
 function copyContents(string $from, string $to, string $mode, Closure $report): void
 {
     if (!is_file($from)) {
@@ -272,6 +297,9 @@ function copyContents(string $from, string $to, string $mode, Closure $report): 
     umask($mask);
     if (!$out) {
         throw new ApiError(lastError());
+    }
+    if ($mode === 'r+') {
+        ftruncate($out, 0);
     }
     fseek($out, 0, SEEK_END);
     $start = (int) ftell($out);
@@ -303,7 +331,7 @@ function moveItem(string $from, string $to, string $mode, Closure $report): void
     }
     $isDir = is_dir($from) && !is_link($from);
     $exists = is_link($to) || file_exists($to);
-    if (($isDir && $exists) || $mode === 'append' || !sameFilesystem($from, $to)) {
+    if (($isDir && $exists) || $mode === 'append' || !sameFilesystem($from, $to) || ($exists && $mode === 'overwrite' && onlyInPlace($to))) {
         copyItem($from, $to, $mode, $report);
         if (!$isDir) {
             deleteItem($from);

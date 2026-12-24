@@ -27,6 +27,7 @@ declare(strict_types=1);
  *   action=save path time size force    mentés; a tartalom a kérés törzse
  *   action=attributes path data set clear time   jogok és idő
  *   action=memory, action=setup         memóriaadatok, a saját fájlok helye
+ *   action=readonly on                  a szerver csak olvasható legyen-e
  *   action=stat path                    egy útvonal állapota (a helyi mappákkal való átvitelhez)
  *   action=download path                egy egész fájl nyersen
  *   action=upload path token offset mode last time   egy darab a feltöltésből; a tartalom a kérés törzse
@@ -321,6 +322,7 @@ checkOrigin();
 try {
     $mode = param('mode') ?: 'ask';
     $modeOf = fn(int $index) => $index === 0 && param('first') ? param('first') : $mode;
+    checkReadOnly(param('action'));
     $archive = archiveRequest(param('action'));
     $result = match ($archive ? 'archive' : param('action')) {
         'archive' => runArchiveRequest($archive),
@@ -346,6 +348,7 @@ try {
         'attributes' => setAttributes(param('path'), listParam(), (int) param('set'), (int) param('clear'), param('time')),
         'memory' => memoryInfo(),
         'setup' => setup(),
+        'readonly' => setReadOnly(param('on') === '1'),
         'stat' => statPath(param('path')),
         'download' => downloadFile(param('path')),
         'upload' => uploadPart(param('path'), param('token'), (int) param('offset'), param('mode'), param('last') === '1',

@@ -1,5 +1,5 @@
 // @ts-check
-import { Screen } from "./screen.js";
+import { isClick, Screen } from "./screen.js";
 import { Panel } from "./panel.js";
 import { Menu } from "./menu.js";
 import { Dialog } from "./dialog.js";
@@ -13,15 +13,17 @@ import { DirTree, TreeDialog } from "./tree.js";
 import { FindWindow } from "./finder.js";
 import { Saver, drawClock } from "./saver.js";
 import { copyOrMove, deleteItems, makeDirectory, packFiles, renameSteps, syncFiles, transferInto } from "./operations.js";
-import { call, loadFile, loadImage, saveFile, stream } from "./api.js";
+import { call, loadFile, loadImage, saveFile, server, stream } from "./api.js";
 import { canShareFiles, copiedAs, copiedFiles, copiedId, forgetCopied, onThisComputer, pastedFiles, pathList, rememberFiles, shareFiles, shareFolder } from "./clipboard.js";
 import { groupDigits, humanSize, shorten } from "./text.js";
 import { ARCHIVE, HIDDEN, READONLY, SYSTEM, TEMP, archiveOf, baseName, canCreateArchive, dirName, folderOf, isWindows, nativePath, quote, isArchive, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, listDirectory, maybeInArchive, loadDrives, loadInfo, makeItem, maskToRegExp, networkName, opensOnEnter, prefixOf, resolvePath } from "./files.js";
+import { ownerOf, shownPath } from "./paths.js";
 import { DROP_DRIVE, addLocalDrive, hooks as localHooks, localDrives, removeLocalDrive, setDropped } from "./local.js";
 import { CodeWindow, boxReachable, forgetPhone, offerPhone, offerWaiting, pausePhone, phoneState } from "./phone.js";
 import { PLAIN, follow, isTemporary, planSteps, reversed, sourceOf } from "./rename.js";
 import { RenameWindow } from "./renamer.js";
 import { COMMANDS, KeyMap, keyText } from "./keys.js";
+import { NAME } from "./version.js";
 import { KeyboardWindow } from "./keyboard.js";
 import { decide, pairUp, plan } from "./sync.js";
 import { SyncWindow } from "./syncer.js";
@@ -151,7 +153,11 @@ let configDir = "";
 /** A Ctrl+O előtt látszott-e a másik panel is. */
 let otherWasVisible = true;
 let treeTimer = 0;
+let setupTimer = 0;
+const SETUP_SAVE_MS = 3000;
 const sizeRequests = new WeakMap();
+/** Amelyik mappát épp számoljuk. */
+const measuring = new Set();
 
 const activePanel = () => panels[state.active];
 const otherPanel = (panel = activePanel()) => panels[0] === panel ? panels[1] : panels[0];
@@ -171,6 +177,8 @@ function ask(options) {
 
 /** @param {string[]} text */
 const showError = (...text) => ask({ title: " Error ", text: text.map((line) => shorten(line, 70)), buttons: [" Ok "], error: true });
+
+const showReadOnly = () => showError("The server is read-only.", 'It can be turned off in the menu: Options, "read-only server".');
 
 /** @param {unknown} error */
 const messageOf = (error) => /** @type {Error} */ (error).message;
@@ -969,7 +977,7 @@ async function downloadHelper(title) {
   link.click();
   await ask({
     title, buttons: ["Started"],
-    text: download.file.endsWith(".exe") ? ["Start the downloaded program.", "It stays next to the clock, as an icon."] : ["Unpack the download, and run ./start.sh in a terminal.", "It stays in the tray, or in the terminal if there is no tray."],
+    text: download.file.endsWith(".exe") ? ["Start the downloaded program.", "It stays in the system tray, as an icon."] : ["Unpack the download, and run ./start.sh in a terminal.", "It stays in the tray, or in the terminal if there is no tray."],
   });
   return true;
 }
@@ -1020,7 +1028,7 @@ async function connectHelper() {
   try {
     await startPairing();
     for (;;) {
-      const answer = await ask({ title, text: ["Type the code from the helper program's notification.", "Missed it? Click the program's icon next to the clock."], input: { value: "", width: 12 }, buttons: ["Connect", "Cancel"] });
+      const answer = await ask({ title, text: ["Type the code from the helper program's notification.", "Missed it? Click the program's icon in the system tray."], input: { value: "", width: 12 }, buttons: ["Connect", "Cancel"] });
       if (!answer || answer.button === 1) return false;
       try {
         await confirmPairing(answer.value);
@@ -1085,11 +1093,13 @@ function followTree(panel) {
 // ------------------------------------------------------------------ Fájlműveletek
 
 /** Az aktív fájlpanel és a művelet tételei. */
-function operation() {
+function operation(one = false) {
   const panel = activePanel();
-  const items = panel.visible && panel.kind === "files" ? panel.operands : [];
+  const operands = panel.visible && panel.kind === "files" ? panel.operands : [];
+  const current = panel.currentItem;
+  const items = !one ? operands : operands.length && current && current.fullName !== ".." ? [current] : [];
   const names = new Set(items.map((item) => item.fullName));
-  return { panel, items, names, marks: items.some((item) => item.selected) ? names : new Set() };
+  return { panel, items, names, marks: new Set(operands.filter((item) => item.selected).map((item) => item.fullName)) };
 }
 
 /**
@@ -1114,12 +1124,12 @@ function survivor(panel, names) {
   return (panel.items.slice(panel.current).find(stays) ?? panel.items.slice(0, panel.current).findLast(stays))?.fullName;
 }
 
-async function copy() {
-  const { panel, items, marks } = operation();
+async function copy(one = false) {
+  const { panel, items, marks } = operation(one);
   if (!items.length) return;
   if (otherPanel(panel).path === TEMP && panel.path !== TEMP) return collect(panel, items);
   const result = await copyOrMove(ui, "copy", panel.path, items, realPath(otherPanel(panel)));
-  if (result) await refresh(panel, panel.currentItem?.fullName, result.done ? undefined : marks);
+  if (result) await refresh(panel, panel.currentItem?.fullName, result.done && !one ? undefined : marks);
 }
 
 /** Shift+F5: a fájlok egy tömörített fájlba, alapból a másik panel mappájába. */
@@ -1253,6 +1263,7 @@ async function move(rename = false) {
   if (!items.length) return;
   const other = otherPanel(panel);
   if (!rename && other.path === TEMP && panel.path !== TEMP) return collect(panel, items);
+  if (server.readOnly && items.some((item) => ownerOf(joinPath(panel.path, item.fullName)) === "server")) return void showReadOnly(); // a másolás után derülne ki
   const result = await copyOrMove(ui, "move", panel.path, items, rename ? items[0].fullName : realPath(other));
   if (!result) return;
 
@@ -1382,8 +1393,8 @@ async function editNames(names) {
   }
 }
 
-async function remove() {
-  const { panel, items, names, marks } = operation();
+async function remove(one = false) {
+  const { panel, items, names, marks } = operation(one);
   if (!items.length) return;
   if (panel.path === TEMP) {
     const answer = await ask({
@@ -1404,7 +1415,7 @@ async function remove() {
   const select = survivor(panel, names);
   const current = panel.currentItem;
   const result = await deleteItems(ui, panel.path, items);
-  if (result !== null) await refresh(panel, result ? select : current?.fullName, result ? undefined : marks);
+  if (result !== null) await refresh(panel, result ? select : current?.fullName, result && !one ? undefined : marks);
 }
 
 async function createDirectory() {
@@ -1486,6 +1497,38 @@ async function attributes() {
     await showError("Can't set attributes", messageOf(error));
   }
   await refresh(panel, panel.currentItem?.fullName, marks);
+}
+
+/** Szóköz: a kurzor alatti mappa mérete a "SUB-DIR" helyére, menet közben is nő. @param {Panel} panel @param {Item} item */
+async function measureItem(panel, item) {
+  const { path } = panel;
+  const full = joinPath(path, item.fullName);
+  if (measuring.has(full)) return;
+  measuring.add(full);
+  const controller = new AbortController();
+  const wasSized = item.sized ? item.size : -1;
+  const show = (/** @type {number} */ bytes) => {
+    panel.setSizes(new Map([[item.fullName, bytes]]));
+    screen.invalidate();
+  };
+  try {
+    show(0);
+    for await (const { bytes, sizes } of stream({ action: "sizes", data: JSON.stringify([full]) }, controller.signal)) {
+      if (panel.path !== path) controller.abort(); // elmentek innen
+      else if (sizes) show(sizes[0].bytes);
+      else if (bytes !== undefined) show(bytes);
+    }
+  } catch (error) {
+    if (panel.path !== path) return;
+    const now = panel.items.find(({ fullName }) => fullName === item.fullName);
+    if (now) {
+      now.sized = wasSized >= 0;
+      now.size = Math.max(0, wasSized);
+    }
+    showError("Can't count the directory's size", messageOf(error));
+  } finally {
+    measuring.delete(full);
+  }
 }
 
 /**
@@ -2109,6 +2152,13 @@ function drawImageView() {
   drawKeyBar(KEY_LABELS.image);
 }
 
+/** Egy ablak; amíg látszik, ami alatta van, nem kattintható. @param {{ draw: (screen: Screen) => void } | null} window */
+function drawModal(window) {
+  if (!window) return;
+  screen.zone(0, 0, screen.cols, screen.rows, () => "");
+  window.draw(screen);
+}
+
 // ------------------------------------------------------------------ PDF
 
 /** @type {Overlay} */
@@ -2521,6 +2571,7 @@ async function execute() {
     showError("Commands can't run inside an archive.", `Leave it (${keyFor("Ctrl+PageUp")}) to run them.`);
     return;
   }
+  if (server.readOnly && !isHelper(path)) return void showReadOnly();
   /** @type {Job} */
   const job = { pid: 0, stops: 0, visible: false, path };
   running = job;
@@ -2538,7 +2589,7 @@ async function execute() {
   terminal.cols = screen.cols;
   terminal.rows = screen.rows;
   terminal.reset();
-  terminal.write(`${path}>${command}\r\n`);
+  terminal.write(`${shownPath(path)}>${command}\r\n`);
   terminal.running = true;
   let cwd = "";
   try {
@@ -2574,7 +2625,7 @@ async function commandsHere() {
   await ask({
     title: " Commands on this computer ", buttons: [" Ok "],
     text: ["For safety, this page can't run programs on your computer", "until you allow it in the helper program itself:", "",
-      "right click its icon next to the clock, and choose", '"Allow commands from the Commander".', "",
+      "right click its icon in the system tray, and choose", '"Allow commands from the Commander".', ...(helper.os === "windows" ? ["(Windows may hide the icon behind the ^ arrow.)"] : []), "",
       ...(helper.os === "linux" ? ["If there is no icon, exit it, start it once with", '"-commands on", then start it again.'] : ["It can be turned off there at any time."])],
   });
   return false;
@@ -2722,6 +2773,7 @@ async function configuration() {
       [{ type: "check", name: "pathPrompt", text: "Path prompt", value: state.pathPrompt },
         { type: "check", name: "fullScreen", text: "Full screen", value: state.fullScreen },
         { type: "check", name: "autoMenus", text: "Auto menus", value: state.autoMenus }],
+      [{ type: "check", name: "autoSave", text: "aUto save setup", value: state.autoSave }],
       [{ type: "check", name: "viewImages", text: "View images and PDFs", value: state.viewImages }],
       [{ type: "label", text: "─" }],
       [{ type: "button", text: "[ Save ]", id: "save" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
@@ -2729,18 +2781,40 @@ async function configuration() {
   });
   if (!result || result.id === "cancel") return;
   const { values } = result;
-  for (const key of ["showHidden", "insertDown", "autoTree", "autoSizes", "keyBar", "miniStatus", "clock", "pathPrompt", "fullScreen", "autoMenus", "viewImages"]) {
+  for (const key of ["showHidden", "insertDown", "autoTree", "autoSizes", "keyBar", "miniStatus", "clock", "pathPrompt", "fullScreen", "autoMenus", "autoSave", "viewImages"]) {
     /** @type {Record<string, unknown>} */ (state)[key] = values[key] === true;
   }
   state.blank = Number(values.blank ?? state.blank);
   applySettings();
 }
 
-/** @param {"autoMenus" | "pathPrompt" | "keyBar" | "fullScreen" | "autoSizes" | "viewImages" | "miniStatus" | "clock" | "showHidden"} key */
+/** @param {"autoMenus" | "pathPrompt" | "keyBar" | "fullScreen" | "autoSizes" | "viewImages" | "miniStatus" | "autoSave" | "clock" | "showHidden"} key */
 const toggleSetting = (key) => () => {
   state[key] = !state[key];
   applySettings();
 };
+
+/** A böngésző teljes képernyője az alsó sorra kattintva vagy más billentyűről; az F11-et maga a böngésző kezeli. */
+async function browserFullScreen() {
+  try {
+    if (document.fullscreenElement) return void (await document.exitFullscreen());
+    if (matchMedia("(display-mode: fullscreen)").matches) return void showError("Press F11 to leave the full screen.");
+    await document.documentElement.requestFullscreen();
+    await /** @type {any} */ (navigator).keyboard?.lock?.(["Escape"]); // különben az Esc kilépne belőle
+  } catch (error) {
+    showError("The browser did not allow the full screen", messageOf(error));
+  }
+}
+
+/** Options / read-only server: a szerveren lévő kapcsoló, minden böngészőre érvényes. */
+async function toggleReadOnly() {
+  try {
+    server.readOnly = (await call({ action: "readonly", on: server.readOnly ? 0 : 1 })).readonly;
+  } catch (error) {
+    showError("Can't change it", messageOf(error));
+  }
+  screen.invalidate();
+}
 
 /** Options / Keyboard: a billentyűk átállítása. */
 async function keyboard() {
@@ -2773,7 +2847,7 @@ function applySettings() {
 /** Shift+F9: a beállítások a szerverre is, hogy másik böngészőben is meglegyenek. */
 async function saveSetup() {
   if (!configDir) return;
-  saveState();
+  saveState(true);
   try {
     await saveFile(`${configDir}/setup.json`, new TextEncoder().encode(localStorage.getItem(STORAGE_KEY) ?? "{}"), "", "", true);
   } catch (error) {
@@ -2783,12 +2857,12 @@ async function saveSetup() {
 
 /** F10. */
 async function quit() {
-  const answer = await ask({ title: " The Commander ", text: ["Do you want to quit the Commander?"], buttons: ["Yes", "No"] });
+  const answer = await ask({ title: ` ${NAME} `, text: ["Do you want to quit?"], buttons: ["Yes", "No"] });
   if (answer?.button !== 0) return;
   quitted = true;
   terminal.cols = screen.cols;
   terminal.rows = screen.rows;
-  terminal.write("\r\nThe Commander has finished. Press any key to start it again.\r\n");
+  terminal.write(`\r\n${NAME} has finished. Press any key to start it again.\r\n`);
 }
 
 /** @param {string} url @param {number} x @param {number} y @param {number} width */
@@ -2919,6 +2993,9 @@ function buildMenu() {
         { text: " cLock", checked: state.clock, action: toggleSetting("clock") },
         { text: " Memory allocation" },
         null,
+        { text: " read-only serveR", checked: server.readOnly, action: () => void toggleReadOnly() },
+        null,
+        { text: " auto save setUp", checked: state.autoSave, action: toggleSetting("autoSave") },
         { text: text(" Save setup", 20, "Shift+F9"), action: () => void saveSetup() },
       ],
     },
@@ -2949,15 +3026,16 @@ screen.onFrame = () => {
   }
   if (running?.visible) {
     terminal.draw(screen, screen.rows);
-    dialog?.draw(screen);
+    drawModal(dialog);
     screen.cursor(!dialog || dialog.hasCursor);
     return;
   }
   if (shownImage || shownPdf) {
+    screen.zone(0, 0, screen.cols, screen.rows, (mouse) => (mouse.kind === "wheel" && shownPdf ? (mouse.wheel > 0 ? "ArrowDown" : "ArrowUp") : ""));
     if (shownPdf) drawPdfView();
     else drawImageView();
-    overlay?.draw(screen);
-    dialog?.draw(screen);
+    if (overlay instanceof Form || overlay instanceof Help) drawModal(overlay);
+    drawModal(dialog);
     screen.cursor(dialog ? dialog.hasCursor : Boolean(overlay?.hasCursor));
     return;
   }
@@ -2965,8 +3043,8 @@ screen.onFrame = () => {
     editor.drawStatus(screen);
     editor.draw(screen, 0, 1, screen.cols, screen.rows - 2);
     drawKeyBar(dialog || overlay ? KEY_LABELS.modal : barLabels("editor", { plain: KEY_LABELS.edit, shift: KEY_LABELS.editShift }));
-    overlay?.draw(screen);
-    dialog?.draw(screen);
+    drawModal(overlay);
+    drawModal(dialog);
     screen.cursor(dialog ? dialog.hasCursor : overlay ? overlay.hasCursor : true);
     return;
   }
@@ -2975,29 +3053,41 @@ screen.onFrame = () => {
     viewer.draw(screen, 0, 1, screen.cols, screen.rows - 2);
     const labels = viewer.hex ? KEY_LABELS.hex : viewer.wrap ? KEY_LABELS.wrap : KEY_LABELS.unwrap;
     drawKeyBar(dialog || overlay ? KEY_LABELS.modal : barLabels("viewer", { plain: labels, shift: KEY_LABELS.viewShift }));
-    overlay?.draw(screen);
-    dialog?.draw(screen);
+    drawModal(overlay);
+    drawModal(dialog);
     screen.cursor(Boolean(dialog?.hasCursor));
     return;
   }
   terminal.draw(screen, promptY);
+  screen.zone(0, 0, screen.cols, promptY, (mouse) => {
+    if (mouse.kind === "wheel") terminal.scrollBy(-mouse.wheel, promptY);
+    return "";
+  });
   updateQuickView();
   panels.forEach((panel, i) => {
     if (!panel.visible) return;
+    screen.zone(i * width, 0, width, height, (mouse) => panelMouse(panel, mouse));
     panel.draw(screen, i * width, width, height, {
       active: i === state.active, miniStatus: state.miniStatus, other: panels[1 - i], quick,
     });
   });
 
-  commandLine.draw(screen, promptY, state.pathPrompt ? activePanel().path : "");
+  commandLine.draw(screen, promptY, state.pathPrompt ? shownPath(activePanel().path) : "");
   if (state.keyBar) drawKeyBar(dialog || overlay || progress || menu.active ? KEY_LABELS.modal : barLabels("panel", KEY_LABELS));
   if (speed) drawSpeedSearch(width, height);
   if (state.clock) drawClock(screen);
 
+  screen.zone(0, 0, screen.cols, 1, (mouse) => {
+    if (isClick(mouse) && panels.some((panel) => panel.visible)) {
+      speed = null;
+      menu.openAt(mouse.x, mouse.x < width ? 0 : 4);
+    }
+    return "";
+  });
   if (menu.active) menu.draw(screen);
-  progress?.draw(screen);
-  overlay?.draw(screen);
-  dialog?.draw(screen);
+  drawModal(progress);
+  drawModal(overlay);
+  drawModal(dialog);
   screen.cursor(dialog ? dialog.hasCursor : overlay ? overlay.hasCursor : speed ? true : !progress && !menu.active);
 };
 
@@ -3024,9 +3114,10 @@ function drawSpeedSearch(width, height) {
 function barLabels(context, sets) {
   const set = sets[modifier] ? modifier : "plain";
   const prefix = { plain: "", shift: "Shift+", ctrl: "Ctrl+", alt: "Alt+" }[set];
-  return Array.from({ length: 10 }, (_, i) => {
+  return Array.from({ length: 12 }, (_, i) => {
     const key = `${prefix}F${i + 1}`;
     const id = keys.lookup(context, key);
+    if (id === key && context === "panel" && !(key in actions)) return ""; // a VC-ben volt, itt nincs
     if (id === key) return sets[set]?.[i] ?? "";
     return COMMANDS[context].find((command) => command.id === id)?.short ?? "";
   });
@@ -3034,15 +3125,20 @@ function barLabels(context, sets) {
 
 /** @param {string[]} labels */
 function drawKeyBar(labels) {
-  const width = screen.cols / labels.length;
+  const count = screen.cols < 100 ? 10 : 12; // 80 oszlopban a tizenkettő felirata nem férne ki
   const y = screen.rows - 1;
-  labels.forEach((label, i) => {
+  if (!labels[10] && modifier === "plain" && keys.ownerOf("panel", "F11")?.id === "#browser") labels = Object.assign([...labels], { 10: "FulScr" });
+  Array.from({ length: count }, (_, i) => labels[i] ?? "").forEach((label, i) => {
+    const x = Math.floor((i * screen.cols) / count);
+    const width = Math.floor(((i + 1) * screen.cols) / count) - x;
     const number = String(i + 1);
-    const last = i === labels.length - 1;
+    const last = i === count - 1;
     screen.attr(0x07);
-    screen.printAt(i * width, y, number);
+    screen.printAt(x, y, number);
     screen.attr(0x30);
-    screen.printAt(i * width + number.length, y, label.padEnd(width - number.length - (last ? 0 : 1)));
+    screen.printAt(x + number.length, y, label.padEnd(width - number.length - (last ? 0 : 1)));
+    const prefix = { plain: "", shift: "Shift+", ctrl: "Ctrl+", alt: "Alt+" }[modifier];
+    screen.zone(x, y, width, 1, (mouse) => (isClick(mouse) ? `${prefix}F${i + 1}` : ""));
   });
 }
 
@@ -3083,6 +3179,9 @@ const sideways = (step) => () => {
 
 /** @type {Record<string, (() => void) | undefined>} */
 const actions = {
+  "Ctrl+F5": () => void copy(true),
+  "Ctrl+F8": () => void remove(true),
+  "#browser": () => void browserFullScreen(),
   "ArrowDown": panelOr((panel) => panel.move(1), () => commandLine.recall(1)),
   "ArrowUp": panelOr((panel) => panel.move(-1), () => commandLine.recall(-1)),
   "ArrowLeft": sideways(-1),
@@ -3221,7 +3320,7 @@ addEventListener("keydown", (event) => {
     return;
   }
   if (event.metaKey || ["Alt", "Control", "Shift", "Dead"].includes(event.key)) return;
-  const functionKey = /^F([1-9]|10)$/.test(event.key);
+  const functionKey = /^F([1-9]|1[0-2])$/.test(event.key);
   const altGraph = event.getModifierState("AltGraph");
   const typed = altGraph || !(event.ctrlKey || event.altKey);
   const gray = typed && /^Numpad(Add|Subtract|Multiply|Divide)$/.test(event.code);
@@ -3235,6 +3334,12 @@ addEventListener("keydown", (event) => {
   const context = editor ? "editor" : viewer ? "viewer" : "panel";
   const custom = keys.isCustom(context, pressed);
   if (event.ctrlKey && event.shiftKey && !editor && !custom) return;
+  if (context === "panel" ? keys.lookup("panel", pressed) === "#browser" : pressed === "F11" && !custom) {
+    if (event.isTrusted && pressed === "F11") return; // a böngésző sajátja jobb: abból az Esc nem lép ki
+    event.preventDefault();
+    void browserFullScreen();
+    return;
+  }
 
   const modal = dialog ?? overlay ?? progress ?? (menu.active ? menu : null);
   clipboardKey = pressed;
@@ -3343,6 +3448,12 @@ addEventListener("keydown", (event) => {
     else copyByKey(name);
     return;
   }
+  const under = panel.currentItem;
+  if (pressed === " " && filesPanel && !commandLine.text && under?.dir && under.fullName !== "..") {
+    event.preventDefault();
+    void measureItem(panel, under);
+    return;
+  }
   const action = actions[name];
   if (action || functionKey || !name) event.preventDefault(); // a még nem működő F-gombok se a böngészőt vezéreljék
   const insert = !action && typed && char;
@@ -3446,8 +3557,125 @@ addEventListener("beforeunload", (event) => {
   if (running || progress || editor?.modified) event.preventDefault();
 });
 addEventListener("keyup", updateModifier);
-addEventListener("mousemove", () => {
+
+// ------------------------------------------------------------------ Egér
+
+/** A pixelpontosan mozgó, áttetsző négyzet; a cellájának a hátterét a Screen színezi. */
+const pointer = document.createElement("div");
+pointer.id = "pointer";
+pointer.hidden = true;
+document.body.append(pointer);
+/** Ahol a gombot lenyomták: a felengedésig oda megy minden. @type {import("./screen.js").Zone | null} */
+let grabbed = null;
+let lastDown = { x: -1, y: -1 };
+let wheelRest = 0;
+/** Jobb gombbal húzva mind ilyen lesz. */
+let marking = true;
+
+/** @param {MouseEvent} event */
+function movePointer(event) {
+  const { width, height } = screen.cellBox(0, 0, 1, 1);
+  pointer.hidden = false;
+  Object.assign(pointer.style, { width: `${width}px`, height: `${height}px`, transform: `translate(${event.clientX - width / 2}px, ${event.clientY - height / 2}px)` });
+  screen.mouse(screen.cellAt(event.clientX, event.clientY));
+}
+
+/** A lenyomott billentyűvel egyenértékű; így az egér mindenhol ugyanazt teheti, amit a billentyűzet. @param {string} name */
+function press(name) {
+  const [, modifiers, key] = /** @type {RegExpExecArray} */ (/^((?:Ctrl\+|Alt\+|Shift\+)*)(.+)$/s.exec(name));
+  dispatchEvent(new KeyboardEvent("keydown", {
+    key, code: key, cancelable: true, ctrlKey: modifiers.includes("Ctrl"), altKey: modifiers.includes("Alt"), shiftKey: modifiers.includes("Shift"),
+  }));
+}
+
+/** @param {"down" | "drag" | "up" | "wheel"} kind @param {MouseEvent} event @param {number} [wheel] */
+function useMouse(kind, event, wheel = 0) {
+  if (running && !dialog && (kind !== "wheel" || running.visible)) return;
+  const { x, y } = screen.cellAt(event.clientX, event.clientY);
+  const double = kind === "down" && event.detail > 0 && event.detail % 2 === 0 && x === lastDown.x && y === lastDown.y;
+  if (kind === "down") lastDown = { x, y };
+  /** @type {import("./screen.js").Mouse} */
+  const mouse = { kind, x, y, double, wheel, shift: event.shiftKey, button: kind === "drag" ? (event.buttons & 2 ? 2 : 0) : event.button };
+  let key = /** @type {string | void} */ (undefined);
+  if (kind === "drag" || kind === "up") key = grabbed?.(mouse);
+  else {
+    for (const act of screen.zonesAt(x, y)) {
+      if (kind === "down") grabbed = act;
+      key = act(mouse);
+      if (key !== undefined) break;
+    }
+  }
+  if (key) press(key);
+  screen.invalidate();
+}
+
+/** @param {Panel} panel @param {import("./screen.js").Mouse} mouse */
+function panelMouse(panel, mouse) {
+  const { kind, x, y, button } = mouse;
+  if (kind === "wheel") {
+    if (panel.kind === "files") panel.scrollBy(mouse.wheel);
+    else if (panel.kind === "tree") followTree(panel);
+    return "";
+  }
+  if (kind === "up" || button === 1) return "";
+  if (kind === "down") {
+    speed = null;
+    state.active = panels.indexOf(panel);
+    if (panel.kind === "tree") followTree(panel);
+    if (panel.kind === "files" && !panel.brief && y === 1 && button === 0) setSort(panel, /** @type {const} */ (["name", "size", "time", "time"])[panel.columnAt(x)]);
+  }
+  const index = panel.indexAt(x, y);
+  if (index >= 0) {
+    if (button === 2) {
+      if (kind === "down") marking = !panel.items[index].selected;
+      panel.mark(index, marking);
+    }
+    panel.current = index;
+    if (mouse.double && button === 0) void enter();
+  }
+  saveState();
+  return "";
+}
+
+addEventListener("mousemove", (event) => {
   if (saver.activity()) screen.invalidate();
+  movePointer(event);
+  if (event.buttons && grabbed) useMouse("drag", event);
+});
+addEventListener("mousedown", (event) => {
+  if (event.target instanceof HTMLAnchorElement) return;
+  event.preventDefault();
+  window.focus();
+  movePointer(event);
+  if (saver.activity() || quitted) { // mint az ébresztő billentyű
+    if (quitted) {
+      quitted = false;
+      terminal.reset();
+    }
+    screen.invalidate();
+    return;
+  }
+  useMouse("down", event);
+});
+addEventListener("mouseup", (event) => {
+  if (grabbed) useMouse("up", event);
+  grabbed = null;
+});
+addEventListener("wheel", (event) => {
+  if (event.ctrlKey) return; // a böngésző nagyítása
+  event.preventDefault();
+  if (saver.activity() || quitted) return;
+  wheelRest += event.deltaMode ? event.deltaY : event.deltaY / 33;
+  const lines = Math.trunc(wheelRest);
+  wheelRest -= lines;
+  if (lines) useMouse("wheel", event, lines);
+}, { passive: false });
+addEventListener("contextmenu", (event) => {
+  if (!(event.target instanceof HTMLAnchorElement)) event.preventDefault();
+});
+document.documentElement.addEventListener("mouseleave", () => {
+  pointer.hidden = true;
+  screen.mouse(null);
 });
 addEventListener("blur", () => {
   modifier = "plain";
@@ -3483,6 +3711,7 @@ function loadState() {
     showHidden: saved.showHidden !== false,
     insertDown: saved.insertDown !== false,
     autoTree: saved.autoTree !== false,
+    autoSave: saved.autoSave !== false,
   };
   panels.forEach((panel, i) => {
     const from = saved.panels?.[i] ?? { path: saved.paths?.[i] };
@@ -3497,14 +3726,30 @@ function loadState() {
   return settings;
 }
 
-function saveState() {
+/** @param {boolean} [everything] kérésre akkor is, ha az automatikus mentés ki van kapcsolva */
+function saveState(everything = state.autoSave) {
   const saved = panels.map(({ path, brief, kind, visible, sort, filter }) => ({ path, brief, kind, visible, sort, filter }));
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, panels: saved, keys: keys.save() }));
+  let setup = { ...state, panels: saved, keys: keys.save() };
+  if (!everything) { // a külön elmentett dolgok (sablonok, billentyűk) és maga a kapcsoló ilyenkor is megmaradnak
+    const { presets, autoSave } = state;
+    setup = { ...JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}"), presets, autoSave, keys: setup.keys };
+  }
+  const text = JSON.stringify(setup);
+  if (text === localStorage.getItem(STORAGE_KEY)) return;
+  localStorage.setItem(STORAGE_KEY, text);
+  if (!state.autoSave || !configDir) return;
+  // A szerverre is, hogy egy új böngésző ezzel induljon; nem minden lépésnél, és ha nem megy, a böngészőben akkor is megvan.
+  clearTimeout(setupTimer);
+  setupTimer = setTimeout(() => {
+    saveFile(`${configDir}/setup.json`, new TextEncoder().encode(localStorage.getItem(STORAGE_KEY) ?? "{}"), "", "", true).catch(() => {});
+  }, SETUP_SAVE_MS);
 }
 
 // A saját fájlok helye; ha ebben a böngészőben még nincs beállítás, a szerverre mentettet használjuk.
 try {
-  configDir = (await call({ action: "setup" })).config;
+  const setup = await call({ action: "setup" });
+  configDir = setup.config;
+  server.readOnly = setup.readonly === true;
   if (!localStorage.getItem(STORAGE_KEY)) {
     const text = await readConfigFile("setup.json");
     if (text) {

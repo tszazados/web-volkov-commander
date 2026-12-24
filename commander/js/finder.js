@@ -1,5 +1,7 @@
 // @ts-check
 import { stream } from "./api.js";
+import { listZone } from "./mouse.js";
+import { isClick } from "./screen.js";
 import { clamp, humanSize, printCentered, shorten } from "./text.js";
 /**
  * Alt+F7: a Find File eredményablaka (VCFIND.INC), és az azonos fájlok keresőjéé. A keresés a szerveren fut,
@@ -133,6 +135,9 @@ export class FindWindow {
     this.#height = height - 7;
     if (this.#current < this.#top) this.#top = this.#current;
     if (this.#current >= this.#top + this.#height) this.#top = this.#current - this.#height + 1;
+    listZone(screen, x + 4, y + 2, inner, this.#height, {
+      top: this.#top, count: this.found.length, current: this.#current, set: (index) => { this.#current = index; }, double: "g",
+    });
     this.found.slice(this.#top, this.#top + this.#height).forEach((item, i) => {
       screen.attr(this.#top + i === this.#current ? CURSOR : (item.group ?? 0) % 2 ? BRIGHT : NORMAL);
       screen.printAt(x + 4, y + 2 + i, shorten(item.path + (item.dir ? "/" : ""), inner).padEnd(inner));
@@ -154,6 +159,11 @@ export class FindWindow {
     buttons.forEach((label, i) => {
       screen.attr(i === this.#button ? CURSOR : NORMAL);
       screen.printAt(buttonX, y + height - 3, label);
+      screen.zone(buttonX, y + height - 3, label.length, 1, (mouse) => {
+        if (!isClick(mouse)) return "";
+        this.#button = i;
+        return "Enter";
+      });
       buttonX += label.length + 3;
     });
   }

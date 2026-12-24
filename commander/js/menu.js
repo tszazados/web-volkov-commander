@@ -1,4 +1,5 @@
 // @ts-check
+import { isClick } from "./screen.js";
 /**
  * Az F9 legördülő menüje, a Volkov Commander kiosztásával (VCMENU.INC).
  * @typedef {import("./screen.js").Screen} Screen
@@ -21,6 +22,8 @@ export class Menu {
   /** A kiválasztott tétel, vagy -1, ha csak a felső sor aktív. */
   #item = -1;
   #build;
+  /** Az utoljára rajzolt lista helye. */
+  #box = { x: 0, width: 0 };
 
   /** @param {() => MenuColumn[]} build az aktuális állapotnak megfelelő menü */
   constructor(build) {
@@ -32,6 +35,41 @@ export class Menu {
     this.active = true;
     this.#column = column;
     this.#item = -1;
+  }
+
+  /** Az egérrel megnyitott menü: a cím alatti lista azonnal lenyílik. @param {number} x @param {number} column ha nem egy címre mutat */
+  openAt(x, column) {
+    this.open(column);
+    this.#titleAt(x);
+  }
+
+  /** @param {number} x @returns {boolean} van-e ott cím */
+  #titleAt(x) {
+    const columns = this.#build();
+    let from = 2;
+    for (const [i, { title, items }] of columns.entries()) {
+      if (x >= from && x < from + title.length + 4) {
+        if (this.#column !== i || this.#item < 0) this.#item = next(items, -1, 1);
+        this.#column = i;
+        return true;
+      }
+      from += title.length + 4;
+    }
+    return false;
+  }
+
+  /** @param {import("./screen.js").Mouse} mouse */
+  #mouse(mouse) {
+    const { kind, x, y } = mouse;
+    if (kind === "wheel") return this.#item >= 0 ? (mouse.wheel > 0 ? "ArrowDown" : "ArrowUp") : "";
+    if (kind === "down" && mouse.button !== 0) return "Escape";
+    if (y === 0) return this.#titleAt(x) || !isClick(mouse) ? "" : "Escape";
+    const items = this.#build()[this.#column].items;
+    const inside = this.#item >= 0 && x >= this.#box.x && x < this.#box.x + this.#box.width && y >= 1 && y <= items.length + 2;
+    if (!inside) return isClick(mouse) ? "Escape" : "";
+    if (!items[y - 2]?.action) return "";
+    this.#item = y - 2;
+    return kind === "up" ? "Enter" : ""; // felengedésre indul, addig odébb lehet húzni
   }
 
   /** @param {string} key */
@@ -94,6 +132,7 @@ export class Menu {
 
   /** @param {Screen} screen */
   draw(screen) {
+    screen.zone(0, 0, screen.cols, screen.rows, (mouse) => this.#mouse(mouse));
     const columns = this.#build();
     screen.attr(BAR);
     screen.fill(0, 0, screen.cols, 1, " ");
@@ -112,6 +151,7 @@ export class Menu {
   #drawBox(screen, x, items) {
     const inner = Math.max(...items.map((item) => item?.text.length ?? 0));
     const width = inner + 4;
+    this.#box = { x, width };
     screen.attr(BORDER);
     screen.printAt(x, 1, `┌${"─".repeat(width - 2)}┐`);
     items.forEach((item, i) => {

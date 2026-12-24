@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -113,6 +114,12 @@ func main() {
 
 	address := fmt.Sprintf("127.0.0.1:%d", port)
 	listener, err := net.Listen("tcp", address)
+	if err != nil && replaceOlder() {
+		for wait := 0; wait < 50 && err != nil; wait++ {
+			time.Sleep(100 * time.Millisecond)
+			listener, err = net.Listen("tcp", address)
+		}
+	}
 	if err != nil {
 		if alreadyRunning() {
 			return
@@ -177,6 +184,33 @@ func pairingOf(r *http.Request) *pairing {
 		}
 	}
 	return nil
+}
+
+// runningVersion: a kapunkon már futó segédprogram verziója, vagy "".
+func runningVersion() string {
+	client := http.Client{Timeout: 2 * time.Second}
+	response, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/hello", port))
+	if err != nil {
+		return ""
+	}
+	defer response.Body.Close()
+	var hello struct{ App, Version string }
+	if json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&hello) != nil || hello.App != "web-volkov-commander-helper" {
+		return ""
+	}
+	return hello.Version
+}
+
+// olderVersion: az a régebbi-e, mint a b ("0.9.0" < "0.12.0"). Ami nem ilyen szám, azt nem hasonlítja.
+func olderVersion(a, b string) bool {
+	var x, y [3]int
+	if n, _ := fmt.Sscanf(strings.TrimPrefix(a, "v"), "%d.%d.%d", &x[0], &x[1], &x[2]); n != 3 {
+		return false
+	}
+	if n, _ := fmt.Sscanf(strings.TrimPrefix(b, "v"), "%d.%d.%d", &y[0], &y[1], &y[2]); n != 3 {
+		return false
+	}
+	return slices.Compare(x[:], y[:]) < 0
 }
 
 // localHost: más névvel érkező kérés egy idegen domain trükkje lehet (DNS rebinding).

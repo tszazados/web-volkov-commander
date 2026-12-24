@@ -478,6 +478,14 @@ func upload(q request) (any, error) {
 		flags |= os.O_EXCL
 	}
 	file, err := fs.OpenFile(temporary, flags, 0o600)
+	direct := err != nil && onlyInPlace(fs, path, err) // ide nem fér átmeneti fájl, de a meglévő írható
+	if direct {
+		flags = os.O_WRONLY
+		if offset == 0 {
+			flags |= os.O_TRUNC
+		}
+		file, err = fs.OpenFile(path, flags, 0)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -495,6 +503,15 @@ func upload(q request) (any, error) {
 		}
 		return end + int64(len(data)), nil
 	}()
+	if direct {
+		if seconds := q.number("time"); err == nil && q.text("last") == "1" && seconds > 0 {
+			_ = fs.Chtimes(path, time.Unix(seconds, 0))
+		}
+		if err != nil {
+			return nil, err
+		}
+		return map[string]int64{"size": size}, nil
+	}
 	if err == nil && q.text("last") == "1" {
 		file.Close()
 		mode := os.FileMode(0o644)
@@ -777,9 +794,15 @@ func saveAction(q request) (any, error) {
 		return nil, fail("Directory not found")
 	}
 	temporary := fs.join(fs.dir(target), ".commander-"+randomHex(6))
-	if err := writeFile(fs, temporary, data); err != nil {
+	if err := writeFile(fs, temporary, data, os.O_CREATE|os.O_EXCL); err != nil {
 		_ = fs.Remove(temporary)
-		return nil, err
+		if !exists || !onlyInPlace(fs, target, err) {
+			return nil, err
+		}
+		if err := rewrite(fs, target, data); err != nil {
+			return nil, err
+		}
+		return savedState(fs, target)
 	}
 	mode := os.FileMode(0o644)
 	if exists {
@@ -791,16 +814,38 @@ func saveAction(q request) (any, error) {
 		_ = fs.Remove(temporary)
 		return nil, err
 	}
-	saved, err := fs.Stat(target)
+	return savedState(fs, target)
+}
+
+func savedState(fs filesystem, path string) (any, error) {
+	saved, err := fs.Stat(path)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]int64{"time": saved.ModTime().Unix(), "size": saved.Size()}, nil
 }
 
-// writeFile: új fájl, amit a végleges jogaiig más nem olvashat.
-func writeFile(fs filesystem, path string, data []byte) error {
-	file, err := fs.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+// rewrite: a meglévő fájl új tartalma helyben; ha nem sikerül végigírni, a régi kerül vissza.
+func rewrite(fs filesystem, path string, data []byte) error {
+	file, _, err := openFile(fs, path)
+	if err != nil {
+		return err
+	}
+	old, err := io.ReadAll(file)
+	file.Close()
+	if err != nil {
+		return err
+	}
+	if err := writeFile(fs, path, data, os.O_TRUNC); err != nil {
+		_ = writeFile(fs, path, old, os.O_TRUNC)
+		return err
+	}
+	return nil
+}
+
+// writeFile: új fájl (O_CREATE|O_EXCL), amit a végleges jogaiig más nem olvashat, vagy a meglévő felülírása (O_TRUNC).
+func writeFile(fs filesystem, path string, data []byte, mode int) error {
+	file, err := fs.OpenFile(path, os.O_WRONLY|mode, 0o600)
 	if err != nil {
 		return err
 	}

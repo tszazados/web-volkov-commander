@@ -246,6 +246,25 @@ export class Editor {
     return position;
   }
 
+  /** @param {import("./screen.js").Mouse} mouse @param {number} x @param {number} y a szöveg bal felső sarka @returns {string} */
+  #mouse(mouse, x, y) {
+    if (mouse.kind === "wheel") this.#goVertical(mouse.wheel, false);
+    if (mouse.button !== 0 || (mouse.kind !== "down" && mouse.kind !== "drag")) return "";
+    const row = Math.max(0, Math.min(this.lines.length - 1, this.#top + mouse.y - y));
+    this.#goal = -1;
+    this.#moveTo({ row, col: this.#indexAt(row, this.#left + mouse.x - x) }, mouse.kind === "drag" || mouse.shift);
+    if (mouse.kind === "down" && mouse.double) {
+      const { col } = this.#cursor;
+      const line = this.lines[row];
+      let [from, to] = [col, col];
+      while (from > 0 && isWord(line[from - 1])) from--;
+      while (to < line.length && isWord(line[to])) to++;
+      this.#moveTo({ row, col: from }, false);
+      this.#moveTo({ row, col: to }, true);
+    }
+    return "";
+  }
+
   /** @param {number} rows */
   #vertical(rows) {
     const goal = this.#goal >= 0 ? this.#goal : this.#visual(this.#cursor.row, this.#cursor.col);
@@ -460,6 +479,7 @@ export class Editor {
     this.#width = width;
     this.#height = height;
     this.#scroll();
+    screen.zone(x, y, width, height, (mouse) => this.#mouse(mouse, x, y));
     const selection = this.#selection;
     screen.attr(TEXT);
     screen.fill(x, y, width, height, " ");

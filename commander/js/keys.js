@@ -17,7 +17,7 @@ const list = (rows) => rows.map(([id, label, short = ""]) => ({ id, label, short
 export const COMMANDS = {
   panel: list([
     ["F1", "Help", "Help"], ["F2", "User menu", "Menu"], ["F3", "View", "View"], ["F4", "Edit", "Edit"], ["Shift+F4", "Edit a new file", "Edit"],
-    ["F5", "Copy", "Copy"], ["Shift+F5", "Pack files", "Pack"], ["F6", "Rename or move", "RenMov"], ["Ctrl+F6", "Rename the file under the cursor", "Rename"],
+    ["F5", "Copy", "Copy"], ["Shift+F5", "Pack files", "Pack"], ["F6", "Rename or move", "RenMov"], ["Ctrl+F5", "Copy the file under the cursor", "Copy"], ["Ctrl+F6", "Rename the file under the cursor", "Rename"], ["Ctrl+F8", "Delete the file under the cursor", "Delete"],
     ["Ctrl+m", "Multi-rename", "MulRen"], ["F7", "Make directory", "Mkdir"], ["F8", "Delete", "Delete"], ["Ctrl+a", "File attributes", "Attrib"],
     ["F9", "Menu", "PullDn"], ["F10", "Quit", "Quit"], ["Tab", "Other panel", "Other"],
     ["Ctrl+PageUp", "Parent directory", "Parent"], ["Ctrl+PageDown", "Open the archive or directory", "Open"],
@@ -33,11 +33,11 @@ export const COMMANDS = {
     ["Ctrl+Insert", "File names to the clipboard", "Names"], ["Shift+Insert", "Paste text into the command line", "PasTxt"],
     ["Ctrl+Enter", "File name into the command line", "InsNam"], ["Ctrl+e", "Previous command", "PrvCmd"], ["Ctrl+y", "Clear the command line", "Clear"],
     ["Ctrl+s", "Command line: left", "Left"], ["Ctrl+d", "Command line: right", "Right"], ["Shift+F1", "Drawing statistics", "Stats"],
-    ["#compare", "Compare directories", "Compar"], ["#sync", "Synchronize directories", "Sync"], ["#temp", "Temporary panel", "TmpPan"], ["#toTemp", "Add to the temporary panel", "AddTmp"], ["#duplicates", "Find duplicates", "Duplic"],
+    ["#browser", "Full screen", "FulScr"], ["#compare", "Compare directories", "Compar"], ["#sync", "Synchronize directories", "Sync"], ["#temp", "Temporary panel", "TmpPan"], ["#toTemp", "Add to the temporary panel", "AddTmp"], ["#duplicates", "Find duplicates", "Duplic"],
     ["#copies", "Select copies", "Copies"], ["#fullNames", "Full paths to the clipboard", "Paths"], ["#explorer", "Copy files for Explorer", "Explor"],
     ["#phone", "Phone clipboard", "Phone"], ["#menuFile", "Menu file edit", "MnuFil"], ["#extensions", "Extension file edit", "ExtFil"],
     ["#configuration", "Configuration", "Config"], ["#keys", "Keyboard", "Keys"], ["#keyBar", "Key bar on/off", "KeyBar"],
-    ["#fullScreen", "Full screen panels on/off", "FulScr"], ["#hidden", "Hidden files on/off", "Hidden"],
+    ["#fullScreen", "Full height panels on/off", "Height"], ["#hidden", "Hidden files on/off", "Hidden"],
   ]),
   viewer: list([
     ["F1", "Help", "Help"], ["F2", "Wrap on/off", "Wrap"], ["F3", "Quit", "Quit"], ["F10", "Quit (second key)", "Quit"], ["F4", "Hex on/off", "Hex"],
@@ -56,6 +56,12 @@ export const COMMANDS = {
     ["Ctrl+PageUp", "Beginning of the file (second key)"], ["Ctrl+PageDown", "End of the file (second key)"], ["Insert", "Insert or overwrite"],
   ]),
 };
+
+/** Alapbillentyűk, amelyek a VC-ben nem voltak. A böngésző az F11-et maga is érti, az azonosítójuk ezért nem a billentyű. @type {Record<string, string>} */
+const DEFAULTS = { "#browser": "F11", "#sync": "F12" };
+
+/** @param {string} id */
+export const defaultKey = (id) => DEFAULTS[id] ?? (id.startsWith("#") ? "" : id);
 
 /** Enélkül nem lehetne visszajutni a beállításokhoz. */
 const NEEDED = "F9";
@@ -153,7 +159,7 @@ export class KeyMap {
   /** Átállították-e erre a billentyűre valamelyik parancsot. @param {Context} context @param {string} key */
   isCustom(context, key) {
     const id = this.#commands[context].get(key);
-    return id !== undefined && id !== key;
+    return id !== undefined && defaultKey(id) !== key;
   }
 
   /**
@@ -163,7 +169,7 @@ export class KeyMap {
   lookup(context, key) {
     const id = this.#commands[context].get(key);
     if (id !== undefined) return id;
-    return COMMANDS[context].some((command) => command.id === key) ? "" : key;
+    return COMMANDS[context].some((command) => defaultKey(command.id) === key) ? "" : key;
   }
 
   /** Akié most ez a billentyű. @param {Context} context @param {string} key @returns {Command | undefined} */
@@ -207,6 +213,3 @@ export class KeyMap {
       COMMANDS[context].filter(({ id }) => this.isChanged(context, id)).map(({ id, label }) => ({ context, label, key: this.keyOf(context, id) })));
   }
 }
-
-/** @param {string} id */
-const defaultKey = (id) => (id.startsWith("#") ? "" : id);

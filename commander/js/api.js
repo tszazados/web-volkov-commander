@@ -18,6 +18,9 @@ import { driveRoot, isHelper, isLocal, ownerOf, resolvePath } from "./paths.js";
  * @property {boolean} [archives] a tömörített fájlokban is @property {boolean} [bulk] csak a fájlok, csomagokban
  */
 
+/** A szerver állapota; a readOnly az Options menüből kapcsolható, és a szerver maga is betartatja. */
+export const server = { readOnly: false };
+
 /** @param {Params} params */
 const encode = (params) => new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)]));
 

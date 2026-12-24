@@ -1,6 +1,7 @@
 // @ts-check
 import { maskToRegExp, sortItems, isHidden } from "./files.js";
-import { baseName } from "./paths.js";
+import { baseName, shownPath } from "./paths.js";
+import { NAME, VERSION } from "./version.js";
 import { clamp, groupDigits, humanSize, printCentered, shorten } from "./text.js";
 /**
  * @typedef {{ mode: "all" | "exec" | "custom", mask: string }} Filter
@@ -47,6 +48,7 @@ export class Panel {
   /** A legutóbb indított betöltés sorszáma; a régebbi válaszokat eldobjuk. */
   request = 0;
 
+  #starts = /** @type {number[]} */ ([]); // az oszlopok kezdete az utolsó rajzoláskor
   #rows = 1; // egy oszlop magassága az utolsó rajzoláskor
   #all = /** @type {Item[]} */ ([]); // a szűrés előtt
   #files = { count: 0, bytes: 0 };
@@ -112,6 +114,36 @@ export class Panel {
       item.size = size;
       item.sized = true;
     }
+    this.#selectionChanged();
+  }
+
+  /** Az utolsó rajzolás szerint a hely tétele, vagy -1. @param {number} x @param {number} y */
+  indexAt(x, y) {
+    const row = y - 2;
+    if (this.kind !== "files" || row < 0 || row >= this.#rows) return -1;
+    const column = this.brief ? this.#starts.findLastIndex((start) => x >= start) : 0;
+    const index = this.top + Math.max(0, column) * this.#rows + row;
+    return index < this.items.length ? index : -1;
+  }
+
+  /** Az oszlopa a Full nézetben: 0 név, 1 méret, 2 dátum, 3 idő. @param {number} x */
+  columnAt(x) {
+    return Math.max(0, this.#starts.findLastIndex((start) => x >= start));
+  }
+
+  /** Egérkerék: a lista mozog, a kurzor csak annyit, hogy látszódjon. @param {number} rows */
+  scrollBy(rows) {
+    if (this.items.length <= this.#page) return this.move(rows);
+    this.top = clamp(this.top + rows * (this.brief ? 3 : 1), 0, this.items.length - this.#page);
+    this.current = clamp(this.current, this.top, this.top + this.#page - 1);
+    this.#scroll();
+  }
+
+  /** @param {number} index @param {boolean} selected */
+  mark(index, selected) {
+    const item = this.items[index];
+    if (!item || item.fullName === "..") return;
+    item.selected = selected;
     this.#selectionChanged();
   }
 
@@ -281,7 +313,7 @@ export class Panel {
 
     const filtered = this.kind === "files" && this.filter.mode !== "all" ? `${this.filter.mode === "exec" ? "*" : this.filter.mask}  ` : "";
     const title = this.kind === "info" ? " Info " : this.kind === "view" ? " Quick view " : this.kind === "tree" ? " Tree "
-      : ` ${filtered}${shorten(this.results?.label ?? this.path, width - 4 - filtered.length)} `;
+      : ` ${filtered}${shorten(this.results?.label ?? shownPath(this.path), width - 4 - filtered.length)} `;
     screen.attr(active ? CURSOR : NORMAL);
     printCentered(screen, x + width / 2, 0, title);
   }
@@ -291,6 +323,7 @@ export class Panel {
     const full = fullColumns(width);
     const widths = this.brief ? briefColumns(width) : full;
     const starts = columnStarts(x, widths);
+    this.#starts = starts;
     this.#rows = height - (miniStatus ? 5 : 3);
     this.#scroll();
 
@@ -389,7 +422,7 @@ export class Panel {
   #drawInfo(screen, x, width, height, other) {
     const center = x + width / 2;
     const separator = `╟${"─".repeat(width - 2)}╢`;
-    printCentered(screen, center, 1, "Commander, Version 0.4");
+    printCentered(screen, center, 1, `${NAME} ${VERSION}`);
     screen.printAt(x, 2, separator);
     screen.printAt(x, 10, separator);
     const info = this.info;
@@ -426,7 +459,7 @@ export class Panel {
     if (other.kind === "files") {
       const { count, bytes } = other.#files;
       line(8, groupDigits(count), count === 1 ? " file uses " : " files use ", groupDigits(bytes), bytes === 1 ? " byte in" : " bytes in");
-      line(9, "", shorten(other.path, width - 4));
+      line(9, "", shorten(shownPath(other.path), width - 4));
     }
     screen.attr(NORMAL);
     if (info.dirinfo === null) printCentered(screen, center, 12, "No `dirinfo' file in this directory");

@@ -25,7 +25,7 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Ctrl+F1, F2    Left / right panel on/off   Ctrl+O        Both panels on/off
   Ctrl+P         Other panel on/off          Ctrl+U        Swap panels
   Ctrl+L         Info panel                  Ctrl+Q        Quick view
-  Ctrl+F         Filter (file mask)          Ctrl+B        Key bar on/off
+  Ctrl+F         Filter (file mask)          Ctrl+B        All files below
   Alt+F1, F2     Drive (mounted filesystems) Alt+F9        Screen size
   Alt+F10        Directory tree              Alt+F6        Directory sizes
 
@@ -52,6 +52,20 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   "to Panel" puts the files found into the panel, where they can be selected,
   viewed, copied, deleted and renamed together. There Ctrl+PgUp goes to the
   directory of the file, Enter on .. back to where the search started.
+  "search in Archives too" looks into zip, 7z, rar, tar and similar files, also
+  into those inside them, but not into documents (docx) and programs (apk).
+  Locked ones are skipped, unless you have already given their password.
+
+**All files below** (Ctrl+B)
+  Shows the files of all subdirectories in one panel. Ctrl+B again goes back,
+  Ctrl+R lists them again. At most 50 000 files are shown.
+
+**Find duplicates** (F9, Commands)
+  Finds the files whose whole content is the same, whatever their names are.
+  Empty files and links don't count. In the panel every second group has another
+  color. "select Copies" (F9, Files) selects all but one of each group: the
+  newest, the oldest or the one with the shortest path stays. F8 warns when
+  every copy of a file is selected.
 
 **Clipboard**
   Ctrl+C  Copy the selected files    Ctrl+X  Cut (move)    Ctrl+V  Paste here

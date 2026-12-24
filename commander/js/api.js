@@ -8,12 +8,14 @@ import { driveRoot, isHelper, isLocal, isNetwork, resolvePath, splitDrive } from
  * @typedef {{ pid?: number, out?: string, cwd?: string }} RunMessage
  * @typedef {{ at?: number, bytes?: number, done?: boolean, stop?: number, exists?: boolean, error?: string, archive?: string, size?: number, failed?: string }} WorkMessage
  * @typedef {{ files: number, dirs: number, bytes: number, denied: number }} Counts
- * @typedef {Partial<Counts> & { sizes?: Counts[], found?: string, dir?: boolean, scan?: string, limit?: boolean, version?: number, time?: number, mode?: number }} ToolMessage
+ * @typedef {Partial<Counts> & { sizes?: Counts[], found?: string, dir?: boolean, scan?: string, limit?: boolean, version?: number, time?: number, mode?: number, list?: FoundFile[], locked?: number, broken?: number }} ToolMessage
+ * @typedef {{ found: string, dir?: boolean, size?: number, time?: number, mode?: number, group?: number }} FoundFile
  * @typedef {object} FindOptions a keresés további feltételei; ami hiányzik, az nem szűr
  * @property {string} [exclude] @property {string[]} [only] csak ezek a keresés mappájából
  * @property {number} [minSize] @property {number} [maxSize] @property {number} [after] másodperc @property {number} [before]
  * @property {number} [depth] ennyi almappaszint @property {boolean} [case] @property {boolean} [word] @property {boolean} [regex]
  * @property {boolean} [without] amelyikben nincs benne a szöveg
+ * @property {boolean} [archives] a tömörített fájlokban is @property {boolean} [bulk] csak a fájlok, csomagokban
  */
 
 /** @param {Params} params */
@@ -174,6 +176,9 @@ function localStream(params, signal) {
   if (action === "run" && (isLocal(String(params.path)) || isHelper(String(params.path)))) throw new Error("Commands run on the server: change to a server drive first");
   if (action === "findfiles" && isLocal(String(params.path))) {
     return local_.findFiles(String(params.path), String(params.mask), decodeText(String(params.text)), JSON.parse(String(params.options || "{}")), signal);
+  }
+  if (action === "duplicates" && isLocal(String(params.path))) {
+    return local_.findDuplicates(String(params.path), String(params.mask), JSON.parse(String(params.options || "{}")), signal);
   }
   if (action === "sizes") {
     const paths = /** @type {string[]} */ (JSON.parse(String(params.data)));

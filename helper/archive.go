@@ -61,6 +61,18 @@ func (s *archiveSession) close() {
 	}
 }
 
+// rewind: az utóbb megnyitott archívumok és átmeneti fájlok elengedése, hogy sok archívum bejárásakor ne gyűljenek.
+func (s *archiveSession) rewind(opened, spare int) {
+	for _, archive := range s.order[opened:] {
+		archive.release()
+		delete(s.open, archive.label)
+	}
+	for _, file := range s.spare[spare:] {
+		_ = os.Remove(file)
+	}
+	s.order, s.spare = s.order[:opened], s.spare[:spare]
+}
+
 // temporary: átmeneti fájl, amit a kérés végén törlünk.
 func (s *archiveSession) temporary() (*os.File, error) {
 	file, err := os.CreateTemp("", "commander-")

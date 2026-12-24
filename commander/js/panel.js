@@ -4,6 +4,7 @@ import { baseName } from "./paths.js";
 import { clamp, groupDigits, humanSize, printCentered, shorten } from "./text.js";
 /**
  * @typedef {{ mode: "all" | "exec" | "custom", mask: string }} Filter
+ * @typedef {{ label: string, groups?: boolean, reload?: () => void }} Results
  * @typedef {{ files: number, dirs: number, bytes: number, denied: number, done: boolean }} Summary
  * @typedef {{ viewer: import("./viewer.js").Viewer | null, error: string, summary: Summary | null, image: { width: number, height: number } | null }} Quick
  * @typedef {import("./screen.js").Screen} Screen
@@ -18,6 +19,7 @@ const CURSOR = 0x30;
 const SELECTED = 0x1e;
 const CURSOR_SELECTED = 0x3e;
 const TITLE = 0x1e;
+const OTHER_GROUP = 0x17; // minden második csoport
 
 export class Panel {
   path = "/";
@@ -38,7 +40,8 @@ export class Panel {
   previousSelection = new Set();
   /**
    * Keresés találatai: a path a keresés mappája, a nevek ahhoz képest értendők ("alma/körte.txt"). A label a panel címe.
-   * @type {{ label: string } | null}
+   * groups: azonos fájlok csoportjai, a sorrendjük kötött; reload: Ctrl+R-re ez fut (Ctrl+B nézet).
+   * @type {Results | null}
    */
   results = null;
   /** A legutóbb indított betöltés sorszáma; a régebbi válaszokat eldobjuk. */
@@ -60,7 +63,7 @@ export class Panel {
 
   /**
    * @param {string} path @param {Item[]} items @param {string} [select] erre a névre áll a kurzor, ha megvan
-   * @param {{ label: string } | null} [results] ha nem egy mappa tartalma, hanem keresés eredménye
+   * @param {Results | null} [results] ha nem egy mappa tartalma, hanem keresés eredménye
    */
   show(path, items, select, results = null) {
     const same = path === this.path && Boolean(results) === Boolean(this.results);
@@ -79,7 +82,7 @@ export class Panel {
     this.items = this.#filtered();
     this.#files = sum(this.items.filter((item) => !item.dir));
     this.#selected = { count: 0, bytes: 0 };
-    sortItems(this.items, this.sort);
+    this.#sortItems();
     this.#goTo(select, fallback);
   }
 
@@ -96,7 +99,7 @@ export class Panel {
     const name = this.items[this.current]?.fullName;
     this.items = this.#filtered();
     this.#files = sum(this.items.filter((item) => !item.dir));
-    sortItems(this.items, this.sort);
+    this.#sortItems();
     this.#selectionChanged();
     this.#goTo(name);
   }
@@ -116,8 +119,37 @@ export class Panel {
   setSort(sort) {
     const name = this.items[this.current]?.fullName;
     this.sort = sort;
-    sortItems(this.items, sort);
+    this.#sortItems();
     this.#goTo(name);
+  }
+
+  #sortItems() {
+    sortItems(this.items, this.results?.groups ? "unsorted" : this.sort);
+  }
+
+  /**
+   * Azonos fájloknál: csoportonként egy kivételével mindet kijelöli.
+   * @param {(a: Item, b: Item) => number} better negatív, ha inkább az első maradjon
+   */
+  markCopies(better) {
+    /** @type {Map<number | undefined, Item>} */
+    const kept = new Map();
+    for (const item of this.items) {
+      if (item.group === undefined) continue;
+      const best = kept.get(item.group);
+      if (!best || better(item, best) < 0) kept.set(item.group, item);
+    }
+    for (const item of this.items) item.selected = item.group !== undefined && kept.get(item.group) !== item;
+    this.#selectionChanged();
+  }
+
+  /** Hány csoportból lenne kijelölve minden példány. @param {Item[]} chosen */
+  wholeGroups(chosen) {
+    /** @type {Map<number, number>} */
+    const left = new Map();
+    for (const { group } of this.#all) if (group !== undefined) left.set(group, (left.get(group) ?? 0) + 1);
+    for (const { group } of chosen) if (group !== undefined) left.set(group, (left.get(group) ?? 0) - 1);
+    return [...left.values()].filter((count) => count <= 0).length;
   }
 
   /** @param {string | undefined} name @param {number} [fallback] */
@@ -280,7 +312,7 @@ export class Panel {
       const column = this.brief ? Math.floor(i / this.#rows) : 0;
       const y = 2 + (i % this.#rows);
       const cursor = active && this.top + i === this.current;
-      screen.attr(cursor ? (item.selected ? CURSOR_SELECTED : CURSOR) : item.selected ? SELECTED : NORMAL);
+      screen.attr(cursor ? (item.selected ? CURSOR_SELECTED : CURSOR) : item.selected ? SELECTED : (item.group ?? 0) % 2 ? OTHER_GROUP : NORMAL);
       screen.printAt(starts[column], y, nameCell(item, widths[column]));
       if (!this.brief) printDetails(screen, starts, full, y, item);
       screen.colorize(starts[column], y, this.brief ? widths[column] : width - 2);

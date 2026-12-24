@@ -16,7 +16,7 @@ import { copyOrMove, deleteItems, makeDirectory, packFiles, renameSteps, transfe
 import { call, loadFile, loadImage, saveFile, stream } from "./api.js";
 import { canShareFiles, copiedFiles, copiedId, forgetCopied, onThisComputer, pastedFiles, pathList, rememberFiles, shareFiles, shareFolder } from "./clipboard.js";
 import { groupDigits, humanSize, shorten } from "./text.js";
-import { archiveOf, baseName, canCreateArchive, dirName, isArchive, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, listDirectory, loadDrives, loadInfo, makeItem, maskToRegExp, networkName, opensOnEnter, prefixOf, resolvePath } from "./files.js";
+import { archiveOf, baseName, canCreateArchive, dirName, isArchive, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, listDirectory, maybeInArchive, loadDrives, loadInfo, makeItem, maskToRegExp, networkName, opensOnEnter, prefixOf, resolvePath } from "./files.js";
 import { DROP_DRIVE, addLocalDrive, hooks as localHooks, localDrives, removeLocalDrive, setDropped } from "./local.js";
 import { CodeWindow, boxReachable, forgetPhone, offerPhone, offerWaiting, pausePhone, phoneState } from "./phone.js";
 import { PLAIN, follow, isTemporary, planSteps, reversed, sourceOf } from "./rename.js";
@@ -132,7 +132,9 @@ let quitted = false;
 let searchText = "";
 let modifier = /** @type {"plain" | "shift" | "ctrl" | "alt"} */ ("plain");
 let selectMask = "*.*";
-let findQuery = { mask: "*.*", text: "", more: false, exclude: "", depth: "", minSize: "", maxSize: "", after: "", before: "", case: false, word: false, regex: false, without: false, selected: false };
+let findQuery = { mask: "*.*", text: "", more: false, exclude: "", depth: "", minSize: "", maxSize: "", after: "", before: "", case: false, word: false, regex: false, without: false, selected: false, archives: false };
+/** A legutóbbi duplikátumkeresés. */
+let duplicateQuery = { mask: "*.*", exclude: "", minSize: "", maxSize: "", depth: "", selected: false };
 /** Ahol a szerveren a Commander saját fájljai vannak. */
 let configDir = "";
 /** A Ctrl+O előtt látszott-e a másik panel is. */
@@ -207,12 +209,13 @@ async function open(panel, path, select) {
 
 /**
  * Keresés találatai a panelen; a neveik a keresés mappájához képest értendők.
- * @param {Panel} panel @param {string} path @param {Item[]} items a ".." nélkül @param {string} label @param {string} [select]
+ * @param {Panel} panel @param {string} path @param {Item[]} items a ".." nélkül
+ * @param {import("./panel.js").Results} results @param {string} [select]
  */
-function showResults(panel, path, items, label, select) {
+function showResults(panel, path, items, results, select) {
   panel.request++;
   const up = makeItem({ name: "..", dir: true, size: 0, time: 0, mode: 0 }, -1);
-  panel.show(path, [up, ...items], select, { label });
+  panel.show(path, [up, ...items], select, results);
   saveState();
   refreshInfo();
   screen.invalidate();
@@ -243,11 +246,16 @@ async function rereadResults(panel, select, steps = []) {
       if (!found || seen.has(name)) continue;
       seen.add(name);
       if (item.fullName === select) selected = name;
-      return [makeItem({ name, dir: found.dir, size: found.size, time: found.date.getTime() / 1000, mode: found.mode }, item.order)];
+      if (results?.groups && (found.size !== item.size || found.date.getTime() !== item.date.getTime())) return []; // megváltozott: már nem biztos, hogy azonos
+      return [makeItem({ name, dir: found.dir, size: found.size, time: found.date.getTime() / 1000, mode: found.mode, group: item.group }, item.order)];
     }
     return [];
   });
-  showResults(panel, path, items, results?.label ?? path, selected);
+  /** @type {Map<number | undefined, number>} */
+  const members = new Map();
+  for (const { group } of items) members.set(group, (members.get(group) ?? 0) + 1);
+  const kept = results?.groups ? items.filter(({ group }) => (members.get(group) ?? 0) > 1) : items; // akinek nem maradt párja, kikerül
+  showResults(panel, path, kept, results ?? { label: path }, selected);
 }
 
 /**
@@ -294,7 +302,8 @@ async function enter() {
     open(panel, joinPath(panel.path, item.fullName), item.fullName === ".." ? baseName(panel.path) : undefined);
     return;
   }
-  const remote = isLocal(panel.path) || isHelper(panel.path) || archiveOf(panel.path) !== ""; // ezeket a szerver nem tudja futtatni
+  const packed = archiveOf(panel.path) !== "" || (panel.results !== null && maybeInArchive(joinPath(panel.path, item.fullName)));
+  const remote = isLocal(panel.path) || isHelper(panel.path) || packed; // ezeket a szerver nem tudja futtatni
   const command = remote ? "" : await extensionCommand(item);
   if (command) runCommand(substitute(command, panel));
   else if (opensOnEnter(item.fullName)) openArchive();
@@ -1287,6 +1296,14 @@ async function editNames(names) {
 async function remove() {
   const { panel, items, names, marks } = operation();
   if (!items.length) return;
+  const whole = panel.wholeGroups(items);
+  if (whole) {
+    const answer = await ask({
+      title: " Delete ", error: true, buttons: ["Cancel", "Continue"],
+      text: [`In ${whole} ${whole === 1 ? "group" : "groups"} every copy is selected.`, "Nothing would remain of those files."],
+    });
+    if (answer?.button !== 1) return;
+  }
   const select = survivor(panel, names);
   const current = panel.currentItem;
   const result = await deleteItems(ui, panel.path, items);
@@ -1467,6 +1484,7 @@ function findOptions(query, selected) {
     after: parseWhen(query.after, false), before: parseWhen(query.before, true),
     case: flag(query.case), word: flag(query.word), regex: flag(query.regex), without: flag(query.without),
     only: query.selected && selected.length ? selected : undefined,
+    archives: query.archives || undefined,
   };
   return Object.fromEntries(Object.entries(all).filter(([, value]) => value !== undefined));
 }
@@ -1480,7 +1498,7 @@ async function findFile() {
   /** @type {(name: "mask" | "text" | "exclude" | "depth" | "minSize" | "maxSize" | "after" | "before", width: number) => import("./form.js").Field} */
   const input = (name, width) => ({ type: "input", name, value: old[name], width });
   const label = (/** @type {string} */ text) => ({ type: /** @type {const} */ ("label"), text });
-  const check = (/** @type {"case" | "word" | "regex" | "without" | "selected"} */ name, /** @type {string} */ text) =>
+  const check = (/** @type {"case" | "word" | "regex" | "without" | "selected" | "archives"} */ name, /** @type {string} */ text) =>
     ({ type: /** @type {const} */ ("check"), name, text, value: old[name] });
   const result = await askForm({
     title: " Find File ", colors: "config", minWidth: 60,
@@ -1496,6 +1514,7 @@ async function findFile() {
         [label("Date from:  "), input("after", 16), label("to"), input("before", 16)],
         [label("            (2026-12-24, or 7d: 7 days ago; h d w m y)")],
         [label("Levels down:"), input("depth", 4), label("(0: only this directory)")],
+        ...(isLocal(panel.path) ? [] : [[check("archives", "search in Archives too (zip, 7z, rar, tar...)")]]),
         ...(selected.length ? [[check("selected", `only in the selected Items (${selected.length})`)]] : []),
         [label("─")],
       ] : []),
@@ -1515,32 +1534,163 @@ async function findFile() {
   }
   let options;
   try {
-    options = findOptions(findQuery, selected);
+    options = findOptions({ ...findQuery, archives: findQuery.archives && !isLocal(panel.path) }, selected);
   } catch (error) {
     await showError(messageOf(error));
     return findFile();
   }
   const { mask, text } = findQuery;
   const path = panel.path;
-  const { choice, found, all } = await new Promise((resolve) => {
-    const window = new FindWindow({ path, mask, text, options }, () => screen.invalidate(), (choice, found) => {
-      overlay = null;
-      resolve({ choice, found, all: window.found });
-      screen.invalidate();
-    });
-    overlay = window;
-  });
+  const { choice, found, all } = await showFound({ action: "findfiles", title: " Find File ", path, mask, text, options });
   if (choice === "new") return findFile();
   if (choice === "quit" || !found) return;
   panel.kind = "files";
   showPanel(panel);
   if (choice === "goto") return void (await open(panel, dirName(found.path), baseName(found.path)));
-  const base = prefixOf(path);
-  const items = /** @type {import("./finder.js").Found[]} */ (all).map((item, order) =>
-    makeItem({ name: item.path.slice(base.length), dir: item.dir, size: item.size ?? 0, time: item.time ?? 0, mode: item.mode ?? 0 }, order));
-  const select = found.path.slice(base.length);
-  showResults(panel, path, items, `Found: ${mask}${text ? ` "${shorten(text, 20)}"` : ""} in ${path}`, select);
-  if (all.some((/** @type {import("./finder.js").Found} */ item) => item.time === undefined)) await rereadResults(panel, select); // régi segédprogram: a többi adat a mappákból
+  const select = found.path.slice(prefixOf(path).length);
+  showResults(panel, path, foundItems(path, all), { label: `Found: ${mask}${text ? ` "${shorten(text, 20)}"` : ""} in ${path}` }, select);
+  if (all.some((item) => item.time === undefined)) await rereadResults(panel, select); // régi segédprogram: a többi adat a mappákból
+}
+
+/**
+ * A találatok ablaka, amíg a felhasználó nem választ.
+ * @param {import("./finder.js").Query} query
+ * @returns {Promise<{ choice: import("./finder.js").Choice, found: import("./finder.js").Found | undefined, all: import("./finder.js").Found[] }>}
+ */
+const showFound = (query) => new Promise((resolve) => {
+  const window = new FindWindow(query, () => screen.invalidate(), (choice, found) => {
+    overlay = null;
+    resolve({ choice, found, all: window.found });
+    screen.invalidate();
+  });
+  overlay = window;
+});
+
+/** @param {string} path a keresés mappája @param {import("./finder.js").Found[]} found */
+const foundItems = (path, found) => found.map((item, order) => makeItem({
+  name: item.path.slice(prefixOf(path).length), dir: item.dir, size: item.size ?? 0, time: item.time ?? 0, mode: item.mode ?? 0, group: item.group,
+}, order));
+
+/** Commands / find dUplicates: azonos tartalmú fájlok a mappában és az almappáiban. */
+async function findDuplicates() {
+  const panel = activePanel();
+  const { path } = panel;
+  const selected = panel.results ? [] : panel.items.filter((item) => item.selected).map((item) => item.fullName);
+  const old = duplicateQuery;
+  /** @type {(name: "mask" | "exclude" | "minSize" | "maxSize" | "depth", width: number) => import("./form.js").Field} */
+  const input = (name, width) => ({ type: "input", name, value: old[name], width });
+  const label = (/** @type {string} */ text) => ({ type: /** @type {const} */ ("label"), text });
+  const result = await askForm({
+    title: " Find duplicates ", colors: "config", minWidth: 60,
+    rows: [
+      [label("File name:  "), input("mask", 44)],
+      [label("Leave out:  "), input("exclude", 44)],
+      [label("Size from:  "), input("minSize", 10), label("to"), input("maxSize", 10), label("(20K, 5M)")],
+      [label("Levels down:"), input("depth", 4), label("(0: only this directory)")],
+      ...(selected.length ? [[{ type: /** @type {const} */ ("check"), name: "selected", text: `only in the selected Items (${selected.length})`, value: old.selected }]] : []),
+      [label(`Search in:  ${shorten(path, 44)}`)],
+      [label("Files are the same if all of their content is.")],
+      ...(isNetwork(path) ? [[label("This is slow here: files of the same size are downloaded.")]] : []),
+      [label("─")],
+      [{ type: "button", text: "[ Find ]", id: "find" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
+    ],
+  });
+  if (!result || result.id === "cancel") return;
+  duplicateQuery = { ...old, ...result.values };
+  duplicateQuery.mask = duplicateQuery.mask.trim() || "*.*";
+  let options;
+  try {
+    options = findOptions({ ...findQuery, ...duplicateQuery, more: true, after: "", before: "", case: false, word: false, regex: false, without: false, archives: false }, selected);
+  } catch (error) {
+    await showError(messageOf(error));
+    return findDuplicates();
+  }
+  const { choice, found, all } = await showFound({ action: "duplicates", title: " Find duplicates ", path, mask: duplicateQuery.mask, text: "", options });
+  if (choice === "new") return findDuplicates();
+  if (choice === "quit" || !found) return;
+  panel.kind = "files";
+  showPanel(panel);
+  if (choice === "goto") return void (await open(panel, dirName(found.path), baseName(found.path)));
+  showResults(panel, path, foundItems(path, all), { label: `Duplicates in ${path}`, groups: true }, found.path.slice(prefixOf(path).length));
+  await markCopies();
+}
+
+/** Az azonos fájlok közül csoportonként egy kivételével mindet kijelöli. */
+async function markCopies() {
+  const panel = activePanel();
+  if (!panel.results?.groups) return void showError("First find the duplicates (F9, Commands),", "and put them into the panel.");
+  const result = await askForm({
+    title: " Select copies ", colors: "config", minWidth: 50,
+    rows: [
+      [{ type: "label", text: "Of each group select all but one. Keep:" }],
+      ...[["newest", "the Newest"], ["oldest", "the Oldest"], ["short", "the one with the Shortest path"], ["first", "the First in the list"]].map(([value, text], i) =>
+        [{ type: /** @type {const} */ ("radio"), name: "keep", text, value, checked: i === 0 }]),
+      [{ type: "label", text: "─" }],
+      [{ type: "button", text: "[ Select ]", id: "select" }, { type: "button", text: "[ Don't select ]", id: "cancel" }],
+    ],
+  });
+  if (!result || result.id === "cancel") return;
+  /** @type {Record<string, (a: Item, b: Item) => number>} */
+  const better = {
+    newest: (a, b) => b.date.getTime() - a.date.getTime(),
+    oldest: (a, b) => a.date.getTime() - b.date.getTime(),
+    short: (a, b) => a.fullName.length - b.fullName.length,
+    first: () => 0,
+  };
+  panel.markCopies(better[String(result.values.keep)]);
+  screen.invalidate();
+}
+
+/** Ctrl+B: a mappa és az almappái összes fájlja egy panelen; még egyszer: vissza. @param {Panel} panel */
+async function branchView(panel) {
+  if (panel.results?.reload) return void open(panel, panel.path);
+  await showBranch(panel);
+}
+
+/** @param {Panel} panel */
+async function showBranch(panel) {
+  const { path } = panel;
+  const request = ++panel.request;
+  const controller = new AbortController();
+  /** @type {import("./finder.js").Found[]} */
+  const found = [];
+  let limited = false;
+  let scanning = path;
+  const box = new Dialog({ title: " All files below ", text: [shorten(path, 60), ""], minWidth: 60 }, () => controller.abort());
+  box.hidden = true; // addig is elfogja a billentyűket
+  ui.progress(box);
+  const timer = setTimeout(() => {
+    box.hidden = false;
+    screen.invalidate();
+  }, SHOW_OUTPUT_MS);
+  try {
+    for await (const message of stream({ action: "findfiles", path, mask: "*.*", text: "", options: JSON.stringify({ bulk: true }) }, controller.signal)) {
+      // A régi segédprogram a bulkot nem ismeri: egyenként küldi, a mappákat is.
+      for (const file of message.found ? [/** @type {import("./api.js").FoundFile} */ (message)] : message.list ?? []) {
+        if (!file.dir) found.push({ path: file.found, dir: false, size: file.size, time: file.time, mode: file.mode });
+      }
+      if (message.limit) limited = true;
+      if (message.scan) scanning = message.scan;
+      box.text = [shorten(scanning, 60), `${groupDigits(found.length)} files`];
+      screen.invalidate();
+    }
+  } catch (error) {
+    if (!controller.signal.aborted) return void showError("Can't list the files", path, messageOf(error));
+  } finally {
+    clearTimeout(timer);
+    ui.progress(null);
+  }
+  if (controller.signal.aborted || request !== panel.request) return;
+  const select = panel.items[panel.current]?.fullName;
+  const label = `All files in ${path}${limited ? ` (the first ${groupDigits(found.length)})` : ""}`;
+  showResults(panel, path, foundItems(path, found), { label, reload: () => void showBranch(panel) }, select);
+  if (found.some((item) => item.time === undefined)) await rereadResults(panel, select);
+}
+
+/** Ctrl+R; az almappák nézetét elölről. @param {Panel} panel */
+function rereadNow(panel) {
+  if (panel.results?.reload) panel.results.reload();
+  else reread(panel);
 }
 
 /** A gyorskereső: az első név, ami így kezdődik. @param {string} text @returns {boolean} */
@@ -2206,7 +2356,7 @@ function buildMenu() {
       sortItem(" Size", "size"),
       sortItem(" Unsorted", "unsorted"),
       null,
-      { text: text(" Re-read", 6, "Ctrl-R"), action: () => reread(panel) },
+      { text: text(" Re-read", 6, "Ctrl-R"), action: () => rereadNow(panel) },
       { text: text(" fiLter...", 4, "Ctrl-F"), checked: panel.filter.mode !== "all", action: () => void chooseFilter(panel) },
       { text: text(" Drive...", 5, `Alt-F${n}`), action: () => void chooseDrive(n === 1 ? 0 : 1) },
     ];
@@ -2237,6 +2387,7 @@ function buildMenu() {
         { text: text("uNselect group", 4, "Gray -"), action: onFiles(() => selectGroup("unselect")) },
         { text: text("Invert group", 6, "Gray *"), action: onFiles(() => selectGroup("invert")) },
         { text: text("reStore selection", 1, "Gray /"), action: onFiles(() => activePanel().restoreSelection()) },
+        { text: "select Copies...", action: activePanel().results?.groups ? onFiles(() => void markCopies()) : undefined },
         null,
         { text: text("Quit", 14, "F10"), action: () => void quit() },
       ],
@@ -2249,6 +2400,8 @@ function buildMenu() {
         { text: text("memory Info", 11, "Alt-F5"), action: () => void memoryInfo() },
         { text: text("Directory sizes", 7, "Alt-F6"), action: onFiles(directorySizes) },
         { text: text("Find file", 13, "Alt-F7"), action: () => void findFile() },
+        { text: "find dUplicates...", action: onFiles(() => void findDuplicates()) },
+        { text: text("all files Below", 7, "Ctrl-B"), checked: Boolean(activePanel().results?.reload), action: onFiles(() => void branchView(activePanel())) },
         { text: text("History", 15, "Alt-F8"), action: () => void history() },
         { text: text("EGA lines", 13, "Alt-F9"), action: nextMode },
         null,
@@ -2271,7 +2424,7 @@ function buildMenu() {
         null,
         { text: " Auto menus", checked: state.autoMenus, action: toggle("autoMenus") },
         { text: " Path prompt", checked: state.pathPrompt, action: toggle("pathPrompt") },
-        { text: text(" Key bar", 12, "Ctrl-B"), checked: state.keyBar, action: toggle("keyBar") },
+        { text: " Key bar", checked: state.keyBar, action: toggle("keyBar") },
         { text: " Full screen", checked: state.fullScreen, action: toggle("fullScreen") },
         { text: " auto Directory sizes", checked: state.autoSizes, action: toggle("autoSizes") },
         { text: " View images as pictures", checked: state.viewImages, action: toggle("viewImages") },
@@ -2284,10 +2437,6 @@ function buildMenu() {
     },
     { title: "Right", items: side(panels[1], 2) },
   ];
-}
-
-function toggleKeyBar() {
-  state.keyBar = !state.keyBar;
 }
 
 // ------------------------------------------------------------------ Képernyő
@@ -2484,9 +2633,9 @@ const actions = {
   "Ctrl+o": toggleBoth,
   "Ctrl+p": () => { if (activePanel().visible) togglePanel(otherPanel()); },
   "Ctrl+u": swapPanels,
-  "Ctrl+r": () => reread(activePanel()),
+  "Ctrl+r": () => rereadNow(activePanel()),
   "Ctrl+l": toggleInfo,
-  "Ctrl+b": toggleKeyBar,
+  "Ctrl+b": onPanel((panel) => void branchView(panel)),
   "Alt+F1": () => void chooseDrive(0),
   "Alt+F2": () => void chooseDrive(1),
   "Alt+F5": () => void memoryInfo(),

@@ -4,7 +4,8 @@ declare(strict_types=1);
 /*
  * Tömörített fájlok mappaként. Ha egy kérés útvonala egy tömörített fájl belsejébe vezet ("/a/b.zip/c.txt"),
  * a kérést a segédprogram végzi el itt a szerveren: helper/server-linux-…, egy kérésre indul, és ugyanazt a
- * nyelvet beszéli, mint az api.php. Más futtatható program nem kell hozzá.
+ * nyelvet beszéli, mint az api.php. Más futtatható program nem kell hozzá. Ugyanez a program keres az archívumokban,
+ * gyűjti össze az almappák fájljait, és keresi az azonos fájlokat.
  */
 
 /** Amelyik nevű fájlba be lehet lépni; ugyanez a lista van a js/paths.js-ben és a segédprogramban. */
@@ -37,9 +38,10 @@ function archiveRequest(string $action): ?array
     $path = param('path');
     $parameters = array_filter($_POST + $_GET, is_string(...));
     $touched = match ($action) {
-        'list', 'info', 'findfiles', 'attributes' => insideArchive($path, true),
+        'list', 'info', 'attributes' => insideArchive($path, true),
+        'findfiles' => insideArchive($path, true) || preg_match('/"(archives|bulk)":true/', param('options')),
         'read', 'find', 'image', 'load', 'save', 'stat', 'download', 'mkdirs', 'remove' => insideArchive($path),
-        'bulk', 'pack', 'unstage' => true,
+        'bulk', 'pack', 'unstage', 'duplicates' => true,
         default => false,
     };
     if ($action === 'mkdir') {
@@ -75,10 +77,10 @@ function archiveProgram(): string
     $machine = ['x86_64' => 'amd64', 'amd64' => 'amd64', 'aarch64' => 'arm64', 'arm64' => 'arm64'][php_uname('m')] ?? '';
     $program = __DIR__ . "/helper/server-linux-$machine";
     if (PHP_OS_FAMILY !== 'Linux' || $machine === '' || !is_file($program)) {
-        throw new ApiError('Archives need the program helper/server-linux-' . ($machine ?: '…') . ' on the server');
+        throw new ApiError('This needs the program helper/server-linux-' . ($machine ?: '…') . ' on the server');
     }
     if (!is_executable($program)) {
-        throw new ApiError("Archives need an executable $program (chmod 755)");
+        throw new ApiError("This needs an executable $program (chmod 755)");
     }
 
     return $program;

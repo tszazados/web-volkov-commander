@@ -24,6 +24,11 @@ it contains no code from it.
   rename can be undone.
 - **Find file** (Alt+F7) by name, content, size, date and depth, with exclusions and regular expressions. "to Panel"
   puts the results into a panel, where they can be copied, deleted or renamed like the files of one directory.
+  It can look into archives too, even into archives inside archives.
+- **All files below** (Ctrl+B): the files of a directory and all its subdirectories in one panel.
+- **Find duplicates** (Commands menu): files with the same content, compared by size and SHA-256, on the server, on your
+  computer, on network connections and in local folders. It can select all but the newest or oldest copy, and warns
+  before every copy of a file would be deleted.
 - Run shell commands on the server; their output scrolls under the panels (Ctrl+O hides the panels).
 - **Archives as folders**: Enter opens zip, 7z, rar, iso, tar and gz, bz2, xz, zst files, on the server, on
   your computer and on network connections. Files can be viewed and copied out of all of them; zip and tar

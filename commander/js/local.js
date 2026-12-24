@@ -17,6 +17,8 @@ const READ_LIMIT = 1 << 20;
 const EDIT_LIMIT = 10 << 20;
 const IMAGE_LIMIT = 64 << 20;
 const FOUND_LIMIT = 5000;
+const BULK_LIMIT = 50000;
+const HEAD_SIZE = 64 << 10; // az azonos fájlok keresésénél először ennyit nézünk
 const UPLOAD_CHUNK = 1 << 20; // kis darabok: lassú feltöltésnél is mozogjon a folyamatjelző
 const REPORT_MS = 50;
 const HEARTBEAT_MS = 150;
@@ -571,7 +573,7 @@ export const findFiles = (path, mask, text, options, signal) => channel(async (s
       const full = joinPath(dir, name);
       const isDir = child.kind === "directory";
       if (isDir && (options.depth === undefined || depth < options.depth)) subdirs.push([full, /** @type {FileSystemDirectoryHandle} */ (child), depth + 1]);
-      if (!pattern.test(name) || (isDir && (text.length || sized))) continue;
+      if (!pattern.test(name) || (isDir && (text.length || sized || options.bulk))) continue;
       const file = isDir ? null : await /** @type {FileSystemFileHandle} */ (child).getFile().catch(() => null);
       if (!isDir && !file) continue;
       const size = file?.size ?? 0;
@@ -580,7 +582,7 @@ export const findFiles = (path, mask, text, options, signal) => channel(async (s
       if (time < (options.after ?? -Infinity) || time > (options.before ?? Infinity)) continue;
       if (file && text.length && (await contains(file, text, content, signal)) === Boolean(options.without)) continue;
       send({ found: full, dir: isDir, size, time, mode: isDir ? 0o755 : 0o644 });
-      if (++found >= FOUND_LIMIT) {
+      if (++found >= (options.bulk ? BULK_LIMIT : FOUND_LIMIT)) {
         send({ done: true, limit: true });
         return;
       }
@@ -588,6 +590,72 @@ export const findFiles = (path, mask, text, options, signal) => channel(async (s
     stack.push(...subdirs.reverse()); // így ábécérendben jönnek ki
   }
   send({ done: true });
+});
+
+/**
+ * Azonos tartalmú fájlok, mint a segédprogram duplicates.go-ja: méret, a fájl eleje, végül az egész tartalom szerint.
+ * @param {string} path @param {string} mask @param {import("./api.js").FindOptions} options @param {AbortSignal} [signal]
+ */
+export const findDuplicates = (path, mask, options, signal) => channel(async (send) => {
+  /** @typedef {import("./api.js").FoundFile & { size: number }} Candidate */
+  /** @type {Map<number, Candidate[]>} */
+  const bySize = new Map();
+  for await (const message of findFiles(path, mask, new Uint8Array(), { ...options, bulk: true }, signal)) {
+    if (message.scan) send({ scan: message.scan });
+    if (!message.found || !message.size) continue;
+    const file = { found: message.found, dir: false, size: message.size, time: message.time, mode: message.mode };
+    bySize.set(file.size, [...(bySize.get(file.size) ?? []), file]);
+  }
+  const sizes = [...bySize].filter(([, files]) => files.length > 1).sort(([a], [b]) => b - a);
+  const total = sizes.reduce((sum, [size, files]) => sum + size * files.length, 0);
+  const due = every(HEARTBEAT_MS);
+  let read = 0;
+  let denied = 0;
+  let groups = 0;
+
+  /** Az eleje, vagy az egész ellenőrző összege; a böngésző darabonként nem tud számolni, ezért láncolva. @param {Candidate} item @param {number} limit */
+  const digest = async (item, limit) => {
+    const found = await entryAt(item.found);
+    const file = found?.kind === "file" ? await found.handle.getFile() : null;
+    if (file?.size !== item.size) throw new Error("Changed");
+    let sum = new Uint8Array(0);
+    for (let offset = 0; offset < limit; offset += READ_LIMIT) {
+      signal?.throwIfAborted();
+      if (due()) send({ scan: item.found, bytes: read + offset, size: total });
+      const part = new Uint8Array(await file.slice(offset, Math.min(limit, offset + READ_LIMIT)).arrayBuffer());
+      const data = new Uint8Array(sum.length + part.length);
+      data.set(sum);
+      data.set(part, sum.length);
+      sum = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+    }
+    return sum.join();
+  };
+  /** @param {Candidate[]} files @param {number} limit */
+  const refine = async (files, limit) => {
+    /** @type {Map<string, Candidate[]>} */
+    const sets = new Map();
+    for (const file of files) {
+      try {
+        const sum = await digest(file, limit);
+        sets.set(sum, [...(sets.get(sum) ?? []), file]);
+      } catch {
+        signal?.throwIfAborted();
+        denied++;
+      }
+      if (limit === file.size) read += file.size;
+    }
+    return [...sets.values()].filter((set) => set.length > 1);
+  };
+
+  for (const [size, files] of sizes) {
+    for (const set of size > HEAD_SIZE ? await refine(files, HEAD_SIZE) : [files]) {
+      for (const same of await refine(set, size)) {
+        groups++;
+        send({ list: same.map((file) => ({ ...file, group: groups })) });
+      }
+    }
+  }
+  send({ done: true, denied });
 });
 
 // ------------------------------------------------------------------ Másolás, áthelyezés, törlés

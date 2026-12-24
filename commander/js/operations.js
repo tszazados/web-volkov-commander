@@ -19,6 +19,7 @@ const WIDTH = 64;
 const BATCH = 500; // ennyi tétel megy egy kérésben
 const ARCHIVE_BATCH = 20000; // archívumnál több, mert minden kérés végén újra kell írni
 const RENAME_BATCH = 100;
+const SCANNERS = 6;
 const SHOW_MS = 150; // ennél rövidebb műveletnél nem villan fel az ablak
 const OK = [" Ok "];
 
@@ -84,7 +85,8 @@ async function scan(ui, title, path, items, target = "", move = false) {
     if (!items.some((item) => item.fullName.includes("/"))) return await ask(path, items.map((item) => item.fullName), target);
 
     // A keresés találatai több mappából valók: mappánként mérjük fel. Ami egy másik találaton belül van, azzal együtt megy.
-    const dirs = new Set(items.filter((item) => item.dir).map((item) => item.fullName));
+    // Törölt vagy áthelyezett archívummal a benne lévő találat is; másoláskor viszont külön is kell.
+    const dirs = new Set(items.filter((item) => item.dir || move || target === "").map((item) => item.fullName));
     const covered = (/** @type {string} */ name) => {
       for (let at = name.lastIndexOf("/"); at > 0; at = name.lastIndexOf("/", at - 1)) if (dirs.has(name.slice(0, at))) return true;
       return false;
@@ -101,9 +103,19 @@ async function scan(ui, title, path, items, target = "", move = false) {
       full = resolvePath(path, target);
       if ((chosen.length > 1 || target.endsWith("/")) && !full.endsWith("/")) full += "/";
     }
-    const entries = [];
-    for (const [folder, names] of folders) entries.push(...await ask(folder, names, full));
-    return entries;
+    // Sok mappánál egyszerre többet kérdezünk; a sorrend marad.
+    const parts = [...folders];
+    /** @type {Entry[][]} */
+    const found = [];
+    let next = 0;
+    await Promise.all(Array.from({ length: SCANNERS }, async () => {
+      while (next < parts.length) {
+        const at = next++;
+        const [folder, names] = parts[at];
+        found[at] = await ask(folder, names, full);
+      }
+    }));
+    return found.flat();
   } catch (error) {
     if (!progress.signal.aborted) await fail(ui, title, messageOf(error), items.length === 1 ? items[0].fullName : path);
     return null;

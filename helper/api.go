@@ -202,6 +202,8 @@ func dispatch(q request) (any, error) {
 		return nil, processAction(q)
 	case "sizes":
 		return nil, sizesAction(q)
+	case "duplicates":
+		return nil, duplicatesAction(q)
 	case "findfiles":
 		return nil, findFilesAction(q)
 	case "run", "stop":
@@ -641,7 +643,10 @@ func searchFile(file io.ReaderAt, offset int64, needle []byte, stopped func() er
 		}
 		count, err := file.ReadAt(buffer, offset)
 		if count == 0 {
-			return -1, nil
+			if err == io.EOF {
+				err = nil
+			}
+			return -1, err
 		}
 		data := append(tail, buffer[:count]...)
 		if found := bytes.Index(lowerASCII(data), needle); found >= 0 {

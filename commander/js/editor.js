@@ -34,6 +34,9 @@ export class Editor {
   /** A legutóbb keresett és a csere szövege. */
   search = { text: "", replace: "" };
 
+  /** Ha nem egy fájl szövege: ide mennek mentéskor a sorok, és bezáráskor ez fut le. @type {{ save: (lines: string[]) => void, close: () => void } | null} */
+  owner = null;
+
   #ui;
   #eol = "\n";
   #finalNewline = true;
@@ -393,6 +396,11 @@ export class Editor {
    * @returns {Promise<boolean>} sikerült-e
    */
   async save(path = this.path) {
+    if (this.owner) {
+      this.owner.save([...this.lines]);
+      this.#saved = this.#undo.length;
+      return true;
+    }
     const ui = this.#ui;
     const text = this.lines.join(this.#eol) + (this.#finalNewline ? this.#eol : "");
     let encoding = this.#encoding;

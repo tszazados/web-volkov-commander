@@ -18,6 +18,12 @@ it contains no code from it.
 
 - Browse, view, edit, copy, move and delete files on the server, with progress bars and the familiar
   overwrite / append / skip questions.
+- **Multi-rename** (Ctrl+M): new names from signs (`[N]`, `[E]`, counter, file date, the date a photo was taken),
+  find and replace with regular expressions, letter case, or by editing the names as text. A live list shows the
+  old and new names, nothing starts while two would collide, existing files are never overwritten, and the last
+  rename can be undone.
+- **Find file** (Alt+F7) by name, content, size, date and depth, with exclusions and regular expressions. "to Panel"
+  puts the results into a panel, where they can be copied, deleted or renamed like the files of one directory.
 - Run shell commands on the server; their output scrolls under the panels (Ctrl+O hides the panels).
 - **Archives as folders**: Enter opens zip, 7z, rar, iso, tar and gz, bz2, xz, zst files, on the server, on
   your computer and on network connections. Files can be viewed and copied out of all of them; zip and tar

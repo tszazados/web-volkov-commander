@@ -79,23 +79,88 @@ function directorySizes(array $paths): void
     }
 }
 
+/** A keresés feltételei a néven és a szövegen túl; ami hiányzik, az nem szűr. */
+final class FindOptions
+{
+    public string $pattern;
+    public ?string $exclude;
+    public ?string $content = null; // reguláris kifejezés; null: elég az egyszerű keresés
+    /** @var array<string, true> csak ezek a keresés mappájából */
+    public array $only;
+    public ?int $minSize;
+    public ?int $maxSize;
+    public ?int $after;
+    public ?int $before;
+    public ?int $depth;
+    public bool $without;
+
+    public function __construct(string $mask, public string $text, string $json)
+    {
+        $options = json_decode($json !== '' ? $json : '{}', true);
+        if (!is_array($options)) {
+            throw new ApiError('Invalid parameter: options');
+        }
+        $number = fn(string $name): ?int => isset($options[$name]) ? (int) $options[$name] : null;
+        $this->pattern = maskPattern($mask);
+        $exclude = trim((string) ($options['exclude'] ?? ''));
+        $this->exclude = $exclude === '' ? null : maskPattern($exclude);
+        $this->only = array_fill_keys(array_map(strval(...), (array) ($options['only'] ?? [])), true);
+        $this->minSize = $number('minSize');
+        $this->maxSize = $number('maxSize');
+        $this->after = $number('after');
+        $this->before = $number('before');
+        $this->depth = $number('depth');
+        $this->without = !empty($options['without']);
+
+        $case = !empty($options['case']);
+        $word = !empty($options['word']);
+        $regex = !empty($options['regex']);
+        // ASCII szöveget és a nem UTF-8 bájtokat bájtonként keressük.
+        $plain = !preg_match('/[\x80-\xff]/', $text) || !preg_match('//u', $text);
+        if ($text === '' || ($plain && !$case && !$word && !$regex)) {
+            return;
+        }
+        $source = $regex ? $text : preg_quote($text);
+        if ($word) {
+            $source = "(?<![\\p{L}\\p{N}_])(?:$source)(?![\\p{L}\\p{N}_])";
+        }
+        $this->content = "\x01$source\x01m" . ($case ? '' : 'i');
+        if (@preg_match($this->content . 'u', '') === false) {
+            throw new ApiError('Invalid regular expression');
+        }
+    }
+
+    /** A név, a méret és az idő alapján jó-e. @param array<string, int> $stat */
+    public function matches(string $name, bool $dir, array $stat): bool
+    {
+        return preg_match($this->pattern, $name) === 1
+            && !($dir && ($this->text !== '' || $this->minSize !== null || $this->maxSize !== null))
+            && ($this->minSize === null || $stat['size'] >= $this->minSize)
+            && ($this->maxSize === null || $stat['size'] <= $this->maxSize)
+            && ($this->after === null || $stat['mtime'] >= $this->after)
+            && ($this->before === null || $stat['mtime'] <= $this->before);
+    }
+}
+
 /**
- * Alt+F7: fájlok keresése név és tartalom szerint. Menet közben {"scan":"/mappa"}, találatonként
- * {"found":"/út","dir":false}, a végén {"done":true}.
+ * Alt+F7: fájlok keresése név, tartalom, méret, idő szerint. Menet közben {"scan":"/mappa"}, találatonként
+ * {"found":"/út","dir":false,"size":…,"time":…,"mode":…}, a végén {"done":true}. Az első üzenetben a "version":2
+ * jelzi, hogy az options paramétert is érti.
  */
-function findFiles(string $path, string $mask, string $text): void
+function findFiles(string $path, FindOptions $options): void
 {
     if (!is_dir($path)) {
         throw new ApiError('Directory not found');
     }
-    $pattern = maskPattern($mask);
     startStream();
+    send(['version' => 2]);
     $last = 0.0;
     $found = 0;
-    $stack = [rtrim($path, '/') ?: '/'];
+    $top = rtrim($path, '/') ?: '/';
+    $stack = [[$top, 0]];
     try {
         while ($stack) {
-            $dir = array_pop($stack);
+            [$dir, $depth] = array_pop($stack);
             heartbeat(['scan' => $dir], $last);
             $names = @scandir($dir);
             if ($names === false) {
@@ -103,18 +168,22 @@ function findFiles(string $path, string $mask, string $text): void
             }
             $subdirs = [];
             foreach ($names as $name) {
-                if ($name === '.' || $name === '..') {
+                if ($name === '.' || $name === '..' || ($depth === 0 && $options->only && !isset($options->only[$name]))
+                    || ($options->exclude !== null && preg_match($options->exclude, $name))) {
                     continue;
                 }
                 $full = ($dir === '/' ? '' : $dir) . "/$name";
                 $isDir = is_dir($full) && !is_link($full);
-                if ($isDir && !in_array(mountOf($full)['type'], PSEUDO_FILESYSTEMS, true)) {
-                    $subdirs[] = $full;
+                if ($isDir && ($options->depth === null || $depth < $options->depth)
+                    && !in_array(mountOf($full)['type'], PSEUDO_FILESYSTEMS, true)) {
+                    $subdirs[] = [$full, $depth + 1];
                 }
-                if (!preg_match($pattern, $name) || ($text !== '' && ($isDir || !fileContains($full, $text, $last)))) {
+                $stat = @stat($full) ?: @lstat($full);
+                if (!$stat || !$options->matches($name, $isDir, $stat)
+                    || ($options->text !== '' && fileContains($full, $options, $last) !== !$options->without)) {
                     continue;
                 }
-                send(['found' => $full, 'dir' => $isDir]);
+                send(['found' => $full, 'dir' => $isDir, 'size' => $isDir ? 0 : $stat['size'], 'time' => $stat['mtime'], 'mode' => $stat['mode'] & 07777]);
                 if (++$found >= FOUND_LIMIT) {
                     send(['done' => true, 'limit' => true]);
                     return;
@@ -144,25 +213,39 @@ function maskPattern(string $mask): string
     return '/^(?:' . implode('|', $parts) . ')$/iu';
 }
 
-/** Kis- és nagybetűtől függetlenül, darabokban olvasva, hogy a nagy fájl se töltse meg a memóriát. */
-function fileContains(string $path, string $needle, float &$last): bool
+/** Benne van-e a szöveg; null, ha a fájl nem olvasható. */
+function fileContains(string $path, FindOptions $options, float &$last): ?bool
 {
-    if (!is_file($path) || !is_readable($path)) {
-        return false;
+    if (!is_file($path) || !is_readable($path) || !($file = @fopen($path, 'r'))) {
+        return null;
     }
-    $file = @fopen($path, 'r');
-    if (!$file) {
-        return false;
-    }
-    $overlap = strlen($needle) - 1;
     $tail = '';
     while (!feof($file)) {
-        $chunk = (string) fread($file, 1 << 20);
-        if (stripos($tail . $chunk, $needle) !== false) {
+        $data = $tail . fread($file, 1 << 20);
+        heartbeat([], $last);
+        if ($options->content === null) {
+            if (stripos($data, $options->text) !== false) {
+                return true;
+            }
+            $overlap = strlen($options->text) - 1;
+            $tail = $overlap > 0 ? substr($data, -$overlap) : '';
+            continue;
+        }
+        // Reguláris kifejezéssel egész sorokat nézünk; a végtelen hosszú sort (bináris fájl) kis átfedéssel daraboljuk.
+        $end = feof($file) ? strlen($data) : strrpos($data, "\n");
+        if ($end === false && strlen($data) < 4 << 20) {
+            $tail = $data;
+            continue;
+        }
+        $part = $end === false ? $data : substr($data, 0, $end);
+        $tail = $end === false ? substr($data, -4096) : substr($data, $end);
+        $found = @preg_match($options->content . 'u', $part);
+        if ($found === false && preg_last_error() === PREG_BAD_UTF8_ERROR) {
+            $found = @preg_match($options->content, $part);
+        }
+        if ($found) {
             return true;
         }
-        $tail = $overlap > 0 ? substr($tail . $chunk, -$overlap) : '';
-        heartbeat([], $last);
     }
 
     return false;

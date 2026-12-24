@@ -5,7 +5,6 @@ package main
 
 import (
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -636,98 +635,4 @@ func maskPattern(mask string) *regexp.Regexp {
 		return regexp.MustCompile(`^`)
 	}
 	return regexp.MustCompile(`(?i)^(?:` + strings.Join(parts, "|") + `)$`)
-}
-
-func findFilesAction(q request) error {
-	value, err := q.param("path")
-	if err != nil {
-		return err
-	}
-	fs, path, err := q.archives.resolve(value, asFolder)
-	if err != nil {
-		return err
-	}
-	text, _ := base64.StdEncoding.DecodeString(q.text("text"))
-	pattern := maskPattern(q.text("mask"))
-	stack := []string{}
-	if path == "" { // Windows: minden meghajtó
-		for _, drive := range drives() {
-			if native, err := native(drive.Path); err == nil {
-				stack = append([]string{native}, stack...)
-			}
-		}
-	} else if !leadsToDirectory(fs, path) {
-		return fail("Directory not found")
-	} else {
-		stack = append(stack, path)
-	}
-	stream := startStream(q)
-	last := time.Time{}
-	found := 0
-	stopped := func() error {
-		if time.Since(last) < heartbeatTime {
-			return nil
-		}
-		last = time.Now()
-		return stream.send(map[string]any{})
-	}
-	for len(stack) > 0 {
-		dir := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if time.Since(last) >= heartbeatTime {
-			last = time.Now()
-			if stream.send(map[string]any{"scan": fs.client(dir)}) != nil {
-				return nil
-			}
-		}
-		entries, err := sortedEntries(fs, dir)
-		if err != nil {
-			continue
-		}
-		subdirs := []string{}
-		for _, info := range entries {
-			name := info.Name()
-			full := fs.join(dir, name)
-			dir := info.IsDir()
-			if dir && !fs.pseudo(full) {
-				subdirs = append(subdirs, full)
-			}
-			if !pattern.MatchString(name) {
-				continue
-			}
-			if len(text) > 0 {
-				if dir || !fileContains(fs, full, text, stopped) {
-					continue
-				}
-			}
-			if stream.send(map[string]any{"found": fs.client(full), "dir": dir}) != nil {
-				return nil
-			}
-			found++
-			if found >= foundLimit {
-				_ = stream.send(map[string]any{"done": true, "limit": true})
-				return nil
-			}
-		}
-		// A veremből visszafelé jönnek ki: így ábécérendben járja be őket.
-		for i := len(subdirs) - 1; i >= 0; i-- {
-			stack = append(stack, subdirs[i])
-		}
-	}
-	_ = stream.send(map[string]any{"done": true})
-	return nil
-}
-
-func fileContains(fs filesystem, path string, needle []byte, stopped func() error) bool {
-	info, err := fs.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	file, err := fs.OpenFile(path, os.O_RDONLY, 0)
-	if err != nil {
-		return false
-	}
-	defer file.Close()
-	found, err := searchFile(file, 0, needle, stopped)
-	return err == nil && found >= 0
 }

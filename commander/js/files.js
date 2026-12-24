@@ -21,20 +21,28 @@ export async function listDirectory(path) {
   const { items, archive } = await call({ action: "list", path });
   if (archive) openedArchives.add(archive);
   else openedArchives.delete(path);
-  return items.map((/** @type {{ name: string, dir: boolean, size: number, time: number, mode: number }} */ raw, /** @type {number} */ order) => {
-    const dot = raw.dir ? -1 : raw.name.lastIndexOf(".");
-    return {
-      fullName: raw.name,
-      name: dot > 0 ? raw.name.slice(0, dot) : raw.name, // a .bashrc neve ".bashrc", nem kiterjesztés
-      ext: dot > 0 ? raw.name.slice(dot + 1) : "",
-      dir: raw.dir,
-      size: raw.size,
-      date: new Date(raw.time * 1000),
-      order,
-      selected: false,
-      mode: raw.mode ?? 0,
-    };
-  });
+  return items.map(makeItem);
+}
+
+/**
+ * @typedef {{ name: string, dir: boolean, size: number, time: number, mode: number }} RawItem
+ * A név a keresés találatainál mappával együtt van: "alma/körte.txt".
+ * @param {RawItem} raw @param {number} order @returns {Item}
+ */
+export function makeItem(raw, order) {
+  const dot = raw.dir ? -1 : raw.name.lastIndexOf(".");
+  const extended = dot > raw.name.lastIndexOf("/") + 1; // a .bashrc neve ".bashrc", nem kiterjesztés
+  return {
+    fullName: raw.name,
+    name: extended ? raw.name.slice(0, dot) : raw.name,
+    ext: extended ? raw.name.slice(dot + 1) : "",
+    dir: raw.dir,
+    size: raw.size,
+    date: new Date(raw.time * 1000),
+    order,
+    selected: false,
+    mode: raw.mode ?? 0,
+  };
 }
 
 /** Mint a VC-ben: idő szerint a legújabb, méret szerint a legnagyobb van elöl. @type {Record<Sort, (a: Item, b: Item) => number>} */

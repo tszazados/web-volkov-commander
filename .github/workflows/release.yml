@@ -17,6 +17,7 @@ jobs:
       - name: Build
         run: |
           (cd helper && go vet . && GOOS=windows go vet . && go test ./...)
+          node --test tests/*.test.mjs
           VERSION="$GITHUB_REF_NAME" tools/build-helper.sh
       - name: Android app
         env:

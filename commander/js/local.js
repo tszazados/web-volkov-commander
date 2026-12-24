@@ -505,16 +505,58 @@ function maskPattern(mask) {
   return new RegExp(`^(?:${source.join("|")})$`, "iu");
 }
 
-/** Alt+F7. @param {string} path @param {string} mask @param {Uint8Array} text @param {AbortSignal} [signal] */
-export const findFiles = (path, mask, text, signal) => channel(async (send) => {
+/**
+ * Benne van-e a szöveg; null, ha a fájl nem olvasható. Reguláris kifejezéssel egész sorokat nézünk, a végtelen
+ * hosszú sort (bináris fájl) kis átfedéssel darabolva.
+ * @param {File} file @param {Uint8Array} text @param {RegExp | null} content @param {AbortSignal} [signal]
+ */
+async function contains(file, text, content, signal) {
+  if (!content) return (await findIn(file, 0, text, signal)) >= 0;
+  const decoder = new TextDecoder();
+  let tail = "";
+  for (let offset = 0; offset < file.size;) {
+    signal?.throwIfAborted();
+    const chunk = await file.slice(offset, offset + READ_LIMIT).arrayBuffer();
+    offset += chunk.byteLength;
+    const last = offset >= file.size;
+    const data = tail + decoder.decode(chunk, { stream: !last });
+    const end = last ? data.length : data.lastIndexOf("\n");
+    if (end < 0 && data.length < 4 * READ_LIMIT) {
+      tail = data;
+      continue;
+    }
+    if (content.test(end < 0 ? data : data.slice(0, end))) return true;
+    tail = end < 0 ? data.slice(-4096) : data.slice(end);
+  }
+  return false;
+}
+
+/** A tartalom mintája, ha az egyszerű keresés nem elég. @param {string} text @param {import("./api.js").FindOptions} options */
+function contentPattern(text, options) {
+  if (!text || !(options.case || options.word || options.regex || /[^\x00-\x7f]/.test(text))) return null;
+  const source = options.regex ? text : text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+  try {
+    return new RegExp(options.word ? `(?<![\\p{L}\\p{N}_])(?:${source})(?![\\p{L}\\p{N}_])` : source, options.case ? "mu" : "imu");
+  } catch {
+    throw new Error("Invalid regular expression");
+  }
+}
+
+/** Alt+F7. @param {string} path @param {string} mask @param {Uint8Array} text @param {import("./api.js").FindOptions} options @param {AbortSignal} [signal] */
+export const findFiles = (path, mask, text, options, signal) => channel(async (send) => {
   const pattern = maskPattern(mask);
+  const exclude = options.exclude?.trim() ? maskPattern(options.exclude) : null;
+  const only = options.only?.length ? new Set(options.only) : null;
+  const content = contentPattern(new TextDecoder().decode(text), options);
+  const sized = options.minSize !== undefined || options.maxSize !== undefined;
   const due = every(HEARTBEAT_MS);
   let found = 0;
-  /** @type {[string, FileSystemDirectoryHandle][]} */
-  const stack = [[normalize(path), await guard(() => directory(path))]];
+  send({ version: 2 });
+  /** @type {[string, FileSystemDirectoryHandle, number][]} */
+  const stack = [[normalize(path), await guard(() => directory(path)), 0]];
   while (stack.length) {
     signal?.throwIfAborted();
-    const [dir, handle] = /** @type {[string, FileSystemDirectoryHandle]} */ (stack.pop());
+    const [dir, handle, depth] = /** @type {[string, FileSystemDirectoryHandle, number]} */ (stack.pop());
     if (due()) send({ scan: dir });
     let list;
     try {
@@ -522,19 +564,22 @@ export const findFiles = (path, mask, text, signal) => channel(async (send) => {
     } catch {
       continue;
     }
-    /** @type {[string, FileSystemDirectoryHandle][]} */
+    /** @type {[string, FileSystemDirectoryHandle, number][]} */
     const subdirs = [];
     for (const [name, child] of list) {
+      if ((depth === 0 && only && !only.has(name)) || exclude?.test(name)) continue;
       const full = joinPath(dir, name);
       const isDir = child.kind === "directory";
-      if (isDir) subdirs.push([full, /** @type {FileSystemDirectoryHandle} */ (child)]);
-      if (!pattern.test(name)) continue;
-      if (text.length) {
-        if (isDir) continue;
-        const file = await /** @type {FileSystemFileHandle} */ (child).getFile().catch(() => null);
-        if (!file || (await findIn(file, 0, text, signal)) < 0) continue;
-      }
-      send({ found: full, dir: isDir });
+      if (isDir && (options.depth === undefined || depth < options.depth)) subdirs.push([full, /** @type {FileSystemDirectoryHandle} */ (child), depth + 1]);
+      if (!pattern.test(name) || (isDir && (text.length || sized))) continue;
+      const file = isDir ? null : await /** @type {FileSystemFileHandle} */ (child).getFile().catch(() => null);
+      if (!isDir && !file) continue;
+      const size = file?.size ?? 0;
+      const time = Math.floor((file?.lastModified ?? 0) / 1000);
+      if (size < (options.minSize ?? 0) || size > (options.maxSize ?? Infinity)) continue;
+      if (time < (options.after ?? -Infinity) || time > (options.before ?? Infinity)) continue;
+      if (file && text.length && (await contains(file, text, content, signal)) === Boolean(options.without)) continue;
+      send({ found: full, dir: isDir, size, time, mode: isDir ? 0o755 : 0o644 });
       if (++found >= FOUND_LIMIT) {
         send({ done: true, limit: true });
         return;

@@ -9,7 +9,8 @@ import { clamp, printCentered, shorten } from "./text.js";
  * @typedef {{ type: "radio", name: string, text: string, value: string, checked?: boolean }} Radio
  * @typedef {{ type: "input", name: string, value: string, width: number, secret?: boolean }} Input
  * @typedef {{ type: "button", text: string, id: string }} Button
- * @typedef {Label | Check | Radio | Input | Button} Field
+ * @typedef {{ type: "view", height: () => number, draw: (screen: Screen, x: number, y: number, width: number) => void }} View több soros rajz a mezők közt
+ * @typedef {Label | Check | Radio | Input | Button | View} Field
  * @typedef {{ id: string, values: Record<string, string | boolean> }} FormResult
  * @typedef {object} FormOptions
  * @property {string} title
@@ -17,6 +18,7 @@ import { clamp, printCentered, shorten } from "./text.js";
  * @property {"box" | "config"} [colors] szürke ablak, vagy a beállítóablakok ciánja
  * @property {boolean} [centered] a sorok középre igazítva
  * @property {number} [minWidth]
+ * @property {(values: Record<string, string | boolean>) => void} [onChange] ha valamelyik mező értéke változott
  * @property {(radio: Radio, field: (name: string) => Input | undefined) => void} [onChoose] egy rádiógomb kiválasztásakor; a beviteli mezők értéke átírható
  */
 
@@ -27,7 +29,7 @@ const COLORS = {
 
 export class Form {
   #options; #done; #colors;
-  /** @type {{ field: Exclude<Field, Label>, row: number }[]} */
+  /** @type {{ field: Exclude<Field, Label | View>, row: number }[]} */
   #focusable = [];
   #focus = 0;
   #caret = 0; #offset = 0; #typed = false;
@@ -38,7 +40,7 @@ export class Form {
     this.#done = done;
     this.#colors = COLORS[options.colors ?? "box"];
     options.rows.forEach((fields, row) => {
-      for (const field of fields) if (field.type !== "label") this.#focusable.push({ field, row });
+      for (const field of fields) if (field.type !== "label" && field.type !== "view") this.#focusable.push({ field, row });
     });
     this.#startInput();
   }
@@ -95,6 +97,13 @@ export class Form {
 
   /** @param {string} key */
   key(key) {
+    const before = this.#options.onChange && JSON.stringify(this.values);
+    this.#key(key);
+    if (before && before !== JSON.stringify(this.values)) this.#options.onChange?.(this.values);
+  }
+
+  /** @param {string} key */
+  #key(key) {
     const field = this.#current;
     if (key === "Escape" || key === "F10") return this.#done(null);
     if (key === "Enter") {
@@ -170,6 +179,7 @@ export class Form {
       case "check": case "radio": return field.text.length + 4;
       case "input": return field.width;
       case "button": return field.text.length;
+      case "view": return 0;
     }
   }
 
@@ -181,7 +191,8 @@ export class Form {
     const rowWidth = (/** @type {Field[]} */ fields) => fields.reduce((sum, field) => sum + this.#width(field) + gap, -gap);
     const longest = Math.min(screen.cols - 16, Math.max(title.length, this.#options.minWidth ?? 0, ...rows.map(rowWidth)));
     const width = longest + 10;
-    const height = rows.length + 4;
+    const viewHeight = (/** @type {Field[]} */ fields) => (fields[0]?.type === "view" ? fields[0].height() : 1);
+    const height = rows.reduce((sum, fields) => sum + viewHeight(fields), 4);
     const x = clamp(Math.floor((screen.cols - width) / 2), 0, screen.cols - width - 2);
     const y = clamp(Math.floor((screen.rows - height) / 2) - 1, 0, screen.rows - height);
 
@@ -199,8 +210,11 @@ export class Form {
     printCentered(screen, x + Math.floor((width + 1) / 2), y + 1, title);
 
     let cursorAt = /** @type {[number, number] | null} */ (null);
-    rows.forEach((fields, i) => {
-      const rowY = y + 2 + i;
+    let nextY = y + 2;
+    rows.forEach((fields) => {
+      const rowY = nextY;
+      nextY += viewHeight(fields);
+      if (fields[0]?.type === "view") return fields[0].draw(screen, x + 5, rowY, longest);
       if (fields.length === 1 && fields[0].type === "label" && fields[0].text.startsWith("─")) {
         screen.attr(normal);
         screen.printAt(x + 3, rowY, `╟${"─".repeat(longest + 2)}╢`);

@@ -17,7 +17,7 @@ declare(strict_types=1);
  *   action=read path offset length      egy fájl darabja
  *   action=find path offset text        keresés egy fájlban (text: base64)
  *   action=sizes data                   mappák teljes mérete
- *   action=findfiles path mask text     fájlkeresés név és tartalom (base64) szerint
+ *   action=findfiles path mask text options   fájlkeresés; a text base64, az options JSON (tools.php, FindOptions)
  *   action=image path                   egy kép, a valódi típusával
  *   action=load path                    egy egész fájl a szerkesztőnek
  *   action=save path time size force    mentés; a tartalom a kérés törzse
@@ -335,7 +335,7 @@ try {
         'info' => systemInfo(param('path')),
         'drives' => ['drives' => drives()],
         'sizes' => directorySizes(listParam()),
-        'findfiles' => findFiles(param('path'), param('mask'), (string) base64_decode(param('text'))),
+        'findfiles' => findFiles(param('path'), new FindOptions(param('mask'), (string) base64_decode(param('text')), param('options'))),
         'image' => sendImage(param('path')),
         'load' => loadFile(param('path')),
         'save' => saveFile(param('path'), (string) file_get_contents('php://input'), param('time'), param('size'), param('force') === '1'),

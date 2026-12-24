@@ -20,7 +20,7 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
 **Panels**
   Tab            Other panel                 Insert        Select / unselect
   Enter          Enter a directory           Gray + - *    Select, unselect, invert group
-  Ctrl+PgUp      Parent directory            Ctrl+M        Restore the selection
+  Ctrl+PgUp      Parent directory            Gray /        Restore the selection
   Alt+letter     Speed search in the panel   Ctrl+R        Re-read the panel
   Ctrl+F1, F2    Left / right panel on/off   Ctrl+O        Both panels on/off
   Ctrl+P         Other panel on/off          Ctrl+U        Swap panels
@@ -32,10 +32,26 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
 **Files**
   F3  View        F4  Edit         Shift+F4  Edit a new file   F5  Copy
   F6  Rename or move   Ctrl+F6  Rename the file under the cursor
+  Ctrl+M  Rename many files at once
   F7  Make directory   F8  Delete (permanently, there is no trash)
   Ctrl+A  Attributes: permissions and modification time
   Enter on a file runs it if it is executable, or the command of its
   extension in the extension file (F9, Commands).
+
+**Multi-rename** (Ctrl+M, on the selected files)
+  The new name is made of signs and your own text; the list shows the result.
+  [N] name   [N2-5] its 2nd to 5th letter   [N-3-] its last three letters
+  [E] extension   [P] directory's name   [C] counter   [C10+5:3] 010, 015, 020
+  [YMD] [Y-M-D] [hms] date and time of the file   [xYMD] when a photo was taken
+  Find and Replace work on the name so made. Red names are wrong or taken:
+  nothing starts until they are corrected. "edit as Text" opens the names in
+  the editor, one in each line. "unDo last" gives the old names back.
+
+**Find file** (Alt+F7)
+  "More options": size, date, what to leave out, how deep, regular expression.
+  "to Panel" puts the files found into the panel, where they can be selected,
+  viewed, copied, deleted and renamed together. There Ctrl+PgUp goes to the
+  directory of the file, Enter on .. back to where the search started.
 
 **Clipboard**
   Ctrl+C  Copy the selected files    Ctrl+X  Cut (move)    Ctrl+V  Paste here

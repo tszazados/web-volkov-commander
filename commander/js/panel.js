@@ -1,5 +1,6 @@
 // @ts-check
 import { maskToRegExp, sortItems } from "./files.js";
+import { baseName } from "./paths.js";
 import { clamp, groupDigits, humanSize, printCentered, shorten } from "./text.js";
 /**
  * @typedef {{ mode: "all" | "exec" | "custom", mask: string }} Filter
@@ -35,6 +36,11 @@ export class Panel {
   info = /** @type {Info | null} */ (null);
   /** A legutóbbi művelet előtti kijelölés (reStore selection). @type {Set<string>} */
   previousSelection = new Set();
+  /**
+   * Keresés találatai: a path a keresés mappája, a nevek ahhoz képest értendők ("alma/körte.txt"). A label a panel címe.
+   * @type {{ label: string } | null}
+   */
+  results = null;
   /** A legutóbb indított betöltés sorszáma; a régebbi válaszokat eldobjuk. */
   request = 0;
 
@@ -47,9 +53,19 @@ export class Panel {
     return this.kind === "files" ? this.items[this.current] : undefined;
   }
 
-  /** @param {string} path @param {Item[]} items @param {string} [select] erre a névre áll a kurzor, ha megvan */
-  show(path, items, select) {
-    if (path === this.path) {
+  /** Minden tétel, a szűrő által rejtettek is. */
+  get allItems() {
+    return this.#all;
+  }
+
+  /**
+   * @param {string} path @param {Item[]} items @param {string} [select] erre a névre áll a kurzor, ha megvan
+   * @param {{ label: string } | null} [results] ha nem egy mappa tartalma, hanem keresés eredménye
+   */
+  show(path, items, select, results = null) {
+    const same = path === this.path && Boolean(results) === Boolean(this.results);
+    this.results = results;
+    if (same) {
       const marks = this.items.filter((item) => item.selected).map((item) => item.fullName);
       if (marks.length) this.previousSelection = new Set(marks);
     } else {
@@ -57,7 +73,7 @@ export class Panel {
       this.top = 0;
     }
     // Ha a fájl eltűnt, a kurzor ott marad, ahol volt.
-    const fallback = path === this.path && select !== undefined ? this.current : 0;
+    const fallback = same && select !== undefined ? this.current : 0;
     this.path = path;
     this.#all = items;
     this.items = this.#filtered();
@@ -71,8 +87,8 @@ export class Panel {
   #filtered() {
     const mask = this.filter.mode === "custom" ? maskToRegExp(this.filter.mask) : null;
     return this.#all.filter((item) => item.fullName === ".." || (
-      (this.showHidden || !item.fullName.startsWith(".")) &&
-      (item.dir || (this.filter.mode === "exec" ? (item.mode & 0o111) !== 0 : !mask || mask.test(item.fullName)))));
+      (this.showHidden || !baseName(item.fullName).startsWith(".")) &&
+      (item.dir || (this.filter.mode === "exec" ? (item.mode & 0o111) !== 0 : !mask || mask.test(baseName(item.fullName))))));
   }
 
   /** Új szűrő vagy rejtettfájl-beállítás után; a kijelölés és a kurzor megmarad, ha lehet. */
@@ -129,7 +145,7 @@ export class Panel {
   selectGroup(mode, mask) {
     let found = false;
     for (const item of this.items) {
-      if (item.fullName === ".." || (item.dir && mode !== "unselect") || !mask.test(item.fullName)) continue;
+      if (item.fullName === ".." || (item.dir && mode !== "unselect") || !mask.test(baseName(item.fullName))) continue;
       found = true;
       item.selected = mode === "select" || (mode === "invert" && !item.selected);
     }
@@ -233,7 +249,7 @@ export class Panel {
 
     const filtered = this.kind === "files" && this.filter.mode !== "all" ? `${this.filter.mode === "exec" ? "*" : this.filter.mask}  ` : "";
     const title = this.kind === "info" ? " Info " : this.kind === "view" ? " Quick view " : this.kind === "tree" ? " Tree "
-      : ` ${filtered}${shorten(this.path, width - 4 - filtered.length)} `;
+      : ` ${filtered}${shorten(this.results?.label ?? this.path, width - 4 - filtered.length)} `;
     screen.attr(active ? CURSOR : NORMAL);
     printCentered(screen, x + width / 2, 0, title);
   }

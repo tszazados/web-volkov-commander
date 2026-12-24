@@ -1,8 +1,9 @@
 // @ts-check
 import { call, stream } from "./api.js";
 import { Dialog } from "./dialog.js";
-import { archiveOf, canLockArchive, isArchive, prefixOf, resolvePath } from "./paths.js";
+import { archiveOf, baseName, canLockArchive, isArchive, isLocal, joinPath, prefixOf, resolvePath } from "./paths.js";
 import { sealWith } from "./passwords.js";
+import { isTemporary } from "./rename.js";
 import { humanSize, shorten } from "./text.js";
 /**
  * F5, F6, F7, F8: az eredeti ablakaival (VCCOPY.INC, VCF1.INC), kiegészítve az összesítő csíkkal.
@@ -17,6 +18,7 @@ import { humanSize, shorten } from "./text.js";
 const WIDTH = 64;
 const BATCH = 500; // ennyi tétel megy egy kérésben
 const ARCHIVE_BATCH = 20000; // archívumnál több, mert minden kérés végén újra kell írni
+const RENAME_BATCH = 100;
 const SHOW_MS = 150; // ennél rövidebb műveletnél nem villan fel az ablak
 const OK = [" Ok "];
 
@@ -76,8 +78,32 @@ function openProgress(ui, title, text) {
 async function scan(ui, title, path, items, target = "", move = false) {
   const progress = openProgress(ui, title, ["Scanning the directory", path]);
   try {
-    const data = JSON.stringify(items.map((item) => item.fullName));
-    return (await call({ action: "scan", path, data, target, move: move ? "1" : "" }, progress.signal)).items;
+    /** @param {string} folder @param {string[]} names @param {string} to @returns {Promise<Entry[]>} */
+    const ask = async (folder, names, to) =>
+      (await call({ action: "scan", path: folder, data: JSON.stringify(names), target: to, move: move ? "1" : "" }, progress.signal)).items;
+    if (!items.some((item) => item.fullName.includes("/"))) return await ask(path, items.map((item) => item.fullName), target);
+
+    // A keresés találatai több mappából valók: mappánként mérjük fel. Ami egy másik találaton belül van, azzal együtt megy.
+    const dirs = new Set(items.filter((item) => item.dir).map((item) => item.fullName));
+    const covered = (/** @type {string} */ name) => {
+      for (let at = name.lastIndexOf("/"); at > 0; at = name.lastIndexOf("/", at - 1)) if (dirs.has(name.slice(0, at))) return true;
+      return false;
+    };
+    /** @type {Map<string, string[]>} */
+    const folders = new Map();
+    const chosen = items.map((item) => item.fullName).filter((name) => !covered(name));
+    for (const name of chosen) {
+      const folder = name.includes("/") ? joinPath(path, name.slice(0, name.lastIndexOf("/"))) : path;
+      folders.set(folder, [...(folders.get(folder) ?? []), baseName(name)]);
+    }
+    let full = target;
+    if (target !== "") {
+      full = resolvePath(path, target);
+      if ((chosen.length > 1 || target.endsWith("/")) && !full.endsWith("/")) full += "/";
+    }
+    const entries = [];
+    for (const [folder, names] of folders) entries.push(...await ask(folder, names, full));
+    return entries;
   } catch (error) {
     if (!progress.signal.aborted) await fail(ui, title, messageOf(error), items.length === 1 ? items[0].fullName : path);
     return null;
@@ -258,10 +284,10 @@ export async function deleteItems(ui, path, items) {
   if (!entries) return null;
 
   // A nem üres mappákra külön rákérdezünk; a felmérésben a mappa után rögtön a tartalma jön.
-  const prefix = prefixOf(path);
+  const chosen = new Set(items.map((item) => joinPath(path, item.fullName)));
   for (let i = 0; i < entries.length - 1; i++) {
     const { from, dir } = entries[i];
-    if (!dir || from.slice(prefix.length).includes("/") || !entries[i + 1].from.startsWith(from + "/")) continue;
+    if (!dir || !chosen.has(from) || !entries[i + 1].from.startsWith(from + "/")) continue;
     const sure = await ui.ask({
       title, error: true, buttons: [" Delete", "All", "Cancel "],
       text: ["The following subdirectory is not empty.", shorten(from, WIDTH), "Do you still wish to delete it?"],
@@ -278,6 +304,99 @@ export async function deleteItems(ui, path, items) {
     `Total: ${index + 1} of ${count}`,
     bar(index / count),
   ]);
+}
+
+/**
+ * A csoportos átnevezés lépései. Meglévő fájlt sosem ír felül. Esc-re a megkezdett adag után áll meg, így mindig
+ * pontosan tudjuk, mi történt meg.
+ * @param {Ui} ui @param {string} title @param {import("./rename.js").Step[]} steps
+ * @returns {Promise<import("./rename.js").Step[]>} a megtörtént lépések
+ */
+export async function renameSteps(ui, title, steps) {
+  const progress = openProgress(ui, title, []);
+  /** @type {import("./rename.js").Step[]} */
+  const done = [];
+  const lost = new Set(); // átmeneti nevek, amik végül nem jöttek létre
+  let skipErrors = false;
+  const inArchive = steps.some(({ from }) => from.split("/").some(isArchive));
+
+  /** Egy adag. @param {import("./rename.js").Step[]} batch @param {number} index @returns {Promise<string>} a hiba, vagy "" */
+  const run = async (batch, index) => {
+    const [first] = batch;
+    // A böngésző helyi mappáiban a mappa csak a tartalmával együtt, tételenként nevezhető át.
+    const whole = first.dir && isLocal(first.from);
+    const entries = whole
+      ? (await call({ action: "scan", path: joinPath(first.from, ".."), data: JSON.stringify([baseName(first.from)]), target: first.to, move: "1" })).items
+      : batch;
+    let at = 0;
+    let finished = false;
+    let error = "";
+    try {
+      for await (const message of stream({ action: "move", data: JSON.stringify(entries), mode: "ask", first: "" })) {
+        if (message.at !== undefined) {
+          at = message.at;
+          const step = whole ? first : batch[at];
+          progress.update(["Renaming", step.from, "to", baseName(step.to), bar((index + (whole ? 0 : at)) / steps.length)]);
+        }
+        if (message.archive) progress.update(["Updating the archive", message.archive, "", bar(message.size ? (message.bytes ?? 0) / message.size : 0)]);
+        if (message.failed) return message.failed;
+        if (message.stop !== undefined) {
+          at = message.stop;
+          error = message.exists ? "A file with this name already exists" : message.error ?? "Unknown error";
+        }
+        if (message.done) finished = true;
+      }
+      if (!finished && !error) error = "The connection was lost";
+    } catch (problem) {
+      error = messageOf(problem);
+    }
+    if (whole) {
+      if (!error) done.push(first);
+    } else done.push(...(error ? batch.slice(0, at) : batch));
+    return error;
+  };
+
+  try {
+    let index = 0;
+    while (index < steps.length && !progress.signal.aborted) {
+      if (lost.has(steps[index].from)) {
+        index++;
+        continue;
+      }
+      let size = 1;
+      const single = (/** @type {import("./rename.js").Step} */ step) => (step.dir && isLocal(step.from)) || lost.has(step.from);
+      const most = inArchive ? ARCHIVE_BATCH : RENAME_BATCH;
+      while (!single(steps[index]) && size < most && index + size < steps.length && !single(steps[index + size])) size++;
+      const before = done.length;
+      const error = await run(steps.slice(index, index + size), index);
+      if (!error) {
+        index += size;
+        continue;
+      }
+      index += done.length - before;
+      const step = steps[index];
+      if (!step) break;
+      if (!skipErrors) {
+        const answer = await ui.ask({
+          title, error: true, buttons: ["Skip", "skip All", "Cancel"],
+          text: ["Can't rename the " + (step.dir ? "directory" : "file"), step.from, `to ${baseName(step.to)}`, error].map((line) => shorten(line, WIDTH)),
+        });
+        if (!answer || answer.button === 2) break;
+        skipErrors = answer.button === 1;
+      }
+      if (isTemporary(step.to)) lost.add(step.to);
+      index++;
+    }
+    // Ami félúton maradt (megszakítás vagy hiba), visszakapja a régi nevét.
+    const left = done.filter(({ to }) => isTemporary(to) && !done.some(({ from }) => from === to));
+    for (const { from, to, dir } of left) {
+      const error = await run([{ from: to, to: from, dir }], steps.length - 1);
+      if (error) await fail(ui, title, "This file got a temporary name, rename it by hand:", to, error);
+    }
+  } finally {
+    progress.close();
+  }
+  return done;
 }
 
 /** F7. @param {Ui} ui @param {string} path @returns {Promise<string | null>} az új mappa teljes útvonala */

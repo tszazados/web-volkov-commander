@@ -25,8 +25,11 @@ var (
 	getClipboardData     = user32.NewProc("GetClipboardData")
 	isClipboardFormat    = user32.NewProc("IsClipboardFormatAvailable")
 	globalSize           = kernel.NewProc("GlobalSize")
-	ownClipboard         uint32 // a sorszám az utolsó saját írásunk után: azt nem küldjük vissza
 )
+
+// ownMark: ezzel a formátummal jelöljük, amit mi tettünk oda; azt nem küldjük vissza. A sorszám erre nem jó:
+// a rendszer a formátumok átalakításakor is lépteti.
+const ownMark = "tszazados.WebCommander.FromPhone"
 
 func canWriteClip() bool { return true }
 
@@ -94,10 +97,7 @@ func readClip() (*clipContent, error) {
 	var result *clipContent
 	var bitmap []byte
 	err := withClipboard(func() error {
-		phone.lock.Lock()
-		own := ownClipboard
-		phone.lock.Unlock()
-		if clipboardSerial() == own || available(cfHDrop) || secretClip() {
+		if available(namedFormat(ownMark)) || available(cfHDrop) || secretClip() {
 			return nil
 		}
 		if available(cfUnicodeText) {
@@ -165,9 +165,6 @@ func writeClip(content clipContent) error {
 				return err
 			}
 		}
-		phone.lock.Lock()
-		ownClipboard = clipboardSerial()
-		phone.lock.Unlock()
-		return nil
+		return setClipboard(namedFormat(ownMark), []byte{1})
 	})
 }

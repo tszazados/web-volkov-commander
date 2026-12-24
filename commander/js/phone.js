@@ -93,8 +93,8 @@ export class CodeWindow {
 
   /** @param {Screen} screen */
   draw(screen) {
-    const width = clamp(46, 20, screen.cols - 2);
-    const height = clamp(28, 12, screen.rows - 2);
+    const width = clamp(52, 20, screen.cols - 2);
+    const height = clamp(30, 12, screen.rows - 2);
     const x = Math.floor((screen.cols - width) / 2);
     const y = Math.floor((screen.rows - height) / 2);
     screen.attr(0x70);

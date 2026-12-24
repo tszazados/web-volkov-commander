@@ -37,6 +37,7 @@ type pairing struct {
 	Origin    string    `json:"origin"`
 	TokenHash string    `json:"tokenHash"`
 	Created   time.Time `json:"created"`
+	Commands  bool      `json:"commands,omitempty"` // futtathat-e parancsokat; csak itt, a gépen kapcsolható be
 }
 
 type settings struct {
@@ -67,6 +68,7 @@ func main() {
 	prepareConsole()
 	flag.IntVar(&port, "port", defaultPort, "the port to listen on (127.0.0.1 only)")
 	unpair := flag.Bool("unpair", false, "forget every paired browser and exit")
+	commands := flag.String("commands", "", "\"on\" or \"off\": let the paired browsers run commands on this computer, and exit")
 	flag.BoolVar(&background, "background", false, "start without a notification (used by the automatic start)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	api := flag.Bool("api", false, "serve one request from the standard input (used by api.php on the server)")
@@ -96,6 +98,16 @@ func main() {
 		state.Pairings = nil
 		saveSettings()
 		fmt.Println("Every paired browser has been forgotten.")
+		return
+	}
+
+	if *commands != "" {
+		if *commands != "on" && *commands != "off" {
+			fmt.Fprintln(os.Stderr, "Use -commands on or -commands off.")
+			os.Exit(2)
+		}
+		allowCommands(*commands == "on")
+		fmt.Println("If the helper is running, exit it and start it again.")
 		return
 	}
 
@@ -146,20 +158,25 @@ func hashToken(token string) string {
 
 // authorized: a kérés tokenje egy párosított böngészőé, és ugyanarról az oldalról jön.
 func authorized(r *http.Request) bool {
+	stateLock.Lock()
+	defer stateLock.Unlock()
+	return pairingOf(r) != nil
+}
+
+// pairingOf: a kérés párosítása; a stateLock már a hívóé.
+func pairingOf(r *http.Request) *pairing {
 	token, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !found || token == "" {
-		return false
+		return nil
 	}
 	hash := hashToken(token)
 	origin := r.Header.Get("Origin")
-	stateLock.Lock()
-	defer stateLock.Unlock()
-	for _, p := range state.Pairings {
+	for i, p := range state.Pairings {
 		if subtle.ConstantTimeCompare([]byte(p.TokenHash), []byte(hash)) == 1 && (origin == "" || origin == p.Origin) {
-			return true
+			return &state.Pairings[i]
 		}
 	}
-	return false
+	return nil
 }
 
 // localHost: más névvel érkező kérés egy idegen domain trükkje lehet (DNS rebinding).
@@ -194,7 +211,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 
 	switch r.URL.Path {
 	case "/hello":
-		writeJSON(w, http.StatusOK, map[string]any{"app": "web-volkov-commander-helper", "version": version, "os": runtime.GOOS, "authorized": authorized(r)})
+		writeJSON(w, http.StatusOK, map[string]any{"app": "web-volkov-commander-helper", "version": version, "os": runtime.GOOS, "authorized": authorized(r), "commands": pairedCommands(r)})
 	case "/pair":
 		handlePairing(w, r)
 	case "/api":

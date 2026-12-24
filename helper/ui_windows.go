@@ -25,7 +25,7 @@ const (
 	nifMessage, nifIcon, nifTip, nifInfo, nifShow = 1, 2, 4, 16, 128
 	niifUser, niifLargeIcon                       = 4, 32
 	menuOpen, menuExit, menuAutomatic, menuSource = 1, 2, 3, 4
-	menuPhone                                     = 5
+	menuPhone, menuCommands                       = 5, 6
 	emSetSel, emScrollCaret, emSetLimit           = 0x00B1, 0x00B7, 0x00C5
 )
 
@@ -274,6 +274,12 @@ func showMenu() {
 		checked = 8 // MF_CHECKED
 	}
 	appendMenu.Call(menu, checked, menuAutomatic, pointer(wide("&Start with Windows")))
+	allowed := commandsAllowed()
+	checked = 0
+	if allowed {
+		checked = 8
+	}
+	appendMenu.Call(menu, checked, menuCommands, pointer(wide("Allow &commands from the Commander")))
 	paired, paused := phonePaired()
 	if paired {
 		checked = 8
@@ -296,6 +302,8 @@ func showMenu() {
 		openWindow()
 	case menuAutomatic:
 		toggleAutostart()
+	case menuCommands:
+		allowCommands(!allowed)
 	case menuPhone:
 		if err := setPaused(!paused); err != nil {
 			say(explain(err))

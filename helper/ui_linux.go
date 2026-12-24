@@ -61,6 +61,7 @@ func runUI() {
 		systray.SetOnTapped(showJournal) // bal gomb
 		open := systray.AddMenuItem("Open", "Show the messages")
 		automatic := systray.AddMenuItemCheckbox("Start at sign-in", "Start automatically", autostartEnabled())
+		commands := systray.AddMenuItemCheckbox("Allow commands from the Commander", "Let the paired browsers run programs on this computer", commandsAllowed())
 		source := systray.AddMenuItem("GitHub page", "Open the page of the program")
 		systray.AddSeparator()
 		exit := systray.AddMenuItem("Exit", "Stop the program")
@@ -74,6 +75,12 @@ func runUI() {
 						automatic.Check()
 					} else {
 						automatic.Uncheck()
+					}
+				case <-commands.ClickedCh:
+					if allowCommands(!commands.Checked()) {
+						commands.Check()
+					} else {
+						commands.Uncheck()
 					}
 				case <-source.ClickedCh:
 					launch("xdg-open", sourceURL)

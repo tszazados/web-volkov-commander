@@ -210,8 +210,17 @@ func dispatch(q request) (any, error) {
 		return nil, duplicatesAction(q)
 	case "findfiles":
 		return nil, findFilesAction(q)
-	case "run", "stop":
-		return nil, fail("Commands can't be run here yet")
+	case "run", "stop", "open":
+		if serverMode { // a szerveren az api.php dolga
+			return nil, fail("Unknown action")
+		}
+		switch q.text("action") {
+		case "stop":
+			return stopAction(q)
+		case "open":
+			return openAction(q)
+		}
+		return nil, runAction(q)
 	}
 	return nil, fail("Unknown action")
 }

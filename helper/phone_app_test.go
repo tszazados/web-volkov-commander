@@ -128,8 +128,8 @@ func TestAndroid(t *testing.T) {
 	both(clipContent{clipText, []byte("Árvíztűrő\nüzenet 😀")}, "text")
 	both(clipContent{clipPNG, testPNG(t)}, "image")
 
-	// Megosztás menü és csempe.
-	adb(t, "shell", "am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'megosztva' "+androidPackage+"/.ShareActivity")
+	// Megosztás menü és csempe. (Itt a -W örökké várna, mert az activity ablak nélkül végez.)
+	adb(t, "shell", "am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'megosztva' "+androidPackage+"/.ShareActivity")
 	if got := waitFile(t, file, 30*time.Second); got != "megosztva" {
 		t.Fatal(got)
 	}

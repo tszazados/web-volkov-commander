@@ -32,14 +32,16 @@ jobs:
           "$bin/sdkmanager" --install "$image" emulator platform-tools > /dev/null
           echo no | "$bin/avdmanager" create avd -n test -k "$image" -d pixel_5
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
-          timeout 400 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done; sleep 15; settings put global window_animation_scale 0; settings put system screen_off_timeout 1800000; locksettings set-disabled true'
+          nohup "$ANDROID_HOME/emulator/emulator" -avd test -memory 4096 -cores 4 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          timeout 400 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done; sleep 45; settings put global hide_error_dialogs 1; settings put global window_animation_scale 0; settings put system screen_off_timeout 1800000; locksettings set-disabled true'
       - name: Test
         working-directory: helper
         shell: bash
         run: |
           mkdir -p ../shots
-          ANDROID_TEST_APK="$PWD/../android/dist/web-commander.apk" ANDROID_TEST_SHOTS="$PWD/../shots" go test -count=1 -timeout 15m -v -run 'TestAndroid|TestPhone' . | tee test.log
+          ANDROID_TEST_APK="$PWD/../android/dist/web-commander.apk" ANDROID_TEST_SHOTS="$PWD/../shots" go test -count=1 -timeout 15m -v -run 'TestAndroid|TestPhone' . | tee test.log || true
+          adb logcat -d > ../shots/logcat.txt
+          adb logcat -d -b events | grep am_anr > ../shots/anr.txt || true
           grep -q -- '--- PASS: TestAndroid' test.log
       - if: always()
         uses: actions/upload-artifact@v4

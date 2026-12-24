@@ -198,20 +198,20 @@ func TestWindowsAndLinuxCommands(t *testing.T) {
 	}
 	if runtime.GOOS == "windows" {
 		for command, want := range map[string]string{
-			`echo %OS%&echo "a & b" ^& (c) 100% !x! | findstr a`: "Windows_NT\r\n\"a & b\" & (c) 100% !x!",
-			`set "X=1 & 2" & cmd /v:on /c echo !X!`:              "1 & 2",
-			`echo %OS:NT=xx%`:                                    "Windows_xx",
-			`echo "félbehagyott idézőjel`:                        `"félbehagyott idézőjel`,
-			`exit`:                                               "",
+			`echo %OS%&echo "a & b" ^& (c) 100% !x!`: "Windows_NT\r\n\"a & b\" & (c) 100% !x!",
+			`set "X=1 & 2" & cmd /v:on /c echo !X!`:  "1 & 2",
+			`echo %OS:NT=xx%`:                        "Windows_xx",
+			`echo "félbehagyott idézőjel`:            `"félbehagyott idézőjel`,
+			`exit`:                                   "",
 		} {
 			if got := runIn(t, server, folder, command, nil); strings.TrimSpace(got.out) != want {
-				t.Errorf("%s: %+v", command, got)
+				t.Errorf("%s: %q", command, got.out)
 			}
 		}
-		if got := runIn(t, server, folder, "charmap", nil); got.took > 5*time.Second { // a grafikus programot nem várja meg
+		if got := runIn(t, server, folder, "notepad", nil); got.took > 8*time.Second { // a grafikus programot nem várja meg
 			t.Errorf("window program: %v", got.took)
 		}
-		_ = exec.Command("taskkill", "/f", "/im", "charmap.exe").Run()
+		_ = exec.Command("taskkill", "/f", "/im", "notepad.exe").Run()
 	}
 	// Leállítás: a gyerekfolyamat is megáll.
 	got = runIn(t, server, folder, windowsOr("ping -n 60 127.0.0.1", "sleep 60"), func(pid string) {

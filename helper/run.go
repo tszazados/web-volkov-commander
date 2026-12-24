@@ -25,7 +25,9 @@ type job struct {
 	folder func() string
 	stop   func(force bool)
 	hangup func() // a Commander elment
-	close  func()
+	// windowed: már csak ablakos programra vár; azzal nem kell. Ahol nincs ilyen, ott nil.
+	windowed func() bool
+	close    func()
 }
 
 var (
@@ -171,6 +173,9 @@ func runAction(q request) error {
 			deadline = time.After(time.Second) // egy háttérben maradt program ne tartsa fel
 		case <-alive.C:
 			aborted = stream.send(map[string]any{}) != nil
+			if folderAfter == nil && started.windowed != nil && started.windowed() {
+				return nil // a program tovább fut, a Commander is használható
+			}
 		case <-q.r.Context().Done():
 			aborted = true
 		case <-deadline:

@@ -11,5 +11,5 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version: stable, cache: false }
-      - run: go test -run "Windows|CmdOutput" -v .
+      - run: go test -run "Windows|CmdOutput" -timeout 2m -v .
         working-directory: helper

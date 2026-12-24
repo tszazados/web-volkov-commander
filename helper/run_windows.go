@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
@@ -12,7 +13,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// startCommand: a cmd /k módban fut, mert így a grafikus programokat nem várja meg, mint a megszokott ablakában;
+// startCommand: a cmd /k módban fut, mert így a parancs után kiírja a készenléti jelét, benne a mappával;
 // a bemenete üres, ezért a parancs után magától kilép. A cmd az induláskori kódlappal ír, ezért egy külső
 // cmd előbb UTF-8-ra állítja a közös konzolt.
 func startCommand(folder, command string, _, _ uint16) (*job, error) {
@@ -56,9 +57,10 @@ func startCommand(folder, command string, _, _ uint16) (*job, error) {
 		},
 		folder: func() string { return output.folder },
 		// Ablak nélküli konzolnak nem küldhető Ctrl+C: elsőre is leállítjuk, mindazzal, amit elindított.
-		stop:   func(bool) { _ = windows.TerminateJobObject(group, 1) },
-		hangup: func() { _ = windows.TerminateJobObject(group, 1) },
-		close:  func() { reader.Close(); _ = windows.CloseHandle(group) },
+		stop:     func(bool) { _ = windows.TerminateJobObject(group, 1) },
+		windowed: func() bool { return onlyWindows(group) },
+		hangup:   func() { _ = windows.TerminateJobObject(group, 1) },
+		close:    func() { reader.Close(); _ = windows.CloseHandle(group) },
 	}, nil
 }
 
@@ -91,4 +93,57 @@ func openFileWithProgram(path string) error {
 	}
 	folder, _ := windows.UTF16PtrFromString(filepath.Dir(path))
 	return windows.ShellExecute(0, verb, file, nil, folder, windows.SW_SHOWNORMAL)
+}
+
+var (
+	enumWindows        = user32.NewProc("EnumWindows")
+	windowOwners       = map[uint32]bool{}
+	windowOwnersLock   sync.Mutex
+	collectWindowOwner = syscall.NewCallback(func(window, _ uintptr) uintptr { // egyszer: a visszahívások száma véges
+		if visible, _, _ := isWindowVisible.Call(window); visible != 0 {
+			var owner uint32
+			_, _ = windows.GetWindowThreadProcessId(windows.HWND(window), &owner)
+			windowOwners[owner] = true
+		}
+		return 1
+	})
+)
+
+// onlyWindows: a parancsból a cmd-ken kívül már csak olyan program fut, amelynek látható ablaka van.
+func onlyWindows(group windows.Handle) bool {
+	var list struct {
+		Assigned, Count uint32
+		Ids             [256]uintptr
+	}
+	if windows.QueryInformationJobObject(group, windows.JobObjectBasicProcessIdList, uintptr(unsafe.Pointer(&list)), uint32(unsafe.Sizeof(list)), nil) != nil {
+		return false
+	}
+	windowOwnersLock.Lock()
+	defer windowOwnersLock.Unlock()
+	clear(windowOwners)
+	enumWindows.Call(collectWindowOwner, 0)
+	found := false
+	for _, id := range list.Ids[:min(int(list.Count), len(list.Ids))] {
+		switch {
+		case windowOwners[uint32(id)]:
+			found = true
+		case !strings.EqualFold(programOf(uint32(id)), "cmd.exe"):
+			return false
+		}
+	}
+	return found
+}
+
+func programOf(id uint32) string {
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, id)
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseHandle(process)
+	name := make([]uint16, 1024)
+	size := uint32(len(name))
+	if windows.QueryFullProcessImageName(process, 0, &name[0], &size) != nil {
+		return ""
+	}
+	return filepath.Base(windows.UTF16ToString(name[:size]))
 }

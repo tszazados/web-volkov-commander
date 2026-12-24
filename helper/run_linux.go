@@ -6,8 +6,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -45,6 +47,14 @@ func openTerminal() (*os.File, *os.File, error) {
 	return master, slave, nil
 }
 
+// Ha a segédprogramot háttérből indították, a Ctrl+C jelzését letiltva kapta, és a parancsok is így örökölnék.
+// A figyelt jelzés a gyerekeknél visszaáll az eredetire; mi továbbra sem törődünk vele.
+var unblockInterrupt = sync.OnceFunc(func() {
+	if signal.Ignored(syscall.SIGINT) {
+		signal.Notify(make(chan os.Signal, 1), syscall.SIGINT)
+	}
+})
+
 func startCommand(folder, command string, cols, rows uint16) (*job, error) {
 	master, slave, err := openTerminal()
 	if err != nil {
@@ -57,6 +67,7 @@ func startCommand(folder, command string, cols, rows uint16) (*job, error) {
 		return nil, err
 	}
 	defer reporter.Close()
+	unblockInterrupt()
 	shell := exec.Command("bash", "-lc", shellScript, "commander", command, fmt.Sprint(cols), fmt.Sprint(rows))
 	shell.Dir = folder
 	shell.Env = append(os.Environ(), "PWD="+folder, "TERM=linux", "PAGER=cat", "GIT_PAGER=cat", "SYSTEMD_PAGER=cat")
@@ -86,11 +97,11 @@ func startCommand(folder, command string, cols, rows uint16) (*job, error) {
 			return string(after)
 		},
 		stop: func(force bool) {
-			signal := syscall.SIGINT
+			kind := syscall.SIGINT
 			if force {
-				signal = syscall.SIGKILL
+				kind = syscall.SIGKILL
 			}
-			_ = syscall.Kill(-group, signal)
+			_ = syscall.Kill(-group, kind)
 		},
 		hangup: func() { _ = syscall.Kill(-group, syscall.SIGHUP) },
 		close: func() {

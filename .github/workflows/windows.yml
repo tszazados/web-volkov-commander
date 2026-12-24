@@ -2,7 +2,7 @@
 name: Windows
 on:
   push:
-    branches: [main, commands]
+    branches: [main]
     paths: ["helper/**", ".github/workflows/windows.yml"]
 jobs:
   test:

@@ -125,9 +125,6 @@ func onlyWindows(group windows.Handle) bool {
 	defer windowOwnersLock.Unlock()
 	clear(windowOwners)
 	enumWindows.Call(collectWindowOwner, 0)
-	for _, id := range list.Ids[:min(int(list.Count), len(list.Ids))] {
-		println("DEBUG", programOf(uint32(id)), windowOwners[uint32(id)], len(windowOwners))
-	}
 	found := false
 	for _, id := range list.Ids[:min(int(list.Count), len(list.Ids))] {
 		switch {

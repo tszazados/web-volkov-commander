@@ -75,6 +75,9 @@ it contains no code from it.
   start, exit). When the server has a newer version than the running one, the Commander offers it.
   On Linux the icon needs a desktop with a tray (KDE, or GNOME with the AppIndicator extension); without
   one it runs in the terminal.
+  It can also run commands in this computer's directories and open files with their programs (Enter), but only after
+  you allow it in the menu of its icon ("Allow commands from the Commander", or `-commands on`). It is off by default,
+  no page can turn it on, a browser paired later doesn't get it, and every command is listed in its window.
 - **Network connections** (SFTP, FTPS and FTP): "Network connections" in the drive chooser keeps a list of
   servers, and the helper connects to them from the browser's computer, so passwords never pass through the
   Commander's server. Paths look like `net:name/var/www`. The first time a server shows its key fingerprint;

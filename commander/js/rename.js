@@ -1,6 +1,6 @@
 // @ts-check
 import { readPart } from "./api.js";
-import { baseName, dirName, joinPath } from "./paths.js";
+import { baseName, dirName, folderOf, joinPath } from "./paths.js";
 /**
  * Ctrl+M: csoportos átnevezés, a Total Commander mintájának jeleivel. Itt a nevek kiszámítása van, az ellenőrzésük
  * és az átnevezések sorrendje; az ablak a renamer.js-ben, a végrehajtás az operations.js-ben.
@@ -21,7 +21,7 @@ export const PLAIN = { name: "[N]", ext: "[E]", find: "", replace: "", regex: fa
 /** @param {Item} item @param {string} base a panel mappája @returns {Source} */
 export function sourceOf(item, base) {
   const full = baseName(item.fullName);
-  const folder = item.fullName.slice(0, Math.max(0, item.fullName.lastIndexOf("/")));
+  const folder = folderOf(base, item.fullName);
   const dot = item.dir ? -1 : full.lastIndexOf(".");
   return {
     item, folder, parent: baseName(folder || base),

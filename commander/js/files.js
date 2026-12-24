@@ -1,8 +1,8 @@
 // @ts-check
 import { call } from "./api.js";
-import { openedArchives } from "./paths.js";
+import { baseName, openedArchives } from "./paths.js";
 /**
- * @typedef {{ fullName: string, name: string, ext: string, dir: boolean, size: number, date: Date, order: number, selected: boolean, mode: number, sized?: boolean, group?: number }} Item
+ * @typedef {{ fullName: string, name: string, ext: string, dir: boolean, size: number, date: Date, order: number, selected: boolean, mode: number, attributes?: number, sized?: boolean, group?: number }} Item
  * @typedef {{ device: string, mount: string, total: number, free: number, memory: number, memoryFree: number, dirinfo: string | null, local?: boolean, helper?: string, network?: string }} Info
  * @typedef {{ device: string, path: string, type: string, total: number, free: number }} Drive
  * @typedef {"name" | "ext" | "time" | "size" | "unsorted"} Sort
@@ -25,7 +25,7 @@ export async function listDirectory(path) {
 }
 
 /**
- * @typedef {{ name: string, dir: boolean, size: number, time: number, mode: number, group?: number }} RawItem
+ * @typedef {{ name: string, dir: boolean, size: number, time: number, mode: number, attributes?: number, group?: number }} RawItem
  * A név a keresés találatainál mappával együtt van: "alma/körte.txt".
  * @param {RawItem} raw @param {number} order @returns {Item}
  */
@@ -42,6 +42,7 @@ export function makeItem(raw, order) {
     order,
     selected: false,
     mode: raw.mode ?? 0,
+    ...(raw.attributes === undefined ? {} : { attributes: raw.attributes }),
     group: raw.group,
   };
 }
@@ -72,4 +73,10 @@ export function maskToRegExp(mask) {
   return new RegExp(`^${source}$`, "iu");
 }
 
-export { archiveOf, baseName, canCreateArchive, dirName, driveRoot, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, networkName, opensOnEnter, isArchive, maybeInArchive, prefixOf, resolvePath } from "./paths.js";
+export { TEMP, archiveOf, baseName, canCreateArchive, dirName, folderOf, driveRoot, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, networkName, opensOnEnter, isArchive, maybeInArchive, prefixOf, resolvePath } from "./paths.js";
+
+/** A Windows attribútumai; csak ott van az Item-nek attributes mezője. */
+export const READONLY = 1, HIDDEN = 2, SYSTEM = 4, ARCHIVE = 32;
+
+/** Rejtett-e: ponttal kezdődik a neve, vagy a Windows annak tudja. @param {Item} item */
+export const isHidden = (item) => item.fullName !== ".." && (baseName(item.fullName).startsWith(".") || ((item.attributes ?? 0) & HIDDEN) !== 0);

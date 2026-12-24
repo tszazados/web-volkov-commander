@@ -1,5 +1,5 @@
 // @ts-check
-import { driveRoot, joinPath, listDirectory } from "./files.js";
+import { driveRoot, joinPath, listDirectory, isHidden } from "./files.js";
 import { splitDrive } from "./paths.js";
 import { clamp, printCentered, shorten } from "./text.js";
 /**
@@ -38,7 +38,7 @@ export class DirTree {
     if (!target.children) {
       const items = await listDirectory(target.path);
       target.children = items
-        .filter((item) => item.dir && item.fullName !== ".." && (this.#showHidden || !item.fullName.startsWith(".")))
+        .filter((item) => item.dir && item.fullName !== ".." && (this.#showHidden || !isHidden(item)))
         .sort((a, b) => collator.compare(a.fullName, b.fullName))
         .map((item) => node(joinPath(target.path, item.fullName), item.fullName, target));
     }

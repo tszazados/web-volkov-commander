@@ -125,3 +125,34 @@ func hasPathPrefix(path, folder string) bool {
 	outer := strings.TrimRight(strings.ToLower(filepath.Clean(folder)), `\`) + `\`
 	return strings.HasPrefix(clean, outer) && !samePath(path, folder)
 }
+
+// fileAttributes: a fájl állítható attribútumai; nil, ha nem a gép saját fájlja.
+func fileAttributes(info os.FileInfo) *uint32 {
+	data, ok := info.Sys().(*syscall.Win32FileAttributeData)
+	if !ok {
+		return nil
+	}
+	found := data.FileAttributes & changeable
+	return &found
+}
+
+func setFileAttributes(path string, set, clear uint32) error {
+	pointer, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	old, err := syscall.GetFileAttributes(pointer)
+	if err != nil {
+		return err
+	}
+	// Csak ezek állíthatók a SetFileAttributes-szal; a többit (mappa, tömörített, titkosított) a rendszer megtartja.
+	const settable = changeable | 0x100 | 0x1000 | 0x2000 // ideiglenes, offline, nem indexelt
+	wanted := (old&settable | set) &^ clear
+	if wanted == old&settable {
+		return nil
+	}
+	if wanted == 0 {
+		wanted = syscall.FILE_ATTRIBUTE_NORMAL
+	}
+	return syscall.SetFileAttributes(pointer, wanted)
+}

@@ -34,7 +34,8 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   F6  Rename or move   Ctrl+F6  Rename the file under the cursor
   Ctrl+M  Rename many files at once
   F7  Make directory   F8  Delete (permanently, there is no trash)
-  Ctrl+A  Attributes: permissions and modification time
+  Ctrl+A  Attributes: permissions (on Windows read-only, hidden, system and
+  archive) and modification time. [?] differs on the files, and stays so.
   Enter on a file runs it if it is executable, or the command of its
   extension in the extension file (F9, Commands).
 
@@ -44,8 +45,9 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   [E] extension   [P] directory's name   [C] counter   [C10+5:3] 010, 015, 020
   [YMD] [Y-M-D] [hms] date and time of the file   [xYMD] when a photo was taken
   Find and Replace work on the name so made. Red names are wrong or taken:
-  nothing starts until they are corrected. "edit as Text" opens the names in
-  the editor, one in each line. "unDo last" gives the old names back.
+  nothing starts until they are corrected. "as Text" opens the names in the
+  editor, one in each line. "unDo" gives the old names of the last one back.
+  "saVed" keeps your templates: Ins saves the present one, Enter uses one.
 
 **Find file** (Alt+F7)
   "More options": size, date, what to leave out, how deep, regular expression.
@@ -55,6 +57,15 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   "search in Archives too" looks into zip, 7z, rar, tar and similar files, also
   into those inside them, but not into documents (docx) and programs (apk).
   Locked ones are skipped, unless you have already given their password.
+  "saVed" keeps your searches: Ins saves the present one, Enter fills it in.
+
+**Temporary panel** (F9, Commands; = in the drive list)
+  Collects files from any number of places: directories, drives, network
+  connections, archives. F5 or F6 from the other panel only puts them on the
+  list; the files stay where they are. From here they can be copied, moved,
+  renamed, packed and viewed together. F8 asks whether to remove them only from
+  the list or to delete the files. Ctrl+PgUp goes to the directory of the file,
+  Enter on .. leaves the panel. The browser remembers the list.
 
 **All files below** (Ctrl+B)
   Shows the files of all subdirectories in one panel. Ctrl+B again goes back,
@@ -129,13 +140,17 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
 **Other**
   F1 Help   F2 User menu   F9 Menu   F10 Quit   Alt+F5 Memory   Alt+F7 Find file
   Shift+F9 Save the setup on the server. Ctrl+Q on a directory counts its
-  files and size, on an image it shows the picture.
+  files and size, on an image it shows the picture,
+  on a PDF the first page.
 
 **Viewer (F3)**
   F2  Wrap / unwrap      F4, Enter  Hex / text      F7  Search
   Shift+F7  Next         Ctrl+Left, Right  40 columns     Esc, F10  Quit
   An image is shown as a picture: arrows, PgUp, PgDn  Previous / next image,
-  F4  As text. Options / View images as pictures turns this off.
+  F4  As text. Options / View images and PDFs turns both off.
+  A PDF is shown in pages: PgUp, PgDn, arrows  Move, Left, Right  Page,
+  Home, End  First / last page, F5  Go to page, F2  Whole page / full width,
+  + -  Zoom, F7, Shift+F7  Search, F4  As text.
 
 **Editor (F4)**
   F2, Ctrl+S  Save       Shift+F2  Save as          Shift+F10  Save and quit

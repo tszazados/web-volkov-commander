@@ -1,7 +1,7 @@
 // @ts-check
 import { call, stream } from "./api.js";
 import { Dialog } from "./dialog.js";
-import { archiveOf, baseName, canLockArchive, isArchive, isLocal, joinPath, prefixOf, resolvePath } from "./paths.js";
+import { TEMP, archiveOf, baseName, canLockArchive, dirName, isArchive, isLocal, joinPath, ownerOf, prefixOf, resolvePath } from "./paths.js";
 import { sealWith } from "./passwords.js";
 import { isTemporary } from "./rename.js";
 import { humanSize, shorten } from "./text.js";
@@ -95,12 +95,13 @@ async function scan(ui, title, path, items, target = "", move = false) {
     const folders = new Map();
     const chosen = items.map((item) => item.fullName).filter((name) => !covered(name));
     for (const name of chosen) {
-      const folder = name.includes("/") ? joinPath(path, name.slice(0, name.lastIndexOf("/"))) : path;
+      const folder = name.includes("/") ? dirName(joinPath(path, name)) : path;
       folders.set(folder, [...(folders.get(folder) ?? []), baseName(name)]);
     }
     let full = target;
     if (target !== "") {
-      full = resolvePath(path, target);
+      // Az átmeneti panelen egy fájl új neve a saját mappájában értendő.
+      full = resolvePath(path === TEMP && chosen.length === 1 ? dirName(chosen[0]) : path, target);
       if ((chosen.length > 1 || target.endsWith("/")) && !full.endsWith("/")) full += "/";
     }
     // Sok mappánál egyszerre többet kérdezünk; a sorrend marad.
@@ -139,7 +140,10 @@ async function processEntries(ui, action, title, entries, describeProgress, mode
   const size = entries.some(({ from, to }) => `${from}/${to ?? ""}`.split("/").some(isArchive)) ? ARCHIVE_BATCH : BATCH;
   try {
     while (index < entries.length) {
-      const batch = entries.slice(index, index + size);
+      let batch = entries.slice(index, index + size);
+      // Több helyről gyűjtött fájlok: egy kérés csak egy gazdáé lehet.
+      const other = batch.findIndex(({ from }) => ownerOf(from) !== ownerOf(batch[0].from));
+      if (other > 0) batch = batch.slice(0, other);
       const data = JSON.stringify(batch.map(({ from, to, remove, dir }) => ({ from, to, remove, dir })));
       let stopped = null;
       let done = false;
@@ -431,7 +435,8 @@ export async function renameSteps(ui, title, steps) {
       let size = 1;
       const single = (/** @type {import("./rename.js").Step} */ step) => (step.dir && isLocal(step.from)) || lost.has(step.from);
       const most = inArchive ? ARCHIVE_BATCH : RENAME_BATCH;
-      while (!single(steps[index]) && size < most && index + size < steps.length && !single(steps[index + size])) size++;
+      const owner = ownerOf(steps[index].from);
+      while (!single(steps[index]) && size < most && index + size < steps.length && !single(steps[index + size]) && ownerOf(steps[index + size].from) === owner) size++;
       const before = done.length;
       const error = await run(steps.slice(index, index + size), index);
       if (!error) {

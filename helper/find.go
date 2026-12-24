@@ -393,7 +393,11 @@ func describe(fs filesystem, path string, info os.FileInfo) map[string]any {
 	if info.IsDir() {
 		size = 0
 	}
-	return map[string]any{"found": fs.client(path), "dir": info.IsDir(), "size": size, "time": info.ModTime().Unix(), "mode": unixMode(info)}
+	found := map[string]any{"found": fs.client(path), "dir": info.IsDir(), "size": size, "time": info.ModTime().Unix(), "mode": unixMode(info)}
+	if attributes := fileAttributes(info); attributes != nil {
+		found["attributes"] = *attributes
+	}
+	return found
 }
 
 func findFilesAction(q request) error {

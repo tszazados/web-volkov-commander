@@ -1,12 +1,12 @@
 // @ts-check
-import { maskToRegExp, sortItems } from "./files.js";
+import { maskToRegExp, sortItems, isHidden } from "./files.js";
 import { baseName } from "./paths.js";
 import { clamp, groupDigits, humanSize, printCentered, shorten } from "./text.js";
 /**
  * @typedef {{ mode: "all" | "exec" | "custom", mask: string }} Filter
  * @typedef {{ label: string, groups?: boolean, reload?: () => void }} Results
  * @typedef {{ files: number, dirs: number, bytes: number, denied: number, done: boolean }} Summary
- * @typedef {{ viewer: import("./viewer.js").Viewer | null, error: string, summary: Summary | null, image: { width: number, height: number } | null }} Quick
+ * @typedef {{ viewer: import("./viewer.js").Viewer | null, error: string, summary: Summary | null, image: { width: number, height: number, pages?: number } | null }} Quick
  * @typedef {import("./screen.js").Screen} Screen
  * @typedef {import("./files.js").Item} Item
  * @typedef {import("./files.js").Info} Info
@@ -90,7 +90,7 @@ export class Panel {
   #filtered() {
     const mask = this.filter.mode === "custom" ? maskToRegExp(this.filter.mask) : null;
     return this.#all.filter((item) => item.fullName === ".." || (
-      (this.showHidden || !baseName(item.fullName).startsWith(".")) &&
+      (this.showHidden || !isHidden(item)) &&
       (item.dir || (this.filter.mode === "exec" ? (item.mode & 0o111) !== 0 : !mask || mask.test(baseName(item.fullName))))));
   }
 
@@ -350,7 +350,8 @@ export class Panel {
       screen.attr(NORMAL);
     }
     if (quick.image) {
-      const size = ` ${quick.image.width} × ${quick.image.height} `;
+      const { width: w, height: h, pages } = quick.image;
+      const size = pages ? ` ${pages} ${pages === 1 ? "page" : "pages"} ` : ` ${w} × ${h} `;
       printCentered(screen, center, height - 3, size);
     }
     const item = other.currentItem;

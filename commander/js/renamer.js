@@ -8,7 +8,7 @@ import { shorten } from "./text.js";
  * @typedef {import("./rename.js").Rules} Rules
  * @typedef {import("./rename.js").Source} Source
  * @typedef {import("./rename.js").Preview} Preview
- * @typedef {"rename" | "text" | "undo" | null} Choice
+ * @typedef {"rename" | "text" | "undo" | "saved" | null} Choice
  */
 
 const NORMAL = 0x3f;
@@ -35,9 +35,9 @@ const layout = (rules, undo, height, draw, status) => [
   [{ type: "view", height, draw }],
   [status],
   [{ type: "label", text: "─" }],
-  [{ type: "button", text: "[ Rename ]", id: "rename" }, { type: "button", text: "[ edit as Text ]", id: "text" },
-    ...(undo ? [{ type: /** @type {const} */ ("button"), text: "[ unDo last ]", id: "undo" }] : []),
-    { type: "button", text: "[ Cancel ]", id: "cancel" }],
+  [{ type: "button", text: "[ Rename ]", id: "rename" }, { type: "button", text: "[ as Text ]", id: "text" },
+    ...(undo ? [{ type: /** @type {const} */ ("button"), text: "[ unDo ]", id: "undo" }] : []),
+    { type: "button", text: "[ saVed ]", id: "saved" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
 ];
 
 export class RenameWindow {

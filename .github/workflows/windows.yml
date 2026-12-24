@@ -1,0 +1,15 @@
+# What only a real Windows can check: the file attributes and the paths of the helper program.
+name: Windows
+on:
+  push:
+    branches: [main]
+    paths: ["helper/**", ".github/workflows/windows.yml"]
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: stable, cache: false }
+      - run: go test -run Windows -v .
+        working-directory: helper

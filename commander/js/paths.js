@@ -5,6 +5,9 @@
  * a segédprogram hálózati kapcsolatai a nevükkel: "net:munka/var/www".
  */
 
+/** Az átmeneti panel: nem mappa, a tételeinek a neve maga a teljes útvonaluk. */
+export const TEMP = "temp:";
+
 /** A böngészőben felvett helyi mappa (L:–P:). @param {string} path */
 export const isLocal = (path) => /^[A-Z]:/.test(path);
 
@@ -27,10 +30,11 @@ export function splitDrive(path) {
 export const driveRoot = (path) => `${splitDrive(path).drive}/`;
 
 /** @param {string} path */
-export const isRoot = (path) => splitDrive(path).rest === "/";
+export const isRoot = (path) => path === TEMP || splitDrive(path).rest === "/";
 
 /** @param {string} path @param {string} name */
 export function joinPath(path, name) {
+  if (path === TEMP) return name === ".." ? TEMP : name;
   const { drive, rest } = splitDrive(path);
   if (name === "..") return drive + (rest.slice(0, rest.lastIndexOf("/")) || "/");
   return drive + (rest === "/" ? "/" + name : `${rest}/${name}`);
@@ -51,6 +55,12 @@ export const baseName = (path) => path.slice(path.lastIndexOf("/") + 1);
 
 /** @param {string} path */
 export const dirName = (path) => joinPath(path, "..");
+
+/** Egy találat mappája a panel mappájához képest ("" maga a panel mappája); az átmeneti panelen a teljes útvonala. @param {string} base @param {string} name */
+export const folderOf = (base, name) => (base === TEMP ? dirName(name) : name.slice(0, Math.max(0, name.lastIndexOf("/"))));
+
+/** Kié az útvonal: a szerveré, a segédprogramé, vagy egy hálózati kapcsolaté; a böngésző helyi mappái mind egyek. @param {string} path */
+export const ownerOf = (path) => (isLocal(path) ? "local" : isNetwork(path) ? splitDrive(path).drive : isHelper(path) ? "helper" : "server");
 
 /** Amelyik nevű fájlba be lehet lépni; ugyanez a lista van az archive.php-ban és a segédprogramban. */
 const ARCHIVE_NAME = /\.(zip|jar|war|apk|xpi|epub|cbz|docx|xlsx|pptx|odt|ods|odp|7z|cb7|rar|cbr|iso|tar|tgz|tbz2?|txz|tzst|gz|bz2|xz|zst)$/i;
@@ -96,6 +106,7 @@ export function normalize(path) {
  * @param {string} base @param {string} input
  */
 export function resolvePath(base, input) {
+  if (base === TEMP && !/^([/~]|pc:|net:|[a-z]:)/i.test(input)) throw new Error("Type the full path");
   if (/^pc:/i.test(input)) return normalize(`pc:/${input.slice(3)}`);
   const remote = /^net:([^/]+)(.*)$/i.exec(input);
   if (remote) return normalize(`net:${remote[1]}/${remote[2]}`);

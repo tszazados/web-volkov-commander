@@ -224,6 +224,8 @@ type listItem struct {
 	Size int64   `json:"size"`
 	Time float64 `json:"time"`
 	Mode uint32  `json:"mode"`
+	// A Windows attribútumai (írásvédett, rejtett, rendszer, archiválandó); másutt nincs.
+	Attributes *uint32 `json:"attributes,omitempty"`
 }
 
 func listAction(q request) (any, error) {
@@ -263,7 +265,7 @@ func listAction(q request) (any, error) {
 		items = append(items, listItem{Name: "..", Dir: true, Time: float64(info.ModTime().Unix()), Mode: uint32(info.Mode().Perm())})
 	}
 	for _, info := range fs.follow(path, entries) {
-		item := listItem{Name: info.Name(), Dir: info.IsDir(), Time: float64(info.ModTime().Unix()), Mode: unixMode(info)}
+		item := listItem{Name: info.Name(), Dir: info.IsDir(), Time: float64(info.ModTime().Unix()), Mode: unixMode(info), Attributes: fileAttributes(info)}
 		if !item.Dir {
 			item.Size = info.Size()
 		}
@@ -800,6 +802,9 @@ func writeFile(fs filesystem, path string, data []byte) error {
 	return err
 }
 
+// changeable: írásvédett, rejtett, rendszer, archiválandó (a Windows FILE_ATTRIBUTE_ bitjei).
+const changeable = 0x01 | 0x02 | 0x04 | 0x20
+
 // attributesAction: Ctrl+A, jogok (set, clear bitmaszkok) és módosítási idő.
 func attributesAction(q request) (any, error) {
 	fs, base, err := q.folder("path")
@@ -811,6 +816,7 @@ func attributesAction(q request) (any, error) {
 		return nil, err
 	}
 	set, clear := os.FileMode(q.number("set")), os.FileMode(q.number("clear"))
+	fileSet, fileClear := uint32(q.number("fileset")), uint32(q.number("fileclear"))
 	stamp := q.text("time")
 	errorsFound := []string{}
 	for _, name := range names {
@@ -825,6 +831,15 @@ func attributesAction(q request) (any, error) {
 		}
 		if info.Mode()&os.ModeSymlink == 0 && (set != 0 || clear != 0) {
 			if err := fs.Chmod(path, (info.Mode().Perm()|set)&^clear); err != nil {
+				errorsFound = append(errorsFound, name+": "+explain(err))
+				continue
+			}
+		}
+		if fileSet|fileClear != 0 {
+			if _, local := fs.(localFiles); !local {
+				return nil, fail("There are no such attributes here")
+			}
+			if err := setFileAttributes(path, fileSet&changeable, fileClear&changeable); err != nil {
 				errorsFound = append(errorsFound, name+": "+explain(err))
 				continue
 			}

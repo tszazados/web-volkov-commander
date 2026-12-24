@@ -2,7 +2,7 @@
 import * as local_ from "./local.js";
 import { helperRequest } from "./helper.js";
 import { checkPasswordNeeded, passwordHeaders, withPasswords } from "./passwords.js";
-import { driveRoot, isHelper, isLocal, isNetwork, resolvePath, splitDrive } from "./paths.js";
+import { driveRoot, isHelper, isLocal, ownerOf, resolvePath } from "./paths.js";
 /**
  * @typedef {Record<string, string | number>} Params
  * @typedef {{ pid?: number, out?: string, cwd?: string }} RunMessage
@@ -62,10 +62,7 @@ export async function remoteCall(path, params, signal) {
 }
 
 /** Ugyanannak a gazdának szólnak-e (helyi mappák esetén: mind helyi-e). Minden hálózati kapcsolat külön gazda. @param {string[]} paths */
-const sameOwner = (paths) => {
-  const owner = (/** @type {string} */ path) => (isLocal(path) ? "local" : isNetwork(path) ? splitDrive(path).drive : isHelper(path) ? "helper" : "server");
-  return paths.every((path) => owner(path) === owner(paths[0]));
-};
+const sameOwner = (paths) => paths.every((path) => ownerOf(path) === ownerOf(paths[0]));
 
 /** @param {Params} params @param {AbortSignal} [signal] */
 export async function call(params, signal) {
@@ -108,6 +105,11 @@ export async function readPart(path, offset, length) {
 export async function loadImage(path, signal) {
   if (isLocal(path)) return local_.image(path);
   return (await remoteRequest(path, { action: "image", path }, signal)).blob();
+}
+
+/** Az egész fájl bájtjai, méretkorlát nélkül. @param {string} path @param {AbortSignal} signal */
+export async function wholeFile(path, signal) {
+  return new Uint8Array(await (await remoteRequest(path, { action: "download", path }, signal)).arrayBuffer());
 }
 
 /** Az egész fájl a szerkesztőnek. @param {string} path */

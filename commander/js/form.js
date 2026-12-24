@@ -5,13 +5,13 @@ import { clamp, printCentered, shorten } from "./text.js";
  * jelölőnégyzetek, rádiógombok, beviteli mezők és gombok, soronként akár több is.
  * @typedef {import("./screen.js").Screen} Screen
  * @typedef {{ type: "label", text: string, bright?: boolean }} Label
- * @typedef {{ type: "check", name: string, text: string, value: boolean }} Check
+ * @typedef {{ type: "check", name: string, text: string, value: boolean, mixed?: boolean }} Check a mixed: a kijelölt fájlokon eltérő, és még nem nyúltak hozzá (a values-ben undefined)
  * @typedef {{ type: "radio", name: string, text: string, value: string, checked?: boolean }} Radio
  * @typedef {{ type: "input", name: string, value: string, width: number, secret?: boolean }} Input
  * @typedef {{ type: "button", text: string, id: string }} Button
  * @typedef {{ type: "view", height: () => number, draw: (screen: Screen, x: number, y: number, width: number) => void }} View több soros rajz a mezők közt
  * @typedef {Label | Check | Radio | Input | Button | View} Field
- * @typedef {{ id: string, values: Record<string, string | boolean> }} FormResult
+ * @typedef {{ id: string, values: Record<string, any> }} FormResult
  * @typedef {object} FormOptions
  * @property {string} title
  * @property {Field[][]} rows soronként a mezők, balról jobbra
@@ -26,6 +26,12 @@ const COLORS = {
   box: { normal: 0x70, bright: 0x7e, cursor: 0x30, input: 0x30, inputCursor: 0x30 },
   config: { normal: 0x3f, bright: 0x3e, cursor: 0x0f, input: 0x70, inputCursor: 0x0f },
 };
+
+/** Az eltérő értékből először bekapcsolt lesz. @param {Check} field */
+function toggle(field) {
+  field.value = field.mixed ? true : !field.value;
+  field.mixed = false;
+}
 
 export class Form {
   #options; #done; #colors;
@@ -55,9 +61,10 @@ export class Form {
 
   /** A mezők mostani értékei. */
   get values() {
-    /** @type {Record<string, string | boolean>} */
+    /** @type {Record<string, any>} */
     const values = {};
     for (const { field } of this.#focusable) {
+      if (field.type === "check" && field.mixed) continue;
       if (field.type === "check" || field.type === "input") values[field.name] = field.value;
       else if (field.type === "radio" && field.checked) values[field.name] = field.value;
     }
@@ -119,7 +126,7 @@ export class Form {
     if (key === "ArrowRight") return this.#move(1);
     if (key === "ArrowLeft") return this.#move(-1);
     if (key === " ") {
-      if (field.type === "check") field.value = !field.value;
+      if (field.type === "check") toggle(field);
       else if (field.type === "radio") this.#check(field);
       else this.#finish(field.id);
       return;
@@ -131,7 +138,7 @@ export class Form {
       if (hit < 0) return;
       this.#focus = hit;
       const target = this.#focusable[hit].field;
-      if (target.type === "check") target.value = !target.value;
+      if (target.type === "check") toggle(target);
       else if (target.type === "radio") this.#check(target);
       else if (target.type === "button") this.#finish(target.id);
     }
@@ -232,7 +239,7 @@ export class Form {
           case "check":
           case "radio": {
             const on = field.type === "check" ? field.value : field.checked;
-            const mark = field.type === "check" ? `[${on ? "√" : " "}]` : `(${on ? "•" : " "})`;
+            const mark = field.type === "check" ? `[${field.mixed ? "?" : on ? "√" : " "}]` : `(${on ? "•" : " "})`;
             screen.attr(focused ? cursor : normal);
             screen.printAt(column, rowY, `${mark} ${field.text}`);
             const hot = field.text.search(/[A-Z]/);

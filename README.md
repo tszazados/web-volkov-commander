@@ -26,6 +26,10 @@ it contains no code from it.
   puts the results into a panel, where they can be copied, deleted or renamed like the files of one directory.
   It can look into archives too, even into archives inside archives.
 - **All files below** (Ctrl+B): the files of a directory and all its subdirectories in one panel.
+- **Temporary panel** (Commands menu): collect files from several directories, drives and connections into one list,
+  then copy, move, rename or pack them together.
+- **Saved searches and rename templates**: "saVed" in the Find File and Multi-rename windows.
+- **Pictures and PDF files** in the viewer (F3) and the quick view (Ctrl+Q); PDF with search, zoom and passwords.
 - **Find duplicates** (Commands menu): files with the same content, compared by size and SHA-256, on the server, on your
   computer, on network connections and in local folders. It can select all but the newest or oldest copy, and warns
   before every copy of a file would be deleted.
@@ -152,6 +156,12 @@ The Android app needs no Gradle, only the Android SDK and a JDK: `ANDROID_HOME=â
 
 The panels use [Victor Mono](https://github.com/rubjo/victor-mono-font) (SIL Open Font License 1.1, see
 `commander/fonts/LICENSE-VictorMono.txt`). Box-drawing characters are drawn by the program itself.
+
+## PDF
+
+`commander/pdf/` holds [pdf.js](https://mozilla.github.io/pdf.js/) by Mozilla (Apache License 2.0), version 6.5.438,
+from the `pdfjs-dist` package: `legacy/build/pdf.min.mjs` as `pdf.js`, `legacy/build/pdf.worker.min.mjs` as
+`worker.js`, with its `cmaps`, `standard_fonts` (as `fonts`) and `wasm` directories and their licenses.
 
 ## License
 

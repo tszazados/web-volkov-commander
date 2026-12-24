@@ -5,7 +5,7 @@ import { clamp, humanSize, printCentered, shorten } from "./text.js";
  * Alt+F7: a Find File eredményablaka (VCFIND.INC), és az azonos fájlok keresőjéé. A keresés a szerveren fut,
  * a találatok menet közben jönnek.
  * @typedef {import("./screen.js").Screen} Screen
- * @typedef {{ path: string, dir: boolean, size?: number, time?: number, mode?: number, group?: number }} Found
+ * @typedef {{ path: string, dir: boolean, size?: number, time?: number, mode?: number, attributes?: number, group?: number }} Found
  * @typedef {{ action: "findfiles" | "duplicates", title: string, path: string, mask: string, text: string, options: import("./api.js").FindOptions }} Query
  * @typedef {"new" | "goto" | "panel" | "quit"} Choice
  */

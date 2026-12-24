@@ -115,12 +115,11 @@ if ($action === 'wait') {
     $end = microtime(true) + CLIP_WAIT;
     do {
         [$number, $from] = latest($channel);
-        if ($number > $after && $from !== $device) {
-            $file = "$channel/item-$number";
-            clearstatcache();
-            if (time() - (int) ($number / 1000) >= CLIP_KEEP) {
-                @unlink($file);
-            } elseif (($data = @file_get_contents($file)) !== false) {
+        $file = "$channel/item-$number";
+        if (time() - intdiv($number, 1000) >= CLIP_KEEP) {
+            @unlink($file); // a lejártat akkor is, ha már mindenki megkapta
+        } elseif ($number > $after && $from !== $device) {
+            if (($data = @file_get_contents($file)) !== false) {
                 header('Content-Type: application/octet-stream');
                 header('Content-Length: ' . strlen($data));
                 header("X-Clip-Number: $number");

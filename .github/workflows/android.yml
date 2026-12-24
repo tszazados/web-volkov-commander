@@ -26,13 +26,14 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"; mkdir -p "$ANDROID_AVD_HOME"
           image="system-images;android-${{ matrix.api }};google_apis;x86_64"
           bin="$ANDROID_HOME/cmdline-tools/latest/bin"
           "$bin/sdkmanager" --install "$image" emulator platform-tools > /dev/null
           echo no | "$bin/avdmanager" create avd -n test -k "$image" -d pixel_5
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
-          timeout 600 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done; sleep 15; settings put global window_animation_scale 0; settings put system screen_off_timeout 1800000; locksettings set-disabled true'
+          timeout 400 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done; sleep 15; settings put global window_animation_scale 0; settings put system screen_off_timeout 1800000; locksettings set-disabled true'
       - name: Test
         working-directory: helper
         run: |

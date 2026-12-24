@@ -18,16 +18,27 @@ jobs:
         run: |
           (cd helper && go vet . && GOOS=windows go vet . && go test ./...)
           VERSION="$GITHUB_REF_NAME" tools/build-helper.sh
-          php tools/pack.php
+      - name: Android app
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          [ -n "$KEYSTORE" ] || { echo "The signing key is missing" >&2; exit 1; }
+          export ANDROID_KEYSTORE="$RUNNER_TEMP/android.p12"
+          echo "$KEYSTORE" | base64 -d > "$ANDROID_KEYSTORE"
+          VERSION="$GITHUB_REF_NAME" tools/build-android.sh
+          rm "$ANDROID_KEYSTORE"
+      - name: Installer
+        run: php tools/pack.php
       - name: VirusTotal
         env:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
         run: |
           { echo "## Files"; echo; echo "| File | SHA-256 | VirusTotal |"; echo "|---|---|---|"; } > notes.md
-          for file in helper/dist/web-* dist/commander-install.php; do
+          for file in helper/dist/web-* android/dist/web-commander.apk dist/commander-install.php; do
             hash=$(sha256sum "$file" | cut -d' ' -f1)
             link="-"
-            case "$file" in *.exe)
+            case "$file" in *.exe|*.apk)
               if [ -n "$VT_API_KEY" ]; then
                 curl -sf --max-time 300 -H "x-apikey: $VT_API_KEY" -F "file=@$file" https://www.virustotal.com/api/v3/files > /dev/null \
                   && link="[scan result](https://www.virustotal.com/gui/file/$hash)" || echo "::warning::VirusTotal upload failed for $file"
@@ -39,4 +50,4 @@ jobs:
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md helper/dist/web-* dist/commander-install.php
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md helper/dist/web-* android/dist/web-commander.apk dist/commander-install.php

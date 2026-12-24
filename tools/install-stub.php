@@ -105,6 +105,8 @@ if (PHP_SAPI === 'cli') {
             . "      AuthType Basic\n      AuthName \"Commander\"\n"
             . "      AuthUserFile /etc/httpd/commander.htpasswd\n      Require valid-user\n"
             . "  </Directory>\n\n"
+            . "Only if you want the phone clipboard, let the phone reach this one folder without the password:\n\n"
+            . "  <Directory \"{$argv[1]}/clip\">\n      AuthType None\n      Require all granted\n  </Directory>\n\n"
             . "  htpasswd -cB /etc/httpd/commander.htpasswd <user>\n";
     } catch (InstallError $error) {
         fwrite(STDERR, $error->getMessage() . "\n");

@@ -6,7 +6,7 @@ declare(strict_types=1);
  *
  * A kimenet (alapból dist/commander-install.php) eleje egy kis PHP-program, a __halt_compiler(); után
  * pedig tömörítve az egész commander/ mappa, és ha van, a helper/dist/ is (a segédprogram lefordított
- * változatai, ezek a telepített Commander helper/ mappájába kerülnek). A PHP a __halt_compiler() után
+ * változatai, ezek a telepített Commander helper/ mappájába kerülnek), és az Android-app a clip/ mappába. A PHP a __halt_compiler() után
  * semmit sem értelmez, a program a __COMPILER_HALT_OFFSET__ helytől olvassa ki a csomagot önmagából.
  */
 
@@ -35,6 +35,9 @@ function collect(string $dir, string $prefix): array
 
 $files = collect("$root/commander", '') + collect("$root/helper/dist", 'helper/');
 $files['LICENSE'] = "$root/LICENSE";
+if (is_file("$root/android/dist/web-commander.apk")) {
+    $files['clip/web-commander.apk'] = "$root/android/dist/web-commander.apk";
+}
 if (!isset($files['api.php'])) {
     fwrite(STDERR, "commander/api.php not found\n");
     exit(1);

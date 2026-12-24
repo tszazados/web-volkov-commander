@@ -37,6 +37,16 @@ it contains no code from it.
   copied in Explorer or another file manager, and screenshots, can be pasted into a panel. With the helper on
   Windows it works the other way too: files copied in the Commander can be pasted into Explorer. Ctrl+Ins copies
   the file names. (Comparing directories, Ctrl+C in Volkov Commander, is in the Commands menu.)
+- **Phone clipboard** (Android): copy an image on the phone, paste it on the computer, and back. In the Commands
+  menu "Phone clipboard" shows a code; scan it with the phone's camera, install the app from the page that
+  opens, and connect. From Windows everything you copy (text or image) appears on the phone by itself, while its
+  screen is on; from the phone it takes one tap: the "Clipboard to PC" quick settings tile, or Share,
+  "Computer's clipboard", because Android doesn't let apps watch the clipboard. A computer with Linux can only
+  receive (it needs wl-clipboard or xclip). The devices don't have to be on the same network: the content goes
+  through a mailbox on the Commander's server (`clip/box.php`), encrypted by the sender with a key only the
+  paired devices have. The server hands out only the last item, for ten minutes, then deletes it at the next
+  request of any device. Contents that password managers mark as secret are not sent. It needs HTTPS, and the
+  exception shown below in the Apache configuration.
 - **This computer**: a small helper program for Windows and Linux (`helper/`) puts every drive of the
   computer running the browser into the drive chooser, with paths starting with `pc:/`. It listens only on
   127.0.0.1, and a page gets access only after you type the code the helper shows in a notification.
@@ -88,7 +98,16 @@ Alias "/commander" "/var/www/commander"
     AllowOverride None
     DirectoryIndex index.html
 </Directory>
+
+# Only for the phone clipboard: the phone can't log in, so this one folder is open. It has its own keys, runs
+# nothing and gives access to no files. Leave it out if you don't need it.
+<Directory "/var/www/commander/clip">
+    AuthType None
+    Require all granted
+</Directory>
 ```
+
+The phone clipboard keeps its data in `/var/lib/commander`, which has to be writable for PHP.
 
 ## Build the helper yourself
 
@@ -101,12 +120,15 @@ go test ./...   # also runs the SFTP tests against OpenSSH's sftp-server, if it 
                 # and the FTP tests against a small built-in server
 ```
 
+The Android app needs no Gradle, only the Android SDK and a JDK: `ANDROID_HOME=… tools/build-android.sh`.
+
 ## Layout
 
 | Folder      | What                                                                 |
 |-------------|----------------------------------------------------------------------|
 | `commander` | The web program: `index.html`, `js/`, and the PHP API (`api.php`)   |
 | `helper`    | The local helper program (Go; SSH and SFTP from golang.org/x/crypto and pkg/sftp; the FTP client is its own) |
+| `android`   | The phone clipboard's app (plain Java, no libraries)                 |
 | `tools`     | `pack.php`, the installer builder, `build-helper.sh`, and `licenses.sh`, which collects the licenses of the libraries |
 
 ## Fonts

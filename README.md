@@ -30,6 +30,10 @@ it contains no code from it.
   of the computer running the browser as drive L: (then M:, N:, O:, P:). Copying between such a folder and
   the server uploads or downloads.
 - **Drag and drop**: files and folders dragged from the desktop onto a panel are copied into its directory.
+- **Clipboard**: Ctrl+C, Ctrl+X and Ctrl+V copy and move files between panels, drives and Commander windows. Files
+  copied in Explorer or another file manager, and screenshots, can be pasted into a panel. With the helper on
+  Windows it works the other way too: files copied in the Commander can be pasted into Explorer. Ctrl+Ins copies
+  the file names. (Comparing directories, Ctrl+C in Volkov Commander, is in the Commands menu.)
 
 - **This computer**: a small helper program for Windows and Linux (`helper/`) puts every drive of the
   computer running the browser into the drive chooser, with paths starting with `pc:/`. It listens only on

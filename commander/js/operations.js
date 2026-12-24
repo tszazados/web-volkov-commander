@@ -194,6 +194,13 @@ export async function packFiles(ui, path, items, target, possible) {
   return transfer(ui, "copy", title, path, items, `${archive}/`, "Packing");
 }
 
+/**
+ * Kérdés nélkül egy mappába (beillesztés); a meglévő fájloknál ez is kérdez.
+ * @param {Ui} ui @param {"copy" | "move"} action @param {string} title @param {string} path @param {Item[]} items @param {string} folder
+ */
+export const transferInto = (ui, action, title, path, items, folder) =>
+  transfer(ui, action, title, path, items, prefixOf(folder), action === "move" ? "Moving" : "Copying");
+
 /** @param {Ui} ui @param {"copy" | "move"} action @param {string} title @param {string} path @param {Item[]} items @param {string} target @param {string} doing */
 async function transfer(ui, action, title, path, items, target, doing) {
   const entries = await scan(ui, title, path, items, target, action === "move");

@@ -37,11 +37,22 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Enter on a file runs it if it is executable, or the command of its
   extension in the extension file (F9, Commands).
 
+**Clipboard**
+  Ctrl+C  Copy the selected files    Ctrl+X  Cut (move)    Ctrl+V  Paste here
+  Works between panels, drives and Commander windows, and files copied in
+  Explorer (or another file manager) can be pasted here, also a screenshot.
+  With the helper on Windows the files can be pasted into Explorer too; those
+  that are not on this computer are downloaded first, up to 20 MB by itself,
+  above that with Files / copy files For Explorer.
+  Ctrl+Ins  Copy the names; Files / copy full paThs. Shift+Ins pastes into the
+  command line. Ctrl+V does too when something is already typed there.
+
 **Command line**
   Enter          Run the command             Ctrl+C        Stop it (twice: kill)
-  Ctrl+E, Ctrl+X Previous / next command     Alt+F8        History
+  Ctrl+E, Ctrl+X Previous / next command*    Alt+F8        History
   Ctrl+Enter     Insert the file name        Ctrl+Y, Esc   Clear the line
   PgUp, PgDn     Scroll the output when the panels are off (Ctrl+O)
+  * Ctrl+X only while the command line is not empty; otherwise it cuts files.
 
 **Local folders** (Chrome, Edge)
   In the drive list (Alt+F1, F2) the server's drives are numbered from 0.

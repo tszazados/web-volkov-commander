@@ -12,8 +12,9 @@ import { Help } from "./help.js";
 import { DirTree, TreeDialog } from "./tree.js";
 import { FindWindow } from "./finder.js";
 import { Saver, drawClock } from "./saver.js";
-import { copyOrMove, deleteItems, makeDirectory, packFiles } from "./operations.js";
+import { copyOrMove, deleteItems, makeDirectory, packFiles, transferInto } from "./operations.js";
 import { call, loadFile, loadImage, saveFile, stream } from "./api.js";
+import { canShareFiles, copiedFiles, copiedId, forgetCopied, onThisComputer, pastedFiles, pathList, rememberFiles, shareFiles, shareFolder } from "./clipboard.js";
 import { groupDigits, humanSize, shorten } from "./text.js";
 import { archiveOf, baseName, canCreateArchive, dirName, isArchive, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, listDirectory, loadDrives, loadInfo, maskToRegExp, networkName, opensOnEnter, prefixOf, resolvePath } from "./files.js";
 import { DROP_DRIVE, addLocalDrive, hooks as localHooks, localDrives, removeLocalDrive, setDropped } from "./local.js";
@@ -886,6 +887,112 @@ async function pack() {
   if (result) await refresh(panel, panel.currentItem?.fullName, result.done ? undefined : marks);
 }
 
+/** A fájlok neve, vagy a teljes útvonala a vágólapra, soronként egy. @param {boolean} full */
+async function copyNames(full) {
+  const { panel, items } = operation();
+  if (!items.length) return;
+  try {
+    if (!navigator.clipboard) throw new Error("The browser allows this only over HTTPS; Ctrl+Ins copies the names.");
+    await navigator.clipboard.writeText(full ? pathList(panel.path, items) : items.map((item) => item.fullName).join("\n"));
+  } catch (error) {
+    await showError("Can't use the clipboard", messageOf(error));
+  }
+}
+
+/** Ennyit a Ctrl+C magától letölt, hogy az Intézőbe is be lehessen illeszteni; többet csak a menüből. */
+const SHARE_LIMIT = 20 << 20;
+
+/**
+ * Windowson a fájlok a rendszer vágólapjára is; ami nem ezen a gépen van, előbb egy átmeneti mappába.
+ * @param {import("./clipboard.js").Copied} record @param {Item[]} items @param {boolean} asked kérték-e külön
+ */
+async function shareWithExplorer(record, items, asked) {
+  if (!(await canShareFiles())) {
+    if (asked) await showError("Only the Windows helper program can do this.", "Choose This computer in the drive list (Alt+F1).");
+    return;
+  }
+  if (onThisComputer(record.path)) return shareFiles(record, record.path);
+  const small = items.every((item) => !item.dir) && items.reduce((sum, item) => sum + item.size, 0) <= SHARE_LIMIT;
+  if (!asked && (!small || record.cut)) return;
+  const folder = await shareFolder();
+  const result = await transferInto(ui, "copy", " Copy ", record.path, items, folder);
+  if (result?.done) await shareFiles({ ...record, cut: false }, folder);
+}
+
+/** A menüből: a kijelölt fájlok az Intézőnek, mérettől függetlenül. */
+async function copyForExplorer() {
+  const { panel, items } = operation();
+  if (!items.length) return;
+  const record = rememberFiles(new ClipboardEvent("copy"), panel.path, items, false);
+  try {
+    await shareWithExplorer(record, items, true);
+  } catch (error) {
+    await showError("Can't put the files on the clipboard", messageOf(error));
+  }
+}
+
+/** A Ctrl+C és Ctrl+X eseménye a panelen. @param {ClipboardEvent} event @param {boolean} cut */
+function copyFiles(event, cut) {
+  const { panel, items } = operation();
+  if (!items.length) return;
+  event.preventDefault();
+  if (clipboardKey === "Ctrl+Insert") {
+    event.clipboardData?.setData("text/plain", items.map((item) => item.fullName).join("\n"));
+    return;
+  }
+  const record = rememberFiles(event, panel.path, items, cut);
+  // A böngésző az esemény után írja a vágólapot; a segédprogramé legyen az utolsó szó. Ha nem megy, a Commanderen belül akkor is jó.
+  setTimeout(() => shareWithExplorer(record, items, false).catch(() => {}), 100);
+}
+
+/**
+ * Ctrl+V a panelen: a Commanderben vagy máshol másolt fájlok a panel mappájába.
+ * @param {Panel} panel @param {string} id @param {FileSystemHandle[]} files @param {string} text ha nem fájlok, a parancssorba
+ */
+async function pasteFiles(panel, id, files, text) {
+  try {
+    const record = await copiedFiles(id);
+    if (busy()) return;
+    if (!record && !files.length) {
+      commandLine.insert(text);
+      screen.invalidate();
+      return;
+    }
+    let result;
+    let select = "";
+    if (record) {
+      const items = /** @type {Item[]} */ (record.items);
+      const action = record.cut ? "move" : "copy";
+      select = items[0].fullName;
+      if (record.path === panel.path) { // ugyanoda: másolatot csak új néven lehet
+        if (record.cut || items.length > 1) return void showError("The files are already in this directory.");
+        result = await copyOrMove(ui, "copy", panel.path, items, copyName(select, items[0].dir));
+        if (result?.entries[0].to) select = baseName(result.entries[0].to);
+      } else {
+        result = await transferInto(ui, action, record.cut ? " Move " : " Copy ", record.path, items, panel.path);
+        if (record.cut && result?.done) forgetCopied();
+      }
+    } else {
+      const items = droppedItems(await setDropped(files));
+      select = items[0].fullName;
+      result = await transferInto(ui, "copy", " Copy ", DROP_DRIVE, items, panel.path);
+    }
+    if (result) await refresh(panel, result.done ? select : panel.currentItem?.fullName);
+  } catch (error) {
+    await showError("Can't paste the files", messageOf(error));
+  }
+}
+
+/** "kép.png" → "kép (2).png" @param {string} name @param {boolean} dir */
+function copyName(name, dir) {
+  const dot = dir ? -1 : name.lastIndexOf(".");
+  return dot > 0 ? `${name.slice(0, dot)} (2)${name.slice(dot)}` : `${name} (2)`;
+}
+
+/** @param {{ name: string, dir: boolean, size: number }[]} found @returns {Item[]} */
+const droppedItems = (found) =>
+  found.map(({ name, dir, size }, order) => ({ fullName: name, name, ext: "", dir, size, date: new Date(0), order, selected: false, mode: 0 }));
+
 /** F6; Ctrl+F6-ra csak a kurzor alatti fájl, a saját nevét felkínálva. @param {boolean} [rename] */
 async function move(rename = false) {
   const { panel, items: operands, names, marks } = operation();
@@ -1746,6 +1853,9 @@ function buildMenu() {
         { text: text("View", 14, "F3"), action: onFiles(view) },
         { text: text("Edit", 14, "F4"), action: onFiles(edit) },
         { text: text("Copy", 14, "F5"), action: onFiles(copy) },
+        { text: text("cOpy file names", 3, "Ctrl-Ins"), action: onFiles(() => void copyNames(false)) },
+        { text: "copy full paThs", action: onFiles(() => void copyNames(true)) },
+        { text: "copy files For Explorer", action: onFiles(() => void copyForExplorer()) },
         { text: text("Pack files", 8, "Shift-F5"), action: onFiles(() => void pack()) },
         { text: text("Rename or move", 4, "F6"), action: onFiles(() => void move()) },
         { text: text("Make directory", 4, "F7"), action: onFiles(createDirectory) },
@@ -1774,7 +1884,7 @@ function buildMenu() {
         null,
         { text: text("Swap panels", 11, "Ctrl-U"), action: activePanel().visible ? swapPanels : undefined },
         { text: text("Panels on/off", 9, "Ctrl-O"), action: toggleBoth },
-        { text: text("Compare directories", 3, "Ctrl-C"), action: () => void compareDirectories() },
+        { text: text("Compare directories"), action: () => void compareDirectories() },
         null,
         { text: "Menu file edit", action: () => void editConfigFile("vc.mnu", MENU_TEMPLATE) },
       ],
@@ -1980,7 +2090,6 @@ const actions = {
   "NumpadMultiply": () => selectGroup("invert"),
   "Ctrl+m": onPanel((panel) => panel.restoreSelection()),
   "Ctrl+a": () => void attributes(),
-  "Ctrl+c": () => void compareDirectories(),
   "Ctrl+f": () => { if (activePanel().visible) void chooseFilter(activePanel()); },
   "F1": () => void showHelp(),
   "F2": () => void userMenu(),
@@ -2055,6 +2164,7 @@ addEventListener("keydown", (event) => {
   const functionKey = /^F([1-9]|10)$/.test(event.key);
   const typed = event.getModifierState("AltGraph") || !(event.ctrlKey || event.altKey);
   const name = keyName(event);
+  clipboardKey = name;
   if (running && !dialog) {
     if (event.ctrlKey && event.key.toLowerCase() === "c") stop();
     else if (!typed && !functionKey) return;
@@ -2144,6 +2254,8 @@ addEventListener("keydown", (event) => {
     event.preventDefault();
     return;
   }
+  // A paneleken a vágólap a böngésző copy, cut és paste eseményein át megy. A Ctrl+X, ha a parancssorban van valami, a következő parancs.
+  if (["Ctrl+c", "Ctrl+Insert", "Ctrl+v", "Shift+Insert"].includes(name) || (name === "Ctrl+x" && filesPanel && !commandLine.text)) return;
   const gray = /^Numpad(Add|Subtract|Multiply)$/.test(event.code) && typed;
   const action = gray ? actions[event.code] : actions[name];
   if (action || functionKey) event.preventDefault(); // a még nem működő F-gombok se a böngészőt vezéreljék
@@ -2157,6 +2269,8 @@ addEventListener("keydown", (event) => {
   screen.invalidate();
 });
 
+/** Az utolsó billentyű: a vágólap eseményeiből nem derül ki, melyik indította. */
+let clipboardKey = "";
 addEventListener("paste", (event) => {
   const raw = event.clipboardData?.getData("text") ?? "";
   if (editor && !dialog && !overlay) {
@@ -2169,11 +2283,19 @@ addEventListener("paste", (event) => {
   if (running || menu.active || progress || (viewer && !dialog)) return;
   if (dialog) for (const char of text) dialog.key(char);
   else if (overlay?.paste) overlay.paste(text);
-  else if (!overlay) commandLine.insert(text);
+  else if (!overlay) {
+    const panel = activePanel();
+    // Shift+Ins, vagy ha már van valami a parancssorban: szöveg kell.
+    if (panel.visible && panel.kind === "files" && !commandLine.text && clipboardKey !== "Shift+Insert") {
+      event.preventDefault();
+      void pasteFiles(panel, copiedId(event), pastedFiles(event), text);
+    } else commandLine.insert(text);
+  }
   screen.invalidate();
 });
 for (const type of /** @type {const} */ (["copy", "cut"])) {
   addEventListener(type, (event) => {
+    if (!editor && !busy() && !speed) return copyFiles(event, type === "cut");
     if (!editor || dialog || overlay) return;
     const text = type === "cut" ? editor.cut() : editor.selectedText;
     if (!text) return;
@@ -2216,8 +2338,7 @@ async function dropFiles(panel, handles) {
   try {
     const found = await setDropped(/** @type {FileSystemHandle[]} */ ((await handles).filter(Boolean)));
     if (!found.length) return;
-    /** @type {Item[]} */
-    const items = found.map(({ name, dir, size }, order) => ({ fullName: name, name, ext: "", dir, size, date: new Date(0), order, selected: false, mode: 0 }));
+    const items = droppedItems(found);
     state.active = panels.indexOf(panel);
     screen.invalidate();
     const result = await copyOrMove(ui, "copy", DROP_DRIVE, items, panel.path);

@@ -118,6 +118,9 @@ async function sendToHelper(params, signal, body) {
   throw new Error(data.error ?? `Helper error (${response.status})`);
 }
 
+/** A segédprogram egyéb szolgáltatásai. @param {Record<string, string | number>} params */
+export const helperCall = async (params) => (await sendToHelper(params)).json();
+
 /** A hálózati kapcsolatok kezelése; a régi segédprogram ezt még nem ismeri. @param {Record<string, string | number>} params */
 export async function networkCall(params) {
   try {

@@ -115,6 +115,9 @@ func dispatch(q request) (any, error) {
 		if result, found, err := networkAction(q); found {
 			return result, err
 		}
+		if result, found, err := clipboardAction(q); found {
+			return result, err
+		}
 	}
 	switch q.text("action") {
 	case "list":

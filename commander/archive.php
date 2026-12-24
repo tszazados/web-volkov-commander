@@ -5,7 +5,7 @@ declare(strict_types=1);
  * Tömörített fájlok mappaként. Ha egy kérés útvonala egy tömörített fájl belsejébe vezet ("/a/b.zip/c.txt"),
  * a kérést a segédprogram végzi el itt a szerveren: helper/server-linux-…, egy kérésre indul, és ugyanazt a
  * nyelvet beszéli, mint az api.php. Más futtatható program nem kell hozzá. Ugyanez a program keres az archívumokban,
- * gyűjti össze az almappák fájljait, és keresi az azonos fájlokat.
+ * gyűjti össze az almappák fájljait, keresi az azonos fájlokat, és veti össze a mappákat.
  */
 
 /** Amelyik nevű fájlba be lehet lépni; ugyanez a lista van a js/paths.js-ben és a segédprogramban. */
@@ -41,7 +41,7 @@ function archiveRequest(string $action): ?array
         'list', 'info', 'attributes' => insideArchive($path, true),
         'findfiles' => insideArchive($path, true) || preg_match('/"(archives|bulk)":true/', param('options')),
         'read', 'find', 'image', 'load', 'save', 'stat', 'download', 'mkdirs', 'remove' => insideArchive($path),
-        'bulk', 'pack', 'unstage', 'duplicates' => true,
+        'bulk', 'pack', 'unstage', 'duplicates', 'tree', 'digests' => true,
         default => false,
     };
     if ($action === 'mkdir') {

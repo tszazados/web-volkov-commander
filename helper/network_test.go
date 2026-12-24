@@ -473,6 +473,7 @@ func testFiles(t *testing.T, native string) {
 	if code, data := ask(t, map[string]string{"action": "save", "path": base + "/note.txt", "time": "1", "size": "1"}, []byte("x")); code != 200 || !strings.Contains(string(data), `"changed":true`) {
 		t.Fatalf("save over a changed file: %s", data)
 	}
+	sameTree(t, base)
 	_, found := ask(t, map[string]string{"action": "findfiles", "path": base, "mask": "*.txt", "text": "a2VyZXNldHQ="}, nil)
 	if !strings.Contains(string(found), base+"/note.txt") {
 		t.Fatalf("find: %s", found)

@@ -29,6 +29,12 @@ it contains no code from it.
 - **Find duplicates** (Commands menu): files with the same content, compared by size and SHA-256, on the server, on your
   computer, on network connections and in local folders. It can select all but the newest or oldest copy, and warns
   before every copy of a file would be deleted.
+- **Synchronize directories** (Commands menu): compares the directories of the two panels, subdirectories included,
+  by date, contents or size, wherever they are (server, computer, network connection, archive, local folder). The list
+  shows what would happen to each file and can be changed line by line. Nothing is deleted unless you ask for an exact
+  copy, the deletions are listed first, and what can't be read is never touched.
+- **Your own keys** (Options menu, Keyboard): every key of the panels, the viewer and the editor can be changed, and
+  commands without a key can get one. The menus and the key bar follow it.
 - Run shell commands on the server; their output scrolls under the panels (Ctrl+O hides the panels).
 - **Archives as folders**: Enter opens zip, 7z, rar, iso, tar and gz, bz2, xz, zst files, on the server, on
   your computer and on network connections. Files can be viewed and copied out of all of them; zip and tar

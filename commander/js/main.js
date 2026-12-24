@@ -12,15 +12,19 @@ import { Help } from "./help.js";
 import { DirTree, TreeDialog } from "./tree.js";
 import { FindWindow } from "./finder.js";
 import { Saver, drawClock } from "./saver.js";
-import { copyOrMove, deleteItems, makeDirectory, packFiles, renameSteps, transferInto } from "./operations.js";
+import { copyOrMove, deleteItems, makeDirectory, packFiles, renameSteps, syncFiles, transferInto } from "./operations.js";
 import { call, loadFile, loadImage, saveFile, stream } from "./api.js";
-import { canShareFiles, copiedFiles, copiedId, forgetCopied, onThisComputer, pastedFiles, pathList, rememberFiles, shareFiles, shareFolder } from "./clipboard.js";
+import { canShareFiles, copiedAs, copiedFiles, copiedId, forgetCopied, onThisComputer, pastedFiles, pathList, rememberFiles, shareFiles, shareFolder } from "./clipboard.js";
 import { groupDigits, humanSize, shorten } from "./text.js";
 import { archiveOf, baseName, canCreateArchive, dirName, isArchive, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, listDirectory, maybeInArchive, loadDrives, loadInfo, makeItem, maskToRegExp, networkName, opensOnEnter, prefixOf, resolvePath } from "./files.js";
 import { DROP_DRIVE, addLocalDrive, hooks as localHooks, localDrives, removeLocalDrive, setDropped } from "./local.js";
 import { CodeWindow, boxReachable, forgetPhone, offerPhone, offerWaiting, pausePhone, phoneState } from "./phone.js";
 import { PLAIN, follow, isTemporary, planSteps, reversed, sourceOf } from "./rename.js";
 import { RenameWindow } from "./renamer.js";
+import { COMMANDS, KeyMap, keyText } from "./keys.js";
+import { KeyboardWindow } from "./keyboard.js";
+import { decide, pairUp, plan } from "./sync.js";
+import { SyncWindow } from "./syncer.js";
 import { passwordHooks } from "./passwords.js";
 import { DOWNLOADS, HelperTooOld, confirmPairing, helperBlocked, knowsHelper, networkCall, networkHooks, newerHelper, probeHelper, startPairing } from "./helper.js";
 /** @typedef {import("./files.js").Sort} Sort */
@@ -94,6 +98,7 @@ link.hidden = true;
 document.body.append(link);
 
 const panels = [new Panel(), new Panel()];
+const keys = new KeyMap();
 const state = loadState();
 const screen = new Screen(canvas, {
   cols: MODES[state.mode][0], rows: MODES[state.mode][1], fontFamily: `${FONT}, monospace`, fontWeight: 100,
@@ -135,6 +140,8 @@ let selectMask = "*.*";
 let findQuery = { mask: "*.*", text: "", more: false, exclude: "", depth: "", minSize: "", maxSize: "", after: "", before: "", case: false, word: false, regex: false, without: false, selected: false, archives: false };
 /** A legutóbbi duplikátumkeresés. */
 let duplicateQuery = { mask: "*.*", exclude: "", minSize: "", maxSize: "", depth: "", selected: false };
+/** A legutóbbi szinkronizálás beállításai. */
+let syncQuery = { by: "date", way: "both", mirror: false, subdirs: true, mask: "*.*", exclude: "" };
 /** Ahol a szerveren a Commander saját fájljai vannak. */
 let configDir = "";
 /** A Ctrl+O előtt látszott-e a másik panel is. */
@@ -317,7 +324,7 @@ function openArchive() {
   if (!item || item.fullName === "..") return;
   if (!item.dir && !isArchive(item.fullName)) return;
   if (!item.dir && isLocal(panel.path)) {
-    showError("Archives can't be opened in a local folder.", "Reach it through This computer (Alt+F1) instead.");
+    showError("Archives can't be opened in a local folder.", `Reach it through This computer (${keyFor("Alt+F1")}) instead.`);
     return;
   }
   void open(panel, joinPath(panel.path, item.fullName));
@@ -817,7 +824,7 @@ async function phoneClipboard() {
   try {
     const phone = await phoneState();
     if (phone === "old") return void (await offerNewHelper(title));
-    if (!phone) return void (await showError("This needs the helper program running on this computer.", "Choose This computer in the drive list (Alt+F1)."));
+    if (!phone) return void (await showError("This needs the helper program running on this computer.", `Choose This computer in the drive list (${keyFor("Alt+F1")}).`));
     if (!phone.paired) {
       const answer = await ask({
         title, buttons: ["Connect a phone", "Cancel"],
@@ -1060,7 +1067,7 @@ async function copyNames(full) {
   const { panel, items } = operation();
   if (!items.length) return;
   try {
-    if (!navigator.clipboard) throw new Error("The browser allows this only over HTTPS; Ctrl+Ins copies the names.");
+    if (!navigator.clipboard) throw new Error(`The browser allows this only over HTTPS; ${keyFor("Ctrl+Insert")} copies the names.`);
     await navigator.clipboard.writeText(full ? pathList(panel.path, items) : items.map((item) => baseName(item.fullName)).join("\n"));
   } catch (error) {
     await showError("Can't use the clipboard", messageOf(error));
@@ -1076,7 +1083,7 @@ const SHARE_LIMIT = 20 << 20;
  */
 async function shareWithExplorer(record, items, asked) {
   if (!(await canShareFiles())) {
-    if (asked) await showError("Only the Windows helper program can do this.", "Choose This computer in the drive list (Alt+F1).");
+    if (asked) await showError("Only the Windows helper program can do this.", `Choose This computer in the drive list (${keyFor("Alt+F1")}).`);
     return;
   }
   if (onThisComputer(record.path)) return shareFiles(record, record.path);
@@ -1184,7 +1191,7 @@ async function move(rename = false) {
 }
 
 /** A keresés találatai közé nem lehet tenni semmit. */
-const showResultsOnly = () => showError("This panel shows the files found.", "Go to a directory first (Ctrl+PgUp).");
+const showResultsOnly = () => showError("This panel shows the files found.", `Go to a directory first (${keyFor("Ctrl+PageUp")}).`);
 
 /** Az utolsó csoportos átnevezés lépései, a visszavonáshoz. */
 const RENAMED_KEY = "commander-renamed";
@@ -1441,6 +1448,171 @@ function compareDirectories() {
   if (!differences) ask({ title: " Compare ", text: ["The directories are identical"], buttons: [" Ok "] });
 }
 
+// ------------------------------------------------------------------ Szinkronizálás
+
+const DIGEST_BATCH = 2000; // ennyi fájl összegét kérjük egyszerre
+
+/**
+ * Hosszabb munka egy Esc-re megszakítható ablakkal. @template T @param {string} title
+ * @param {(say: (...text: string[]) => void, signal: AbortSignal) => Promise<T>} work @returns {Promise<T | null>} null, ha megszakították
+ */
+async function withProgress(title, work) {
+  const controller = new AbortController();
+  const box = new Dialog({ title, text: ["", ""], minWidth: 60 }, () => controller.abort());
+  box.hidden = true; // addig is elfogja a billentyűket
+  ui.progress(box);
+  const timer = setTimeout(() => {
+    box.hidden = false;
+    screen.invalidate();
+  }, SHOW_OUTPUT_MS);
+  try {
+    return await work((...text) => {
+      box.text = text.map((line) => shorten(line, 60));
+      screen.invalidate();
+    }, controller.signal);
+  } catch (error) {
+    if (controller.signal.aborted) return null;
+    throw error;
+  } finally {
+    controller.abort(); // ha az egyik oldal hibázott, a másik se fusson tovább
+    clearTimeout(timer);
+    ui.progress(null);
+  }
+}
+
+/** Az egyik mappa teljes listája. @param {string} path @param {AbortSignal} signal @param {(count: number, scanning: string) => void} report */
+async function readTree(path, signal, report) {
+  const start = prefixOf(path).length;
+  const options = { exclude: syncQuery.exclude.trim() || undefined, depth: syncQuery.subdirs ? undefined : 0 };
+  /** @type {import("./sync.js").Side[]} */
+  const list = [];
+  let done = false;
+  try {
+    for await (const message of stream({ action: "tree", path, mask: syncQuery.mask, text: "", options: JSON.stringify(options) }, signal)) {
+      for (const { found, dir = false, size = 0, time = 0, other, unread } of message.list ?? []) {
+        if (syncQuery.subdirs || !dir) list.push({ name: found.slice(start), dir, size, time, other, unread });
+      }
+      if (message.limit) throw new Error("There are too many files, synchronize it in parts");
+      if (message.done) done = true;
+      report(list.length, message.scan ?? "");
+    }
+  } catch (error) {
+    signal.throwIfAborted();
+    throw new Error(messageOf(error) === "Unknown action" ? "The helper program is too old for this, update it" : messageOf(error));
+  }
+  if (!done) throw new Error("The connection was lost"); // hiányos listából ne következzen semmi
+  return list;
+}
+
+/** Az egyforma méretű párok ellenőrző összegei. @param {import("./sync.js").Row[]} rows @param {[string, string]} roots @param {AbortSignal} signal @param {(...text: string[]) => void} say */
+async function compareContents(rows, roots, signal, say) {
+  const pairs = rows.filter(({ left, right, note }) => !note && left && right && !left.dir && left.size === right.size);
+  const total = pairs.reduce((sum, { left }) => sum + (left?.size ?? 0), 0);
+  const read = [0, 0];
+  const sums = await Promise.all(roots.map(async (root, i) => {
+    /** @type {string[]} */
+    const found = [];
+    const side = i ? "right" : "left";
+    for (let at = 0; at < pairs.length; at += DIGEST_BATCH) {
+      const names = pairs.slice(at, at + DIGEST_BATCH).map((row) => row[side]?.name ?? "");
+      const before = read[i];
+      for await (const message of stream({ action: "digests", path: root, data: JSON.stringify(names) }, signal)) {
+        if (message.at !== undefined && message.sum !== undefined) found[at + message.at] = message.sum;
+        if (message.bytes !== undefined) read[i] = before + message.bytes;
+        say("Comparing the contents", `Left ${humanSize(read[0])}, right ${humanSize(read[1])} of ${humanSize(total)}`);
+      }
+      read[i] = pairs.slice(0, at + names.length).reduce((sum, { left }) => sum + (left?.size ?? 0), 0);
+    }
+    return found;
+  }));
+  pairs.forEach((row, i) => {
+    const [left, right] = [sums[0][i], sums[1][i]];
+    if (left === undefined || right === undefined) row.note = "can't be read";
+    else row.sums = left === right ? "same" : "differ";
+  });
+}
+
+/** A két panel mappájának szinkronizálása. */
+async function synchronize() {
+  const [left, right] = panels;
+  if (!left.visible || !right.visible || left.kind !== "files" || right.kind !== "files" || left.results || right.results) {
+    return showError("Both panels must show directories to synchronize them");
+  }
+  const roots = /** @type {[string, string]} */ ([left.path, right.path]);
+  if (isInside(roots[0], roots[1]) || isInside(roots[1], roots[0])) return showError("The two panels must show different directories,", "and neither can be inside the other.");
+  const undated = roots.some(isLocal);
+  const by = undated && syncQuery.by === "date" ? "contents" : syncQuery.by;
+  const radio = (/** @type {string} */ name, /** @type {string} */ now, /** @type {[string, string][]} */ list) =>
+    list.map(([value, text]) => /** @type {import("./form.js").Field} */ ({ type: "radio", name, text, value, checked: now === value }));
+  const form = await askForm({
+    title: " Synchronize directories ", colors: "config", minWidth: 64,
+    rows: [
+      [{ type: "label", text: "Left:  " }, { type: "label", text: shorten(roots[0], 54), bright: true }],
+      [{ type: "label", text: "Right: " }, { type: "label", text: shorten(roots[1], 54), bright: true }],
+      [{ type: "label", text: "─" }],
+      [{ type: "label", text: "Compare by", bright: true }],
+      radio("by", by, [["date", "date and siZe"], ["contents", "Contents"], ["size", "size Only"]]),
+      ...(undated ? [[{ type: /** @type {const} */ ("label"), text: "Files copied to a local folder lose their date: compare the contents." }]] : []),
+      [{ type: "label", text: "Direction", bright: true }],
+      radio("way", syncQuery.way, [["both", "Both ways"], ["right", "to the Right"], ["left", "to the Left"]]),
+      [{ type: "check", name: "mirror", text: "Exact copy: overwrite newer files and delete the rest there", value: syncQuery.mirror }],
+      [{ type: "label", text: "    (only in one direction; without it nothing is deleted)" }],
+      [{ type: "label", text: "─" }],
+      [{ type: "label", text: "Files  " }, { type: "input", name: "mask", value: syncQuery.mask, width: 20 }, { type: "label", text: "Except " }, { type: "input", name: "exclude", value: syncQuery.exclude, width: 20 }],
+      [{ type: "check", name: "subdirs", text: "with Subdirectories", value: syncQuery.subdirs }],
+      [{ type: "label", text: "─" }],
+      [{ type: "button", text: "[ Compare ]", id: "compare" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
+    ],
+  });
+  if (!form || form.id === "cancel") return;
+  syncQuery = { ...syncQuery, ...form.values };
+  syncQuery.mask = syncQuery.mask.trim() || "*.*";
+  if (syncQuery.way === "both" && syncQuery.mirror) {
+    syncQuery.mirror = false;
+    await showError("An exact copy needs one direction: to the right or to the left.");
+    return synchronize();
+  }
+  /** @type {import("./sync.js").Rules} */
+  const rules = {
+    by: /** @type {"date"} */ (syncQuery.by), way: /** @type {"both"} */ (syncQuery.way), mirror: syncQuery.mirror,
+    filtered: !/^\*(\.\*)?$/.test(syncQuery.mask) || syncQuery.exclude.trim() !== "" || !syncQuery.subdirs,
+  };
+  let rows;
+  try {
+    rows = await withProgress(" Synchronize ", async (say, signal) => {
+      const counts = [0, 0];
+      const [one, two] = await Promise.all(roots.map((root, i) => readTree(root, signal, (count, scanning) => {
+        counts[i] = count;
+        say(scanning || root, `Left ${groupDigits(counts[0])}, right ${groupDigits(counts[1])} files and directories`);
+      })));
+      const caseless = roots.some((root) => /^pc:\/[A-Z]:/.test(root) || (isLocal(root) && /Win|Mac/.test(navigator.platform)));
+      const paired = pairUp(one, two, caseless);
+      if (rules.by === "contents") await compareContents(paired, roots, signal, say);
+      return paired;
+    });
+  } catch (error) {
+    return showError("Can't compare the directories", messageOf(error));
+  }
+  if (!rows) return;
+  decide(rows, rules);
+  for (;;) {
+    const list = rows;
+    const choice = await new Promise((/** @type {(choice: "start" | "options" | null) => void} */ resolve) => {
+      overlay = new SyncWindow(list, ...roots, resolve);
+      screen.invalidate();
+    });
+    overlay = null;
+    screen.invalidate();
+    if (choice === "options") return synchronize();
+    if (!choice) return;
+    const done = await syncFiles(ui, plan(rows, ...roots, rules));
+    if (done === null) continue; // még lehet rajta változtatni
+    await refresh(activePanel(), activePanel().currentItem?.fullName);
+    if (done) await ask({ title: " Synchronize ", text: ["Done."], buttons: [" Ok "] });
+    return;
+  }
+}
+
 // ------------------------------------------------------------------ Kereső
 
 /** "20K", "1.5M" → bájt; üres: undefined. @param {string} text */
@@ -1618,7 +1790,7 @@ async function findDuplicates() {
 /** Az azonos fájlok közül csoportonként egy kivételével mindet kijelöli. */
 async function markCopies() {
   const panel = activePanel();
-  if (!panel.results?.groups) return void showError("First find the duplicates (F9, Commands),", "and put them into the panel.");
+  if (!panel.results?.groups) return void showError(`First find the duplicates (${keyFor("F9")}, Commands),`, "and put them into the panel.");
   const result = await askForm({
     title: " Select copies ", colors: "config", minWidth: 50,
     rows: [
@@ -2082,11 +2254,11 @@ async function execute() {
   const panel = activePanel();
   const { path } = panel;
   if (isLocal(path) || isHelper(path)) {
-    showError("Commands run on the server.", "Change to a server drive (Alt+F1) to run them.");
+    showError("Commands run on the server.", `Change to a server drive (${keyFor("Alt+F1")}) to run them.`);
     return;
   }
   if (archiveOf(path)) {
-    showError("Commands can't run inside an archive.", "Leave it (Ctrl+PgUp) to run them.");
+    showError("Commands can't run inside an archive.", `Leave it (${keyFor("Ctrl+PageUp")}) to run them.`);
     return;
   }
   const command = commandLine.take();
@@ -2273,6 +2445,27 @@ async function configuration() {
   applySettings();
 }
 
+/** @param {"autoMenus" | "pathPrompt" | "keyBar" | "fullScreen" | "autoSizes" | "viewImages" | "miniStatus" | "clock" | "showHidden"} key */
+const toggleSetting = (key) => () => {
+  state[key] = !state[key];
+  applySettings();
+};
+
+/** Options / Keyboard: a billentyűk átállítása. */
+async function keyboard() {
+  const confirm = async (/** @type {string[]} */ ...text) => (await ask({ title: " Keyboard ", text, buttons: ["Yes", "No"] }))?.button === 0;
+  await new Promise((resolve) => {
+    overlay = new KeyboardWindow(keys, confirm, () => resolve(null));
+    screen.invalidate();
+  });
+  overlay = null;
+  saveState();
+  screen.invalidate();
+}
+
+/** Egy parancs mostani billentyűje a szövegekbe. @param {string} id */
+const keyFor = (id) => keyText(keys.keyOf("panel", id)) || "F9";
+
 function applySettings() {
   saver.minutes = state.blank;
   saver.activity();
@@ -2320,7 +2513,7 @@ async function showHelp() {
     overlay = new Help(() => {
       overlay = null;
       resolve(null);
-    }, placeLink);
+    }, placeLink, keys.changes.map(({ context, label, key }) => ({ context, label, key: key ? keyText(key) : "-" })));
     screen.invalidate();
   });
 }
@@ -2329,15 +2522,13 @@ async function showHelp() {
 
 /** A VC 4.05 menüi; aminek nincs akciója, az itt nem értelmezhető, és kikapcsoltként látszik. @returns {import("./menu.js").MenuColumn[]} */
 function buildMenu() {
-  /** @param {string} label @param {number} [pad] @param {string} [key] */
-  const text = (label, pad = 0, key = "") => label + " ".repeat(pad) + key;
+  /** A tétel felirata, és width után a parancs mostani billentyűje. @param {string} label @param {number} width @param {string} id */
+  const text = (label, width, id) => {
+    const key = keys.keyOf("panel", id);
+    return key ? `${label.padEnd(Math.max(width, label.length + 1))}${keyText(key, "-")}` : label;
+  };
   const filesActive = activePanel().visible && activePanel().kind === "files";
   const onFiles = (/** @type {() => void} */ action) => (filesActive ? action : undefined);
-  /** @param {keyof typeof state} key */
-  const toggle = (key) => () => {
-    /** @type {Record<string, unknown>} */ (state)[key] = !state[key];
-    applySettings();
-  };
 
   const side = (/** @type {Panel} */ panel, /** @type {number} */ n) => {
     const files = panel.visible && panel.kind === "files";
@@ -2348,7 +2539,7 @@ function buildMenu() {
       { text: " Full", checked: files && !panel.brief, action: () => setView(panel, false) },
       { text: " Info", checked: panel.visible && panel.kind === "info", action: () => setInfo(panel) },
       { text: " Tree", checked: panel.visible && panel.kind === "tree", action: () => void setTree(panel) },
-      { text: text(" On/Off", 7, `Ctrl-F${n}`), checked: !panel.visible, action: () => togglePanel(panel) },
+      { text: text(" On/Off", 14, `Ctrl+F${n}`), checked: !panel.visible, action: () => togglePanel(panel) },
       null,
       sortItem(" Name", "name"),
       sortItem(" eXtension", "ext"),
@@ -2356,9 +2547,9 @@ function buildMenu() {
       sortItem(" Size", "size"),
       sortItem(" Unsorted", "unsorted"),
       null,
-      { text: text(" Re-read", 6, "Ctrl-R"), action: () => rereadNow(panel) },
-      { text: text(" fiLter...", 4, "Ctrl-F"), checked: panel.filter.mode !== "all", action: () => void chooseFilter(panel) },
-      { text: text(" Drive...", 5, `Alt-F${n}`), action: () => void chooseDrive(n === 1 ? 0 : 1) },
+      { text: text(" Re-read", 14, "Ctrl+r"), action: () => rereadNow(panel) },
+      { text: text(" fiLter...", 14, "Ctrl+f"), checked: panel.filter.mode !== "all", action: () => void chooseFilter(panel) },
+      { text: text(" Drive...", 14, `Alt+F${n}`), action: () => void chooseDrive(n === 1 ? 0 : 1) },
     ];
   };
 
@@ -2367,72 +2558,74 @@ function buildMenu() {
     {
       title: "Files",
       items: [
-        { text: text("Help", 14, "F1"), action: () => void showHelp() },
-        { text: text("User menu", 9, "F2"), action: () => void userMenu() },
-        { text: text("View", 14, "F3"), action: onFiles(view) },
-        { text: text("Edit", 14, "F4"), action: onFiles(edit) },
-        { text: text("Copy", 14, "F5"), action: onFiles(copy) },
-        { text: text("cOpy file names", 3, "Ctrl-Ins"), action: onFiles(() => void copyNames(false)) },
-        { text: "copy full paThs", action: onFiles(() => void copyNames(true)) },
-        { text: "copy files For Explorer", action: onFiles(() => void copyForExplorer()) },
-        { text: text("Pack files", 8, "Shift-F5"), action: onFiles(() => void pack()) },
-        { text: text("Rename or move", 4, "F6"), action: onFiles(() => void move()) },
-        { text: text("muLti-rename...", 3, "Ctrl-M"), action: onFiles(() => void multiRename()) },
-        { text: text("Make directory", 4, "F7"), action: onFiles(createDirectory) },
-        { text: text("Delete", 12, "F8"), action: onFiles(remove) },
+        { text: text("Help", 18, "F1"), action: () => void showHelp() },
+        { text: text("User menu", 18, "F2"), action: () => void userMenu() },
+        { text: text("View", 18, "F3"), action: onFiles(view) },
+        { text: text("Edit", 18, "F4"), action: onFiles(edit) },
+        { text: text("Copy", 18, "F5"), action: onFiles(copy) },
+        { text: text("cOpy file names", 18, "Ctrl+Insert"), action: onFiles(() => void copyNames(false)) },
+        { text: text("copy full paThs", 18, "#fullNames"), action: onFiles(() => void copyNames(true)) },
+        { text: text("copy files For Explorer", 18, "#explorer"), action: onFiles(() => void copyForExplorer()) },
+        { text: text("Pack files", 18, "Shift+F5"), action: onFiles(() => void pack()) },
+        { text: text("Rename or move", 18, "F6"), action: onFiles(() => void move()) },
+        { text: text("muLti-rename...", 18, "Ctrl+m"), action: onFiles(() => void multiRename()) },
+        { text: text("Make directory", 18, "F7"), action: onFiles(createDirectory) },
+        { text: text("Delete", 18, "F8"), action: onFiles(remove) },
         null,
-        { text: text("file Attributes", 3, "Ctrl-A"), action: onFiles(() => void attributes()) },
+        { text: text("file Attributes", 18, "Ctrl+a"), action: onFiles(() => void attributes()) },
         null,
-        { text: text("select Group", 6, "Gray +"), action: onFiles(() => selectGroup("select")) },
-        { text: text("uNselect group", 4, "Gray -"), action: onFiles(() => selectGroup("unselect")) },
-        { text: text("Invert group", 6, "Gray *"), action: onFiles(() => selectGroup("invert")) },
-        { text: text("reStore selection", 1, "Gray /"), action: onFiles(() => activePanel().restoreSelection()) },
-        { text: "select Copies...", action: activePanel().results?.groups ? onFiles(() => void markCopies()) : undefined },
+        { text: text("select Group", 18, "NumpadAdd"), action: onFiles(() => selectGroup("select")) },
+        { text: text("uNselect group", 18, "NumpadSubtract"), action: onFiles(() => selectGroup("unselect")) },
+        { text: text("Invert group", 18, "NumpadMultiply"), action: onFiles(() => selectGroup("invert")) },
+        { text: text("reStore selection", 18, "NumpadDivide"), action: onFiles(() => activePanel().restoreSelection()) },
+        { text: text("select Copies...", 18, "#copies"), action: activePanel().results?.groups ? onFiles(() => void markCopies()) : undefined },
         null,
-        { text: text("Quit", 14, "F10"), action: () => void quit() },
+        { text: text("Quit", 18, "F10"), action: () => void quit() },
       ],
     },
     {
       title: "Commands",
       items: [
-        { text: text("Tree", 18, "Alt-F10"), action: () => void chooseDirectory() },
-        { text: text("Volume label", 10, "Ctrl-F4") },
-        { text: text("memory Info", 11, "Alt-F5"), action: () => void memoryInfo() },
-        { text: text("Directory sizes", 7, "Alt-F6"), action: onFiles(directorySizes) },
-        { text: text("Find file", 13, "Alt-F7"), action: () => void findFile() },
-        { text: "find dUplicates...", action: onFiles(() => void findDuplicates()) },
-        { text: text("all files Below", 7, "Ctrl-B"), checked: Boolean(activePanel().results?.reload), action: onFiles(() => void branchView(activePanel())) },
-        { text: text("History", 15, "Alt-F8"), action: () => void history() },
-        { text: text("EGA lines", 13, "Alt-F9"), action: nextMode },
+        { text: text("Tree", 22, "Alt+F10"), action: () => void chooseDirectory() },
+        { text: text("Volume label", 22, "Ctrl+F4") },
+        { text: text("memory Info", 22, "Alt+F5"), action: () => void memoryInfo() },
+        { text: text("Directory sizes", 22, "Alt+F6"), action: onFiles(directorySizes) },
+        { text: text("Find file", 22, "Alt+F7"), action: () => void findFile() },
+        { text: text("find dUplicates...", 22, "#duplicates"), action: onFiles(() => void findDuplicates()) },
+        { text: text("all files Below", 22, "Ctrl+b"), checked: Boolean(activePanel().results?.reload), action: onFiles(() => void branchView(activePanel())) },
+        { text: text("History", 22, "Alt+F8"), action: () => void history() },
+        { text: text("EGA lines", 22, "Alt+F9"), action: nextMode },
         null,
-        { text: text("Swap panels", 11, "Ctrl-U"), action: activePanel().visible ? swapPanels : undefined },
-        { text: text("Panels on/off", 9, "Ctrl-O"), action: toggleBoth },
-        { text: text("Compare directories"), action: () => void compareDirectories() },
-        { text: "phone cLipboard...", action: () => void phoneClipboard() },
+        { text: text("Swap panels", 22, "Ctrl+u"), action: activePanel().visible ? swapPanels : undefined },
+        { text: text("Panels on/off", 22, "Ctrl+o"), action: toggleBoth },
+        { text: text("Compare directories", 22, "#compare"), action: () => void compareDirectories() },
+        { text: text("sYnchronize...", 22, "#sync"), action: () => void synchronize() },
+        { text: text("phone cLipboard...", 22, "#phone"), action: () => void phoneClipboard() },
         null,
-        { text: "Menu file edit", action: () => void editConfigFile("vc.mnu", MENU_TEMPLATE) },
+        { text: text("Menu file edit", 22, "#menuFile"), action: () => void editConfigFile("vc.mnu", MENU_TEMPLATE) },
       ],
     },
     {
       title: "Options",
       items: [
-        { text: " Configuration...", action: () => void configuration() },
+        { text: text(" Configuration...", 20, "#configuration"), action: () => void configuration() },
+        { text: text(" keyBoard...", 20, "#keys"), action: () => void keyboard() },
         { text: " advanced Options..." },
-        { text: " eXtension file edit...", action: () => void editConfigFile("vc.ext", EXTENSION_TEMPLATE) },
+        { text: text(" eXtension file edit...", 20, "#extensions"), action: () => void editConfigFile("vc.ext", EXTENSION_TEMPLATE) },
         { text: " Viewers..." },
         { text: " Editors..." },
         null,
-        { text: " Auto menus", checked: state.autoMenus, action: toggle("autoMenus") },
-        { text: " Path prompt", checked: state.pathPrompt, action: toggle("pathPrompt") },
-        { text: " Key bar", checked: state.keyBar, action: toggle("keyBar") },
-        { text: " Full screen", checked: state.fullScreen, action: toggle("fullScreen") },
-        { text: " auto Directory sizes", checked: state.autoSizes, action: toggle("autoSizes") },
-        { text: " View images as pictures", checked: state.viewImages, action: toggle("viewImages") },
-        { text: " miNi status", checked: state.miniStatus, action: toggle("miniStatus") },
-        { text: " cLock", checked: state.clock, action: toggle("clock") },
+        { text: " Auto menus", checked: state.autoMenus, action: toggleSetting("autoMenus") },
+        { text: " Path prompt", checked: state.pathPrompt, action: toggleSetting("pathPrompt") },
+        { text: text(" Key bar", 20, "#keyBar"), checked: state.keyBar, action: toggleSetting("keyBar") },
+        { text: text(" Full screen", 20, "#fullScreen"), checked: state.fullScreen, action: toggleSetting("fullScreen") },
+        { text: " auto Directory sizes", checked: state.autoSizes, action: toggleSetting("autoSizes") },
+        { text: " View images as pictures", checked: state.viewImages, action: toggleSetting("viewImages") },
+        { text: " miNi status", checked: state.miniStatus, action: toggleSetting("miniStatus") },
+        { text: " cLock", checked: state.clock, action: toggleSetting("clock") },
         { text: " Memory allocation" },
         null,
-        { text: text(" Save setup", 9, "Shift-F9"), action: () => void saveSetup() },
+        { text: text(" Save setup", 20, "Shift+F9"), action: () => void saveSetup() },
       ],
     },
     { title: "Right", items: side(panels[1], 2) },
@@ -2475,7 +2668,7 @@ screen.onFrame = () => {
   if (editor) {
     editor.drawStatus(screen);
     editor.draw(screen, 0, 1, screen.cols, screen.rows - 2);
-    drawKeyBar(dialog || overlay ? KEY_LABELS.modal : modifier === "shift" ? KEY_LABELS.editShift : KEY_LABELS.edit);
+    drawKeyBar(dialog || overlay ? KEY_LABELS.modal : barLabels("editor", { plain: KEY_LABELS.edit, shift: KEY_LABELS.editShift }));
     overlay?.draw(screen);
     dialog?.draw(screen);
     screen.cursor(dialog ? dialog.hasCursor : overlay ? overlay.hasCursor : true);
@@ -2485,7 +2678,7 @@ screen.onFrame = () => {
     viewer.drawStatus(screen);
     viewer.draw(screen, 0, 1, screen.cols, screen.rows - 2);
     const labels = viewer.hex ? KEY_LABELS.hex : viewer.wrap ? KEY_LABELS.wrap : KEY_LABELS.unwrap;
-    drawKeyBar(dialog || overlay ? KEY_LABELS.modal : modifier === "shift" ? KEY_LABELS.viewShift : labels);
+    drawKeyBar(dialog || overlay ? KEY_LABELS.modal : barLabels("viewer", { plain: labels, shift: KEY_LABELS.viewShift }));
     overlay?.draw(screen);
     dialog?.draw(screen);
     screen.cursor(Boolean(dialog?.hasCursor));
@@ -2501,7 +2694,7 @@ screen.onFrame = () => {
   });
 
   commandLine.draw(screen, promptY, state.pathPrompt ? activePanel().path : "");
-  if (state.keyBar) drawKeyBar(KEY_LABELS[dialog || overlay || progress || menu.active ? "modal" : modifier]);
+  if (state.keyBar) drawKeyBar(dialog || overlay || progress || menu.active ? KEY_LABELS.modal : barLabels("panel", KEY_LABELS));
   if (speed) drawSpeedSearch(width, height);
   if (state.clock) drawClock(screen);
 
@@ -2525,6 +2718,22 @@ function drawSpeedSearch(width, height) {
   const shown = speed.text.slice(-12);
   screen.printAt(x + 10, y + 1, shown.padEnd(12));
   screen.goto(x + 10 + shown.length, y + 1);
+}
+
+/**
+ * Az alsó sor a mostani kiosztás szerint: az eredeti parancs a VC feliratával, az odatett a sajátjával.
+ * @param {import("./keys.js").Context} context
+ * @param {{ plain: string[], shift: string[], ctrl?: string[], alt?: string[] }} sets
+ */
+function barLabels(context, sets) {
+  const set = sets[modifier] ? modifier : "plain";
+  const prefix = { plain: "", shift: "Shift+", ctrl: "Ctrl+", alt: "Alt+" }[set];
+  return Array.from({ length: 10 }, (_, i) => {
+    const key = `${prefix}F${i + 1}`;
+    const id = keys.lookup(context, key);
+    if (id === key) return sets[set]?.[i] ?? "";
+    return COMMANDS[context].find((command) => command.id === id)?.short ?? "";
+  });
 }
 
 /** @param {string[]} labels */
@@ -2645,6 +2854,21 @@ const actions = {
   "Alt+F9": nextMode,
   "Alt+F10": () => void chooseDirectory(),
   "Shift+F1": () => { statsBox.hidden = !statsBox.hidden; },
+  // Aminek alapból nincs billentyűje.
+  "#compare": () => void compareDirectories(),
+  "#sync": () => void synchronize(),
+  "#duplicates": onPanel(() => void findDuplicates()),
+  "#copies": onPanel(() => void markCopies()),
+  "#fullNames": onPanel(() => void copyNames(true)),
+  "#explorer": onPanel(() => void copyForExplorer()),
+  "#phone": () => void phoneClipboard(),
+  "#menuFile": () => void editConfigFile("vc.mnu", MENU_TEMPLATE),
+  "#extensions": () => void editConfigFile("vc.ext", EXTENSION_TEMPLATE),
+  "#configuration": () => void configuration(),
+  "#keys": () => void keyboard(),
+  "#keyBar": toggleSetting("keyBar"),
+  "#fullScreen": toggleSetting("fullScreen"),
+  "#hidden": toggleSetting("showHidden"),
 };
 
 /** @param {KeyboardEvent} event */
@@ -2658,9 +2882,29 @@ function updateModifier(event) {
 /** A billentyű neve módosítókkal, pl. "Ctrl+Shift+z", "Shift+ArrowLeft", "Alt+F7". @param {KeyboardEvent} event */
 function keyName(event) {
   const letter = event.key.length === 1;
-  const key = event.ctrlKey && letter ? event.key.toLowerCase() : event.key;
-  const shift = event.shiftKey && (!letter || event.ctrlKey) ? "Shift+" : "";
+  const modified = event.ctrlKey || event.altKey;
+  const key = modified && letter ? event.key.toLowerCase() : event.key;
+  const shift = event.shiftKey && (!letter || modified) ? "Shift+" : "";
   return (event.ctrlKey ? "Ctrl+" : "") + (event.altKey ? "Alt+" : "") + shift + key;
+}
+
+/** Más billentyűre tett másolás és kivágás: a böngésző így is a copy eseményt indítja. @param {string} id */
+function copyByKey(id) {
+  clipboardKey = id;
+  if (!document.execCommand("copy")) void showError("The browser did not allow the copy.");
+}
+
+/** Más billentyűre tett beillesztés: a szöveget el lehet kérni, a más programban másolt fájlokat nem. @param {string} id */
+async function pasteByKey(id) {
+  try {
+    if (!navigator.clipboard?.readText) throw new Error("The browser allows this only over HTTPS.");
+    const raw = await navigator.clipboard.readText();
+    if (!raw && !editor) throw new Error("Files copied in other programs can be pasted only with Ctrl+V.");
+    clipboardKey = id;
+    pasteText(raw, copiedAs(raw), []);
+  } catch (error) {
+    await showError("Can't use the clipboard", messageOf(error));
+  }
 }
 
 /** Az egymás után érkező billentyűk sorban futnak, ha egy ablak lassan (a szerverre várva) dolgozza fel őket. */
@@ -2679,13 +2923,23 @@ addEventListener("keydown", (event) => {
     return;
   }
   if (event.metaKey || ["Alt", "Control", "Shift", "Dead"].includes(event.key)) return;
-  if (event.ctrlKey && event.shiftKey && !editor) return;
+  const functionKey = /^F([1-9]|10)$/.test(event.key);
+  const altGraph = event.getModifierState("AltGraph");
+  const typed = altGraph || !(event.ctrlKey || event.altKey);
+  const gray = typed && /^Numpad(Add|Subtract|Multiply|Divide)$/.test(event.code);
+  const pressed = gray && !editor && !viewer ? event.code : altGraph ? event.key : keyName(event);
+  if (overlay instanceof KeyboardWindow && overlay.waiting && !dialog) { // most bármi lehet
+    event.preventDefault();
+    void overlay.take(gray ? event.code : pressed).then(() => screen.invalidate());
+    screen.invalidate();
+    return;
+  }
+  const context = editor ? "editor" : viewer ? "viewer" : "panel";
+  const custom = keys.isCustom(context, pressed);
+  if (event.ctrlKey && event.shiftKey && !editor && !custom) return;
 
   const modal = dialog ?? overlay ?? progress ?? (menu.active ? menu : null);
-  const functionKey = /^F([1-9]|10)$/.test(event.key);
-  const typed = event.getModifierState("AltGraph") || !(event.ctrlKey || event.altKey);
-  const name = keyName(event);
-  clipboardKey = name;
+  clipboardKey = pressed;
   if (running && !dialog) {
     if (event.ctrlKey && event.key.toLowerCase() === "c") stop();
     else if (!typed && !functionKey) return;
@@ -2702,19 +2956,26 @@ addEventListener("keydown", (event) => {
     return;
   }
   if (editor) {
-    // A vágólap a böngésző copy/cut/paste eseményein át megy, ezeket nem szabad elnyelni.
-    if (["Ctrl+c", "Ctrl+x", "Ctrl+v", "Ctrl+Insert", "Shift+Insert", "Shift+Delete"].includes(name)) return;
+    const name = keys.lookup("editor", pressed);
+    if (["Ctrl+c", "Ctrl+x", "Ctrl+v", "Ctrl+Insert", "Shift+Insert", "Shift+Delete"].includes(name)) {
+      if (!custom) return; // a vágólap a böngésző copy/cut/paste eseményein át megy, ezeket nem szabad elnyelni
+      event.preventDefault();
+      if (["Ctrl+v", "Shift+Insert"].includes(name)) void pasteByKey(name);
+      else copyByKey(name);
+      return;
+    }
     const action = editorActions[name];
-    const used = action ? (action(), true) : typed || event.ctrlKey ? editor.key(event.key.length === 1 && !event.ctrlKey ? event.key : name) : false;
+    const used = action ? (action(), true) : !name || (custom || typed || event.ctrlKey ? editor.key(name) : false);
     if (used || functionKey) event.preventDefault();
     screen.invalidate();
     return;
   }
   if (viewer) {
-    const viewerName = (event.ctrlKey ? "Ctrl+" : "") + (event.shiftKey && functionKey ? "Shift+" : "") + event.key;
+    const name = keys.lookup("viewer", pressed);
+    const viewerName = name === pressed ? (event.ctrlKey ? "Ctrl+" : "") + (event.shiftKey && functionKey ? "Shift+" : "") + event.key : name;
     const action = viewerActions[viewerName];
     action?.();
-    if (action || viewer?.key(viewerName) || functionKey) event.preventDefault();
+    if (action || !name || viewer?.key(viewerName) || functionKey) event.preventDefault();
     screen.invalidate();
     return;
   }
@@ -2722,7 +2983,7 @@ addEventListener("keydown", (event) => {
   // Gyorskeresés: Alt+betű kezdi, utána a sima betűk is folytatják.
   const filesPanel = activePanel().visible && activePanel().kind === "files";
   const char = [...event.key].length === 1 ? event.key : "";
-  if (filesPanel && char && ((event.altKey && !event.ctrlKey && !event.getModifierState("AltGraph")) || (speed && typed))) {
+  if (filesPanel && char && !custom && ((event.altKey && !event.ctrlKey && !altGraph) || (speed && typed))) {
     event.preventDefault();
     const text = (speed?.text ?? "") + char;
     if (speedSearch(text)) speed = { text };
@@ -2776,10 +3037,16 @@ addEventListener("keydown", (event) => {
     return;
   }
   // A paneleken a vágólap a böngésző copy, cut és paste eseményein át megy. A Ctrl+X, ha a parancssorban van valami, a következő parancs.
-  if (["Ctrl+c", "Ctrl+Insert", "Ctrl+v", "Shift+Insert"].includes(name) || (name === "Ctrl+x" && filesPanel && !commandLine.text)) return;
-  const gray = /^Numpad(Add|Subtract|Multiply|Divide)$/.test(event.code) && typed;
-  const action = gray ? actions[event.code] : actions[name];
-  if (action || functionKey) event.preventDefault(); // a még nem működő F-gombok se a böngészőt vezéreljék
+  const name = keys.lookup("panel", pressed);
+  if (["Ctrl+c", "Ctrl+Insert", "Ctrl+v", "Shift+Insert"].includes(name) || (name === "Ctrl+x" && filesPanel && !commandLine.text)) {
+    if (!custom) return;
+    event.preventDefault();
+    if (["Ctrl+v", "Shift+Insert"].includes(name)) void pasteByKey(name);
+    else copyByKey(name);
+    return;
+  }
+  const action = actions[name];
+  if (action || functionKey || !name) event.preventDefault(); // a még nem működő F-gombok se a böngészőt vezéreljék
   const insert = !action && typed && char;
   if (insert) {
     event.preventDefault();
@@ -2793,32 +3060,38 @@ addEventListener("keydown", (event) => {
 /** Az utolsó billentyű: a vágólap eseményeiből nem derül ki, melyik indította. */
 let clipboardKey = "";
 addEventListener("paste", (event) => {
-  const raw = event.clipboardData?.getData("text") ?? "";
+  if (pasteText(event.clipboardData?.getData("text") ?? "", copiedId(event), pastedFiles(event))) event.preventDefault();
+});
+
+/** @param {string} raw @param {string} id a Commanderben másolt fájloké @param {FileSystemHandle[]} files @returns {boolean} a miénk volt-e */
+function pasteText(raw, id, files) {
   if (editor && !dialog && !overlay) {
-    event.preventDefault();
     editor.insert(raw);
     screen.invalidate();
-    return;
+    return true;
   }
   const text = raw.trim().replace(/\s*[\r\n]+\s*/g, " ");
-  if (running || menu.active || progress || (viewer && !dialog)) return;
+  let used = false;
+  if (running || menu.active || progress || (viewer && !dialog)) return false;
   if (dialog) for (const char of text) dialog.key(char);
   else if (overlay?.paste) overlay.paste(text);
   else if (!overlay) {
     const panel = activePanel();
     // Shift+Ins, vagy ha már van valami a parancssorban: szöveg kell.
     if (panel.visible && panel.kind === "files" && !commandLine.text && clipboardKey !== "Shift+Insert") {
-      event.preventDefault();
-      void pasteFiles(panel, copiedId(event), pastedFiles(event), text);
+      used = true;
+      void pasteFiles(panel, id, files, text);
     } else commandLine.insert(text);
   }
   screen.invalidate();
-});
+  return used;
+}
 for (const type of /** @type {const} */ (["copy", "cut"])) {
   addEventListener(type, (event) => {
-    if (!editor && !busy() && !speed) return copyFiles(event, type === "cut");
+    const cut = type === "cut" || ["Ctrl+x", "Shift+Delete"].includes(clipboardKey);
+    if (!editor && !busy() && !speed) return copyFiles(event, cut);
     if (!editor || dialog || overlay) return;
-    const text = type === "cut" ? editor.cut() : editor.selectedText;
+    const text = cut ? editor.cut() : editor.selectedText;
     if (!text) return;
     event.preventDefault();
     event.clipboardData?.setData("text/plain", text);
@@ -2891,6 +3164,7 @@ function loadState() {
   } catch {
     saved = {};
   }
+  keys.load(saved.keys);
   const settings = {
     active: saved.active === 1 ? 1 : 0,
     mode: MODES[saved.mode] ? Number(saved.mode) : 0,
@@ -2922,7 +3196,7 @@ function loadState() {
 
 function saveState() {
   const saved = panels.map(({ path, brief, kind, visible, sort, filter }) => ({ path, brief, kind, visible, sort, filter }));
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, panels: saved }));
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, panels: saved, keys: keys.save() }));
 }
 
 // A saját fájlok helye; ha ebben a böngészőben még nincs beállítás, a szerverre mentettet használjuk.

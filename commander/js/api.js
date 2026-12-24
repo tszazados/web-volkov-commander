@@ -8,8 +8,8 @@ import { driveRoot, isHelper, isLocal, isNetwork, resolvePath, splitDrive } from
  * @typedef {{ pid?: number, out?: string, cwd?: string }} RunMessage
  * @typedef {{ at?: number, bytes?: number, done?: boolean, stop?: number, exists?: boolean, error?: string, archive?: string, size?: number, failed?: string }} WorkMessage
  * @typedef {{ files: number, dirs: number, bytes: number, denied: number }} Counts
- * @typedef {Partial<Counts> & { sizes?: Counts[], found?: string, dir?: boolean, scan?: string, limit?: boolean, version?: number, time?: number, mode?: number, list?: FoundFile[], locked?: number, broken?: number }} ToolMessage
- * @typedef {{ found: string, dir?: boolean, size?: number, time?: number, mode?: number, group?: number }} FoundFile
+ * @typedef {Partial<Counts> & { sizes?: Counts[], found?: string, dir?: boolean, scan?: string, limit?: boolean, version?: number, time?: number, mode?: number, list?: FoundFile[], locked?: number, broken?: number, sum?: string }} ToolMessage
+ * @typedef {{ found: string, dir?: boolean, size?: number, time?: number, mode?: number, group?: number, other?: boolean, unread?: boolean }} FoundFile
  * @typedef {object} FindOptions a keresés további feltételei; ami hiányzik, az nem szűr
  * @property {string} [exclude] @property {string[]} [only] csak ezek a keresés mappájából
  * @property {number} [minSize] @property {number} [maxSize] @property {number} [after] másodperc @property {number} [before]
@@ -180,6 +180,10 @@ function localStream(params, signal) {
   if (action === "duplicates" && isLocal(String(params.path))) {
     return local_.findDuplicates(String(params.path), String(params.mask), JSON.parse(String(params.options || "{}")), signal);
   }
+  if (action === "tree" && isLocal(String(params.path))) {
+    return local_.tree(String(params.path), String(params.mask), JSON.parse(String(params.options || "{}")), signal);
+  }
+  if (action === "digests" && isLocal(String(params.path))) return local_.digests(String(params.path), JSON.parse(String(params.data)), signal);
   if (action === "sizes") {
     const paths = /** @type {string[]} */ (JSON.parse(String(params.data)));
     return paths.some(isLocal) ? local_.sizes(paths, signal) : null;

@@ -148,6 +148,22 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Ctrl+Left, Right  Word   Ctrl+Home, End  Beginning / end of the file
   The editor keeps the encoding (UTF-8 or windows-1250) and the line ends.
 
+**Synchronize directories** (F9, Commands)
+  Compares the directories of the two panels, on any two places: the server,
+  this computer, a network connection, an archive. Then a list shows what would
+  happen to each file; it can be changed line by line before the start.
+    Both ways           Missing and newer files are copied to the other side.
+    To the right, left  Only that side changes; its newer files stay.
+    Exact copy          Newer files are overwritten too, the rest is deleted.
+  Nothing is deleted without the exact copy or your Del in the list, and the
+  list of deletions is shown first. What can't be read is never touched.
+
+**Keyboard** (F9, Options)
+  Every key of the panels, the viewer and the editor can be changed; commands
+  that have no key can get one. The keys of the windows, the arrows, Enter and
+  Esc stay as they are. This help shows the original keys.
+  The browser keeps Ctrl+N, Ctrl+T and Ctrl+W for itself.
+
 **User menu (F2)** and **extension file**
   Both are text files in the Commander's own directory on the server; edit
   them from the Commands menu. In the commands:
@@ -162,14 +178,22 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Any key or mouse movement brings the screen back.
 `.trim().split("\n");
 
+const INTRO = TEXT.indexOf("**Panels**");
+
 export class Help {
   #top = 0;
   #height = 10;
   #done;
   #placeLink;
+  #text;
 
-  /** @param {() => void} done @param {(url: string, x: number, y: number, width: number) => void} placeLink a látható hivatkozás helye */
-  constructor(done, placeLink) {
+  /** @param {() => void} done @param {(url: string, x: number, y: number, width: number) => void} placeLink a látható hivatkozás helye @param {{ context: import("./keys.js").Context, label: string, key: string }[]} changed az átállított billentyűk */
+  constructor(done, placeLink, changed) {
+    this.#text = TEXT;
+    if (changed.length) { // a bevezető után
+      const own = ["**Your own keys**", ...changed.map(({ context, label, key }) => `  ${key.padEnd(16)} ${label}${context === "panel" ? "" : ` (${context})`}`), ""];
+      this.#text = [...TEXT.slice(0, INTRO), ...own, ...TEXT.slice(INTRO)];
+    }
     this.#done = done;
     this.#placeLink = placeLink;
   }
@@ -180,7 +204,7 @@ export class Help {
 
   /** @param {string} key */
   key(key) {
-    const max = Math.max(0, TEXT.length - this.#height);
+    const max = Math.max(0, this.#text.length - this.#height);
     const moves = /** @type {Record<string, number>} */ ({
       ArrowUp: -1, ArrowDown: 1, PageUp: -this.#height, PageDown: this.#height, Home: -Infinity, End: Infinity,
     });
@@ -192,11 +216,11 @@ export class Help {
   /** @param {Screen} screen */
   draw(screen) {
     const width = Math.min(screen.cols - 4, 96);
-    const height = Math.min(screen.rows - 2, TEXT.length + 4);
+    const height = Math.min(screen.rows - 2, this.#text.length + 4);
     const x = Math.floor((screen.cols - width) / 2);
     const y = Math.floor((screen.rows - height) / 2);
     this.#height = height - 4;
-    this.#top = clamp(this.#top, 0, Math.max(0, TEXT.length - this.#height));
+    this.#top = clamp(this.#top, 0, Math.max(0, this.#text.length - this.#height));
     screen.attr(WINDOW);
     screen.fill(x, y, width, height, " ");
     screen.printAt(x + 1, y, `╔${"═".repeat(width - 4)}╗`);
@@ -209,7 +233,7 @@ export class Help {
     screen.shadow(x + 2, y + height, width);
     screen.attr(TITLE);
     printCentered(screen, x + width / 2, y, " Help ");
-    TEXT.slice(this.#top, this.#top + this.#height).forEach((line, i) => {
+    this.#text.slice(this.#top, this.#top + this.#height).forEach((line, i) => {
       const at = line.indexOf(SOURCE_URL);
       if (at >= 0) this.#placeLink(SOURCE_URL, x + 3 + at, y + 2 + i, SOURCE_URL.length);
       let column = x + 3;
@@ -220,7 +244,7 @@ export class Help {
       });
     });
     screen.attr(WINDOW);
-    const shown = `${this.#top + 1}-${Math.min(TEXT.length, this.#top + this.#height)} / ${TEXT.length}`;
+    const shown = `${this.#top + 1}-${Math.min(this.#text.length, this.#top + this.#height)} / ${this.#text.length}`;
     screen.printAt(x + width - shown.length - 4, y + height - 1, ` ${shown} `);
   }
 }

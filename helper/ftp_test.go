@@ -221,6 +221,7 @@ func testFTP(t *testing.T, test ftpCase) {
 	}
 	upload("/note.txt", []byte("!"), "append")
 	expect(t, filepath.Join(root, "note.txt"), "Árvíz KERESETT szöveg 2!")
+	sameTree(t, base)
 	if _, found := ask(t, map[string]string{"action": "findfiles", "path": base, "mask": "*.txt", "text": "a2VyZXNldHQ="}, nil); !strings.Contains(string(found), base+"/note.txt") {
 		t.Fatalf("find: %s", found)
 	}

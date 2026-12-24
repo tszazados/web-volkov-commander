@@ -128,11 +128,11 @@ async function scan(ui, title, path, items, target = "", move = false) {
  * Végigviszi a tételeket a szerveren, és a kérdéses pontokon a felhasználót kérdezi.
  * @param {Ui} ui @param {"copy" | "move" | "delete"} action @param {string} title @param {Entry[]} entries
  * @param {(entry: Entry, index: number, bytes: number) => string[]} describeProgress
+ * @param {"ask" | "overwrite"} [mode] mi legyen a meglévő fájlokkal
  * @returns {Promise<boolean>} false, ha megszakították
  */
-async function processEntries(ui, action, title, entries, describeProgress) {
+async function processEntries(ui, action, title, entries, describeProgress, mode = "ask") {
   const progress = openProgress(ui, title, []);
-  let mode = "ask";
   let first = "";
   let skipErrors = false;
   let index = 0;
@@ -265,10 +265,15 @@ async function transfer(ui, action, title, path, items, target, doing) {
   const entries = await scan(ui, title, path, items, target, action === "move");
   if (!entries) return null;
 
+  return { done: await processEntries(ui, action, title, entries, transferProgress(entries, doing)), entries };
+}
+
+/** @param {Entry[]} entries @param {string} doing @returns {(entry: Entry, index: number, bytes: number) => string[]} */
+function transferProgress(entries, doing) {
   const before = [0]; // before[i]: ennyi bájt van az i. tétel előtt
   for (const entry of entries) before.push(before[before.length - 1] + entry.size);
   const total = before[entries.length];
-  const done = await processEntries(ui, action, title, entries, (entry, index, bytes) => [
+  return (entry, index, bytes) => [
     entry.dir ? `${doing} the directory` : `${doing} the file`,
     entry.from,
     "to",
@@ -276,8 +281,62 @@ async function transfer(ui, action, title, path, items, target, doing) {
     bar(entry.size ? bytes / entry.size : 0),
     `Total: ${index + 1} of ${entries.length}, ${humanSize(before[index] + bytes)} of ${humanSize(total)}`,
     bar(total ? (before[index] + bytes) / total : index / entries.length),
-  ]);
-  return { done, entries };
+  ];
+}
+
+/** @param {Entry[]} entries @returns {(entry: Entry, index: number) => string[]} */
+const deleteProgress = (entries) => (entry, index) => [
+  entry.dir ? "Deleting the subdirectory" : "Deleting the file",
+  entry.from,
+  `Total: ${index + 1} of ${entries.length}`,
+  bar(index / entries.length),
+];
+
+const DELETE_LINES = 12;
+
+/**
+ * A szinkronizálás lépései, a felülírás és a törlés előtt megerősítéssel. A törlés jön utoljára.
+ * @param {Ui} ui @param {{ right: import("./sync.js").Work, left: import("./sync.js").Work }} plan
+ * @returns {Promise<boolean | null>} null, ha el sem kezdődött; false, ha megszakadt
+ */
+export async function syncFiles(ui, { right, left }) {
+  const title = " Synchronize ";
+  const files = (/** @type {Entry[]} */ list) => list.filter(({ dir }) => !dir);
+  const line = (/** @type {string} */ to, /** @type {import("./sync.js").Work} */ { copies, replaces }) => {
+    const all = files([...copies, ...replaces]);
+    const parts = [plural(all.length, "file", "files"), humanSize(all.reduce((sum, { size }) => sum + size, 0)), ...(replaces.length ? [`${replaces.length} overwritten`] : [])];
+    return copies.length + replaces.length ? [`Copy to the ${to}: ${all.length ? parts.join(", ") : plural(copies.length, "directory", "directories")}`] : [];
+  };
+  const text = [...line("right", right), ...line("left", left)];
+  const deletes = [...right.deletes, ...left.deletes];
+  if (!text.length && !deletes.length) {
+    await ui.ask({ title, text: ["There is nothing to do."], buttons: OK });
+    return null;
+  }
+  if (text.length) {
+    const answer = await ui.ask({ title, text: [...text, ...(deletes.length ? [`Delete: ${deletes.length} (you will see the list)`] : [])], buttons: ["[ Start ]", "[ Cancel ]"] });
+    if (answer?.button !== 0) return null;
+  }
+  if (deletes.length) {
+    const sides = [right.deletes.length && "right", left.deletes.length && "left"].filter(Boolean).join(" and ");
+    const names = deletes.map(({ from, dir }) => from + (dir ? "/" : ""));
+    const answer = await ui.ask({
+      title, error: true, buttons: ["Cancel", "Delete them"],
+      text: [`${plural(deletes.length, "item", "items")} will be deleted from the ${sides}:`, "",
+        ...names.slice(0, DELETE_LINES).map((name) => shorten(name, WIDTH)), ...(names.length > DELETE_LINES ? [`and ${names.length - DELETE_LINES} more`] : [])],
+    });
+    if (answer?.button !== 1) return null;
+  }
+  for (const { copies, replaces } of [right, left]) {
+    // Új helyre másolva, ha ott mégis van valami (közben került oda, vagy rejtve maradt), a program kérdez.
+    for (const [list, mode] of /** @type {const} */ ([[copies, "ask"], [replaces, "overwrite"]])) {
+      if (list.length && !(await processEntries(ui, "copy", title, list, transferProgress(list, "Copying"), mode))) return false;
+    }
+  }
+  for (const list of [right.deletes, left.deletes]) {
+    if (list.length && !(await processEntries(ui, "delete", title, list, deleteProgress(list)))) return false;
+  }
+  return true;
 }
 
 /** F8, végleges törlés. @param {Ui} ui @param {string} path @param {Item[]} items @returns {Promise<boolean | null>} */
@@ -309,13 +368,7 @@ export async function deleteItems(ui, path, items) {
   }
 
   entries = entries.reverse(); // a tartalom a mappája előtt
-  const count = entries.length;
-  return processEntries(ui, "delete", title, entries, (entry, index) => [
-    entry.dir ? "Deleting the subdirectory" : "Deleting the file",
-    entry.from,
-    `Total: ${index + 1} of ${count}`,
-    bar(index / count),
-  ]);
+  return processEntries(ui, "delete", title, entries, deleteProgress(entries));
 }
 
 /**

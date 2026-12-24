@@ -18,6 +18,7 @@ const EDIT_LIMIT = 10 << 20;
 const IMAGE_LIMIT = 64 << 20;
 const FOUND_LIMIT = 5000;
 const BULK_LIMIT = 50000;
+const TREE_LIMIT = 200000;
 const HEAD_SIZE = 64 << 10; // az azonos fájlok keresésénél először ennyit nézünk
 const UPLOAD_CHUNK = 1 << 20; // kis darabok: lassú feltöltésnél is mozogjon a folyamatjelző
 const REPORT_MS = 50;
@@ -656,6 +657,74 @@ export const findDuplicates = (path, mask, options, signal) => channel(async (se
     }
   }
   send({ done: true, denied });
+});
+
+/**
+ * Egy mappa teljes listája az összehasonlításhoz, mint a segédprogram sync.go-ja: ami nem olvasható, az is benne van.
+ * @param {string} path @param {string} mask @param {import("./api.js").FindOptions} options @param {AbortSignal} [signal]
+ */
+export const tree = (path, mask, options, signal) => channel(async (send) => {
+  const pattern = maskPattern(mask);
+  const exclude = options.exclude?.trim() ? maskPattern(options.exclude) : null;
+  const due = every(HEARTBEAT_MS);
+  let count = 0;
+  /** @param {string} dir @param {[string, FileSystemHandle][]} list @param {number} depth @returns {Promise<boolean>} false: túl sok */
+  const walk = async (dir, list, depth) => {
+    for (const [name, child] of list) {
+      signal?.throwIfAborted();
+      if (due()) send({ scan: dir });
+      if (exclude?.test(name)) continue;
+      const full = joinPath(dir, name);
+      /** @type {import("./api.js").FoundFile} */
+      const found = { found: full, dir: child.kind === "directory", size: 0, time: 0 };
+      let below = null;
+      if (child.kind === "directory") {
+        if (options.depth === undefined || depth < options.depth) {
+          below = await children(/** @type {FileSystemDirectoryHandle} */ (child)).catch(() => null);
+          if (!below) found.unread = true;
+        }
+      } else {
+        if (!pattern.test(name)) continue;
+        const file = await /** @type {FileSystemFileHandle} */ (child).getFile().catch(() => null);
+        if (file) Object.assign(found, { size: file.size, time: Math.floor(file.lastModified / 1000) });
+        else found.other = true;
+      }
+      send({ list: [found] });
+      if (++count >= TREE_LIMIT) return false;
+      if (below && !(await walk(full, below, depth + 1))) return false;
+    }
+    return true;
+  };
+  const root = normalize(path);
+  const all = await walk(root, await children(await guard(() => directory(path))), 0);
+  send(all ? { done: true } : { done: true, limit: true });
+});
+
+/** Láncolt ellenőrző összegek, ugyanazok, mint a segédprogramé. @param {string} path @param {string[]} names @param {AbortSignal} [signal] */
+export const digests = (path, names, signal) => channel(async (send) => {
+  const due = every(HEARTBEAT_MS);
+  let read = 0;
+  for (const [at, name] of names.entries()) {
+    try {
+      const file = await fileAt(joinPath(path, name));
+      let sum = new Uint8Array(0);
+      for (let offset = 0; offset < file.size; offset += READ_LIMIT) {
+        signal?.throwIfAborted();
+        const part = new Uint8Array(await file.slice(offset, offset + READ_LIMIT).arrayBuffer());
+        const data = new Uint8Array(sum.length + part.length);
+        data.set(sum);
+        data.set(part, sum.length);
+        sum = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+        read += part.length;
+        if (due()) send({ scan: joinPath(path, name), bytes: read });
+      }
+      send({ at, sum: [...sum].map((byte) => byte.toString(16).padStart(2, "0")).join("") });
+    } catch (error) {
+      signal?.throwIfAborted();
+      send({ at, error: explain(error) });
+    }
+  }
+  send({ done: true });
 });
 
 // ------------------------------------------------------------------ Másolás, áthelyezés, törlés

@@ -202,6 +202,10 @@ func dispatch(q request) (any, error) {
 		return nil, processAction(q)
 	case "sizes":
 		return nil, sizesAction(q)
+	case "tree":
+		return nil, treeAction(q)
+	case "digests":
+		return nil, digestsAction(q)
 	case "duplicates":
 		return nil, duplicatesAction(q)
 	case "findfiles":

@@ -80,6 +80,12 @@ export async function copiedFiles(id) {
 /** @param {ClipboardEvent} event */
 export const copiedId = (event) => event.clipboardData?.getData(COPIED_TYPE) ?? "";
 
+/** Ha a vágólapon csak a szöveg látszik: a legutóbb másolt fájlok azonosítója, ha az útvonalaik vannak ott. @param {string} text */
+export function copiedAs(text) {
+  const record = copied();
+  return record && pathList(record.path, record.items) === text.replaceAll("\r\n", "\n") ? record.id : "";
+}
+
 // ------------------------------------------------------------------ Máshol (pl. az Intézőben) másolt fájlok
 
 /** Egy vágólapról jött fájl úgy, mint a behúzottak. @param {File} file @param {string} [name] @returns {FileSystemHandle} */

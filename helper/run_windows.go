@@ -109,6 +109,9 @@ var (
 	})
 )
 
+// shellProgram: ami a parancsértelmezőhöz tartozik, és nem számít futó programnak.
+var shellProgram = map[string]bool{"cmd.exe": true, "conhost.exe": true}
+
 // onlyWindows: a parancsból a cmd-ken kívül már csak olyan program fut, amelynek látható ablaka van.
 func onlyWindows(group windows.Handle) bool {
 	var list struct {
@@ -122,12 +125,15 @@ func onlyWindows(group windows.Handle) bool {
 	defer windowOwnersLock.Unlock()
 	clear(windowOwners)
 	enumWindows.Call(collectWindowOwner, 0)
+	for _, id := range list.Ids[:min(int(list.Count), len(list.Ids))] {
+		println("DEBUG", programOf(uint32(id)), windowOwners[uint32(id)], len(windowOwners))
+	}
 	found := false
 	for _, id := range list.Ids[:min(int(list.Count), len(list.Ids))] {
 		switch {
 		case windowOwners[uint32(id)]:
 			found = true
-		case !strings.EqualFold(programOf(uint32(id)), "cmd.exe"):
+		case !shellProgram[strings.ToLower(programOf(uint32(id)))]:
 			return false
 		}
 	}

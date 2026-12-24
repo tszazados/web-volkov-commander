@@ -208,6 +208,10 @@ func TestWindowsAndLinuxCommands(t *testing.T) {
 				t.Errorf("%s: %q", command, got.out)
 			}
 		}
+		go func() { // ha mégis megvárná, ne álljon itt az egész próba
+			time.Sleep(15 * time.Second)
+			_ = exec.Command("taskkill", "/f", "/im", "notepad.exe").Run()
+		}()
 		if got := runIn(t, server, folder, "notepad", nil); got.took > 8*time.Second { // a grafikus programot nem várja meg
 			t.Errorf("window program: %v", got.took)
 		}

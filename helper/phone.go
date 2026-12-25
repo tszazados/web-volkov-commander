@@ -405,7 +405,7 @@ func offerPhone(q request) (any, error) {
 	server := q.text("server")
 	target, err := url.Parse(server)
 	origin := q.r.Header.Get("Origin")
-	if err != nil || origin == "" || !strings.HasPrefix(server, origin+"/") || !strings.HasSuffix(target.Path, "/") {
+	if err != nil || origin == "" || !strings.HasPrefix(server, origin+"/") || !(strings.HasSuffix(target.Path, "/") && target.RawQuery == "" || target.RawQuery == "f=clip/") || target.Fragment != "" {
 		return nil, fail("Invalid parameter: server")
 	}
 	if host := target.Hostname(); target.Scheme != "https" && host != "127.0.0.1" && host != "localhost" {

@@ -112,7 +112,7 @@ public final class MainActivity extends Activity {
         Uri address = server == null ? null : Uri.parse(server);
         boolean secure = address != null && ("https".equals(address.getScheme()) || getResources().getBoolean(R.bool.cleartext));
         if (!secure || address.getHost() == null || address.getUserInfo() != null || !server.endsWith("/")
-            || server.contains("?") || server.contains("#") || key == null || !key.matches("[\\w-]{43}")) {
+            || server.replace("?f=clip/", "").contains("?") || server.contains("#") || key == null || !key.matches("[\\w-]{43}")) {
             new AlertDialog.Builder(this).setMessage("This link is not valid.").setPositiveButton("OK", null).show();
             return;
         }

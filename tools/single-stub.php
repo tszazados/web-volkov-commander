@@ -1,27 +1,28 @@
 <?php
 declare(strict_types=1);
 
+const LOGIN = '                                                                                                                                                                ';
+
 /*
  * tszazados' web commander @VERSION@ in one file. https://github.com/tszazados/web-volkov-commander
  * Author: tszazados (Opus 5.6). Free software, GNU AGPL 3.0.
  *
- *   1. php commander.php setup          asks for a password, and writes its hash into this file
- *   2. copy the file to a web server with PHP 8.3 or newer, and open it; or try it on this computer:
- *      PHP_CLI_SERVER_WORKERS=8 php -S 127.0.0.1:8080 commander.php
+ * Upload it to a website with PHP 8.1 or newer on Linux, open its address with https:// within half an hour, and choose a password.
+ * With a command line "php commander.php setup" does the same; to try it on this computer:
+ *   PHP_CLI_SERVER_WORKERS=8 php -S 127.0.0.1:8080 commander.php
  *
  * Whoever logs in can run any command as the web server's user. Without a password it does nothing.
+ * The first line keeps the password's hash and the key of the logins: the program writes it, always in the same length.
  * Made by tools/pack.php from the files of commander/. Everything after __halt_compiler() is compressed data.
  */
 
-// Written by "php commander.php setup".
-const LOGIN_HASH = '';
-const LOGIN_KEY = '';
-const LOGIN_PLAIN_HTTP = false;
-
-const SINGLE_FILE = '@VERSION@';
+const LOGIN_WIDTH = 160;
 const LOGIN_HOURS = 24;
 const LOGIN_COOKIE = 'commander';
 const PASSWORD_LENGTH = 12;
+/** A new file can get its first password in the browser for this long: later a stranger could be the first to find it. */
+const FIRST_START = 30 * 60;
+const SINGLE_FILE = '@VERSION@';
 
 /** The files inside: path => [offset, compressed size, size, sha256]. @return array<string, array{int, int, int, string}> */
 function singleIndex(): array
@@ -47,23 +48,66 @@ function singleRead(array $entry): string
     return (string) file_get_contents(__FILE__, offset: $entry[0], length: $entry[1]);
 }
 
-/** The program that opens archives has to be on the disk to run: unpacked at the first use, into a folder only we can write. */
+/** A folder only we can write; made if it is missing. */
+function privateFolder(string $folder): bool
+{
+    if (!@is_dir($folder)) {
+        @mkdir($folder, 0700);
+    }
+    clearstatcache();
+    $stat = @lstat($folder);
+
+    return $stat && @is_dir($folder) && !is_link($folder) && is_writable($folder) && !($stat['mode'] & 0022);
+}
+
+/**
+ * Where the settings, the menu file and the phone's mailbox are: /var/lib/commander if the server's owner made it, on a web hosting
+ * a hidden folder above the website, or if that is not possible, next to this file. There its name can't be guessed.
+ */
+function singleConfigDir(): string
+{
+    static $found = null;
+    if ($found !== null) {
+        return $found;
+    }
+    if (privateFolder('/var/lib/commander')) {
+        return $found = '/var/lib/commander';
+    }
+    $site = rtrim((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''), '/');
+    $places = array_unique([...($site !== '' && str_starts_with(__DIR__ . '/', "$site/") ? [dirname($site)] : []), __DIR__]);
+    foreach ($places as $place) {
+        foreach (@glob("$place/.commander-*", GLOB_ONLYDIR) ?: [] as $folder) {
+            if (preg_match('/-[0-9a-f]{32}$/D', $folder) && privateFolder($folder)) {
+                return $found = $folder;
+            }
+        }
+    }
+    foreach ($places as $place) {
+        $folder = "$place/.commander-" . bin2hex(random_bytes(16));
+        if (@is_writable($place) && privateFolder($folder)) {
+            @file_put_contents("$folder/.htaccess", "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>\n");
+
+            return $found = $folder;
+        }
+    }
+
+    return $found = '/var/lib/commander'; // nowhere: the settings stay only in the browser
+}
+
+/** The program that opens archives has to be on the disk to run: unpacked at the first use. */
 function singleProgram(string $name): string
 {
     $entry = singleIndex()[$name] ?? throw new ApiError("This file was packed without $name");
-    $folders = [CONFIG_DIR, sys_get_temp_dir() . '/commander-' . substr(hash('sha256', __FILE__ . LOGIN_KEY), 0, 16)];
-    foreach ($folders as $folder) {
-        if (!is_dir($folder)) {
-            @mkdir($folder, 0700, true);
-        }
-        clearstatcache();
-        $stat = @lstat($folder);
-        if (!$stat || is_link($folder) || !is_writable($folder) || ($stat['mode'] & 0022)) {
+    foreach ([singleConfigDir(), sys_get_temp_dir() . '/commander-' . substr(hash('sha256', __FILE__ . LOGIN_KEY), 0, 16)] as $folder) {
+        if (!privateFolder($folder)) {
             continue; // another user could change the program there
         }
         $program = "$folder/server-" . substr($entry[3], 0, 16);
         if (is_file($program) && !is_link($program) && filesize($program) === $entry[2] && hash_file('sha256', $program) === $entry[3]) {
             return $program;
+        }
+        foreach (glob("$folder/server-*") ?: [] as $old) {
+            @unlink($old); // of an earlier version
         }
         $new = "$program." . bin2hex(random_bytes(6));
         if (@file_put_contents($new, gzdecode(singleRead($entry))) === $entry[2] && chmod($new, 0700) && rename($new, $program)) {
@@ -71,14 +115,100 @@ function singleProgram(string $name): string
         }
         @unlink($new);
     }
-    throw new ApiError('Archives and documents need a folder this program can write: ' . CONFIG_DIR);
+    throw new ApiError('Archives and documents need a folder this program can write: ' . singleConfigDir());
+}
+
+// ------------------------------------------------------------------ The stored login
+
+/** Instead of the first line, if this program can't write itself: a file next to it, made here and uploaded by the owner. */
+function loginFile(): string
+{
+    return __DIR__ . '/' . basename(__FILE__, '.php') . '-login.php';
+}
+
+/** The hash, the key, and "1" if plain HTTP is allowed. Always from the disk: a cached program could still have the old one. */
+function storedLogin(): ?string
+{
+    clearstatcache();
+    $first = fn(string $file) => preg_match("/^const LOGIN = '([^'\\n]*)';/m", (string) @file_get_contents($file, length: 1024), $m) ? trim($m[1]) : '';
+    foreach ([loginFile(), __FILE__] as $file) {
+        $login = is_file($file) ? $first($file) : '';
+        if (preg_match('#^\$2y\$\d\d\$[./A-Za-z0-9]{53} [0-9a-f]{64} [01]$#D', $login)) {
+            return $login;
+        }
+    }
+
+    return null;
+}
+
+function newLogin(string $password, bool $plain = false): string
+{
+    return password_hash($password, PASSWORD_BCRYPT, ['cost' => 12]) . ' ' . bin2hex(random_bytes(32)) . ' ' . ($plain ? '1' : '0'); // a new key logs everybody out
+}
+
+function loginFileContent(string $login): string
+{
+    return "<?php\nconst LOGIN = '$login';\n// The login of " . basename(__FILE__) . ". Keep it next to that file, and don't show it to anybody.\n";
+}
+
+/** Into the first line of this file: the same length in the same place, nothing else moves. */
+function writeIntoItself(string $login): bool
+{
+    $file = @fopen(__FILE__, 'r+b');
+    if (!$file || !preg_match("/^const LOGIN = '([^'\\n]*)';/m", (string) fread($file, 1024), $m, PREG_OFFSET_CAPTURE) || strlen($m[1][0]) !== LOGIN_WIDTH) {
+        return false;
+    }
+    $written = fseek($file, $m[1][1]) === 0 && fwrite($file, str_pad($login, LOGIN_WIDTH)) === LOGIN_WIDTH && fflush($file);
+    fclose($file);
+    @chmod(__FILE__, 0600); // on a shared server the other customers shouldn't read it; if we are not its owner, nothing happens
+    if (function_exists('opcache_invalidate')) {
+        @opcache_invalidate(__FILE__, true);
+    }
+
+    return $written && storedLogin() === $login;
+}
+
+function writeLoginFile(string $login): bool
+{
+    $done = @file_put_contents(loginFile(), loginFileContent($login)) !== false;
+    @chmod(loginFile(), 0600);
+
+    return $done && storedLogin() === $login;
+}
+
+function saveLogin(string $login): bool
+{
+    return is_file(loginFile()) ? writeLoginFile($login) : writeIntoItself($login) || writeLoginFile($login);
+}
+
+/** Can the login be saved here? If the file is only protected from writing, and it is ours, that can be helped. */
+function canSaveLogin(): bool
+{
+    if (is_file(loginFile())) {
+        return is_writable(loginFile());
+    }
+    if (!is_writable(__FILE__) && !@chmod(__FILE__, (fileperms(__FILE__) & 0777) | 0200) && function_exists('exec')) {
+        @exec('chmod u+w ' . escapeshellarg(__FILE__) . ' 2>/dev/null');
+    }
+    clearstatcache();
+
+    return is_writable(__FILE__) || is_writable(__DIR__);
+}
+
+/** Seconds left for the first password; the upload sets the time of the file, a visitor can't. */
+function firstStartLeft(): int
+{
+    clearstatcache();
+
+    return max((int) filectime(__FILE__), (int) filemtime(__FILE__)) + FIRST_START - time();
 }
 
 // ------------------------------------------------------------------ Login
 
 function loginSecure(): bool
 {
-    return ($_SERVER['HTTPS'] ?? 'off') !== 'off' || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https';
+    return !in_array(strtolower($_SERVER['HTTPS'] ?? ''), ['', 'off'], true) || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https'
+        || ($_SERVER['REQUEST_SCHEME'] ?? '') === 'https' || ($_SERVER['SERVER_PORT'] ?? '') === '443';
 }
 
 function loginToken(int $expires): string
@@ -99,11 +229,21 @@ function loginCookie(string $value, int $expires, string $home): void
     setcookie(LOGIN_COOKIE, $value, ['expires' => $expires, 'path' => $home, 'secure' => loginSecure(), 'httponly' => true, 'samesite' => 'Strict']);
 }
 
-function loginPage(string $message, int $status, bool $form = true): never
+/** @param array<string, string> $fields the password fields: name => label @param list<string> $notes under the form */
+function loginPage(string $message, int $status, array $fields = [], string $button = 'Login', string $error = '', array $notes = []): never
 {
     http_response_code($status);
     header('Content-Type: text/html; charset=utf-8');
     header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+    $form = '';
+    foreach ($fields as $name => $label) {
+        $kind = $name === 'password' ? 'current-password' : 'new-password';
+        $focus = $form === '' ? ' autofocus' : '';
+        $form .= '    <label>' . htmlspecialchars($label) . " <input type=\"password\" name=\"$name\" autocomplete=\"$kind\"$focus required></label>\n";
+    }
+    $form = $form === '' ? '' : "  <form method=\"post\">\n$form    <button>" . htmlspecialchars($button) . "</button>\n  </form>\n";
+    $error = $error === '' ? '' : '  <p class="error">' . htmlspecialchars($error) . "</p>\n";
+    $notes = implode('', array_map(fn(string $note) => '  <p>' . htmlspecialchars($note) . "</p>\n", $notes));
     $message = htmlspecialchars($message);
     echo <<<HTML
         <!DOCTYPE html>
@@ -112,27 +252,28 @@ function loginPage(string $message, int $status, bool $form = true): never
           <meta charset="UTF-8">
           <title>tszazados' web commander</title>
           <meta name="viewport" content="width=device-width,initial-scale=1">
+          <meta name="robots" content="noindex">
           <style>
             body { background: #0000a8; color: #5ff; font: 16px/1.5 monospace; margin: 0; min-height: 100vh; display: grid; place-items: center; }
-            main { background: #a8a8a8; color: #000; padding: 1.5em 2em; max-width: 34em; box-shadow: 1em 1em 0 #000; }
-            input { background: #00a8a8; color: #000; border: 0; padding: .3em .5em; font: inherit; width: 18em; max-width: 60vw; }
+            main { background: #a8a8a8; color: #000; padding: 1.5em 2em; max-width: 34em; box-shadow: 1em 1em 0 #000; overflow-wrap: anywhere; }
+            h1 { font-size: 1em; }
+            label { display: block; margin-bottom: .6em; }
+            input { display: block; background: #00a8a8; color: #000; border: 0; padding: .3em .5em; font: inherit; width: 22em; max-width: 90%; }
             button { background: #000; color: #fff; border: 0; padding: .3em 1.2em; font: inherit; }
+            .error { background: #a80000; color: #fff; padding: .3em .6em; }
           </style>
         </head>
         <body><main>
-          <p>tszazados' web commander</p>
-          <p>$message</p>
+          <h1>tszazados' web commander</h1>
+        $error  <p>$message</p>
+        $form$notes</main></body></html>
 
         HTML;
-    if ($form) {
-        echo '  <form method="post"><input type="password" name="password" autocomplete="current-password" aria-label="Password" autofocus required> <button>Login</button></form>', "\n";
-    }
-    echo "</main></body></html>\n";
     exit;
 }
 
-/** Wrong passwords wait for each other, on one lock: about one guess in a second, however many come at once. */
-function login(string $password, string $home): never
+/** The form must come from this page, and the ones that check a password wait for each other. Returns the lock. @return resource */
+function loginRequest()
 {
     $host = strtolower($_SERVER['HTTP_HOST'] ?? '');
     $origin = parse_url($_SERVER['HTTP_ORIGIN'] ?? '');
@@ -146,14 +287,112 @@ function login(string $password, string $home): never
         }
         usleep(100_000);
     }
-    if (!password_verify($password, LOGIN_HASH)) {
-        sleep(1);
-        loginPage('Wrong password.', 403);
-    }
+
+    return $lock;
+}
+
+function posted(string $name): string
+{
+    return is_string($_POST[$name] ?? null) ? $_POST[$name] : '';
+}
+
+function enter(string $login, string $home): never
+{
+    [$hash, $key] = explode(' ', $login);
     $expires = time() + LOGIN_HOURS * 3600;
-    loginCookie(loginToken($expires), $expires, $home);
+    loginCookie($expires . '-' . hash_hmac('sha256', "login $expires", $key . $hash), $expires, $home);
     header("Location: $home", true, 303);
     exit;
+}
+
+/** Wrong passwords wait on one lock: about one guess in a second, however many come at once. */
+function login(string $home): never
+{
+    $lock = loginRequest();
+    if (!password_verify(posted('password'), LOGIN_HASH)) {
+        sleep(1);
+        loginPage('Whoever logs in here can run any command on this server.', 403, ['password' => 'Password'], error: 'Wrong password.');
+    }
+    enter((string) storedLogin(), $home);
+}
+
+/** What is wrong with a new password; "" if nothing. */
+function passwordProblem(string $password, string $again): string
+{
+    return match (true) {
+        strlen($password) < PASSWORD_LENGTH || strlen($password) > 72 => 'The password must have ' . PASSWORD_LENGTH . ' to 72 characters: it guards a shell.',
+        $password !== $again => 'The two are not the same.',
+        default => '',
+    };
+}
+
+/** The login as a small file to upload next to this one. That proves who the owner is, so it can be asked for at any time. */
+function sendLoginFile(string $login): never
+{
+    header('Content-Type: application/octet-stream');
+    header('Content-Disposition: attachment; filename="' . basename(loginFile()) . '"');
+    echo loginFileContent($login);
+    exit;
+}
+
+/** The first start: it asks for a password, and saves it. Without one nothing else works. */
+function firstStart(string $home): never
+{
+    $fields = ['new' => 'New password, at least ' . PASSWORD_LENGTH . ' characters', 'again' => 'Once more'];
+    $left = firstStartLeft();
+    $direct = $left > 0 && canSaveLogin();
+    $error = '';
+    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        $lock = loginRequest();
+        if (storedLogin() !== null) { // somebody was faster
+            header("Location: $home", true, 303);
+            exit;
+        }
+        $error = passwordProblem(posted('new'), posted('again'));
+        if ($error === '') {
+            $login = newLogin(posted('new'));
+            if ($direct && saveLogin($login)) {
+                enter($login, $home);
+            }
+            sendLoginFile($login);
+        }
+    }
+    $message = 'Choose a password. Whoever knows it can reach every file PHP can, and run commands on this server, so make it a long one.';
+    if ($direct) {
+        loginPage($message, 200, $fields, 'Start', $error, ['Only its hash is kept, inside ' . basename(__FILE__) . '. For your safety this page works for ' . (int) ceil($left / 60)
+            . ' more minutes; after that upload the file again.']);
+    }
+    $name = basename(loginFile());
+    $why = $left > 0 ? basename(__FILE__) . " can't write itself, or into its folder, so it can't save a password."
+        : basename(__FILE__) . ' has been here for more than ' . FIRST_START / 60 . ' minutes without a password. By now a stranger could be the first to find it.';
+    loginPage($message, 200, $fields, "Download $name", $error ?: $why, [
+        ($left > 0 ? 'What to do: ' : 'Either upload it again, and open it right away; or: ') . "choose a password here, and upload the small file you get, $name, into the same folder (with FTP, as you did this one). Then open this page again.",
+        ...($left > 0 ? ['Or make ' . basename(__FILE__) . ' writable for PHP, and open this page again.'] : []),
+    ]);
+}
+
+/** ?f=password, when logged in. */
+function changePassword(string $home): never
+{
+    $error = '';
+    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        $lock = loginRequest();
+        if (!password_verify(posted('password'), LOGIN_HASH)) {
+            sleep(1);
+            $error = 'Wrong password.';
+        }
+        $error = $error ?: passwordProblem(posted('new'), posted('again'));
+        if ($error === '') {
+            $login = newLogin(posted('new'), LOGIN_PLAIN_HTTP);
+            if (canSaveLogin() && saveLogin($login)) {
+                enter($login, $home);
+            }
+            sendLoginFile($login);
+        }
+    }
+    loginPage('Changing the password logs out every browser but this one.', 200,
+        ['password' => 'Present password', 'new' => 'New password, at least ' . PASSWORD_LENGTH . ' characters', 'again' => 'Once more'], 'Change', $error,
+        canSaveLogin() ? [] : [basename(__FILE__) . " can't write itself: you will get the file " . basename(loginFile()) . ' to upload next to it.']);
 }
 
 // ------------------------------------------------------------------ Command line: setup
@@ -177,42 +416,46 @@ function setupPrompt(string $question, bool $secret = false): string
 /** @param list<string> $arguments */
 function setupProgram(array $arguments): never
 {
-    if (($arguments[1] ?? '') !== 'setup') {
-        fwrite(STDERR, "tszazados' web commander " . SINGLE_FILE . "\n\n"
-            . "  php {$arguments[0]} setup      set the password, first\n"
+    $fail = function (string $text, int $code = 1): never {
+        fwrite(STDERR, "$text\n");
+        exit($code);
+    };
+    $command = $arguments[1] ?? '';
+    if ($command === 'upgrade') {
+        $old = realpath($arguments[2] ?? '') ?: $fail("Usage: php {$arguments[0]} upgrade <the file in use>");
+        $first = preg_match("/^const LOGIN = '([^'\\n]*)';/m", (string) file_get_contents($old, length: 1024), $m) ? trim($m[1]) : '';
+        if ($first === '' && !is_file(dirname($old) . '/' . basename($old, '.php') . '-login.php')) {
+            $fail("There is no password in $old");
+        }
+        $new = "$old.new";
+        $content = (string) preg_replace_callback("/^const LOGIN = '[^'\\n]*';/m", fn() => "const LOGIN = '" . str_pad($first, LOGIN_WIDTH) . "';", (string) file_get_contents(__FILE__), 1);
+        $ready = $content !== '' && file_put_contents($new, '') !== false && chmod($new, fileperms($old) & 0777)
+            && (fileowner($new) === fileowner($old) || (chown($new, (int) fileowner($old)) && chgrp($new, (int) filegroup($old))))
+            && file_put_contents($new, $content) === strlen($content) && rename($new, $old);
+        if (!$ready) {
+            @unlink($new);
+            $fail("Can't write $old");
+        }
+        echo "$old is now " . SINGLE_FILE . ", with the password it had.\n";
+        exit(0);
+    }
+    if ($command !== 'setup') {
+        $fail("tszazados' web commander " . SINGLE_FILE . "\n\n"
+            . "  php {$arguments[0]} setup               sets the password\n"
+            . "  php {$arguments[0]} upgrade <old file>  replaces an older version, and keeps its password\n"
             . "  PHP_CLI_SERVER_WORKERS=8 php -S 127.0.0.1:8080 {$arguments[0]}      try it on this computer\n\n"
-            . "Or copy it to a web server with PHP, after the setup.\n");
-        exit(2);
+            . 'Or upload it to a website, and open its address: it asks for a password there too.', 2);
     }
     $password = setupPrompt('Password, at least ' . PASSWORD_LENGTH . ' characters: ', true);
-    if (strlen($password) < PASSWORD_LENGTH || strlen($password) > 72) {
-        fwrite(STDERR, 'The password must have ' . PASSWORD_LENGTH . " to 72 characters: it guards a shell.\n");
-        exit(1);
+    if ($problem = passwordProblem($password, $password)) {
+        $fail($problem);
     }
-    if (setupPrompt('Once more: ', true) !== $password) {
-        fwrite(STDERR, "The two are not the same.\n");
-        exit(1);
+    if ($problem = passwordProblem($password, setupPrompt('Once more: ', true))) {
+        $fail($problem);
     }
     $plain = strtolower(setupPrompt('Allow it without HTTPS too? Others on the network could read the password. [y/N] ')) === 'y';
-    $content = (string) file_get_contents(__FILE__);
-    $values = [
-        'LOGIN_HASH' => password_hash($password, PASSWORD_BCRYPT, ['cost' => 12]),
-        'LOGIN_KEY' => bin2hex(random_bytes(32)), // a new key also logs everybody out
-        'LOGIN_PLAIN_HTTP' => $plain,
-    ];
-    foreach ($values as $name => $value) {
-        $line = "const $name = " . var_export($value, true) . ';';
-        $content = preg_replace_callback("/^const $name = [^\\n]*;$/m", fn() => $line, $content, 1, $count);
-        if ($content === null || $count !== 1) {
-            fwrite(STDERR, "This file is damaged; download it again.\n");
-            exit(1);
-        }
-    }
-    $new = __FILE__ . '.new';
-    if (file_put_contents($new, $content) !== strlen($content) || !chmod($new, fileperms(__FILE__) & 0777) || !rename($new, __FILE__)) {
-        @unlink($new);
-        fwrite(STDERR, "Can't write " . __FILE__ . "\n");
-        exit(1);
+    if (!saveLogin(newLogin($password, $plain))) {
+        $fail("Can't write " . __FILE__);
     }
     echo "Done. The file is ready to use.\n";
     exit(0);
@@ -220,7 +463,8 @@ function setupProgram(array $arguments): never
 
 // ------------------------------------------------------------------ The web page
 
-function singleFile(string $path): never
+/** @param array<string, string> $changes in the text of the file */
+function singleFile(string $path, array $changes = []): never
 {
     $types = ['html' => 'text/html; charset=utf-8', 'js' => 'text/javascript; charset=utf-8', 'css' => 'text/css; charset=utf-8', 'txt' => 'text/plain; charset=utf-8',
         'woff2' => 'font/woff2', 'wasm' => 'application/wasm', 'apk' => 'application/vnd.android.package-archive'];
@@ -230,6 +474,9 @@ function singleFile(string $path): never
         exit;
     }
     $tag = '"' . substr($entry[3], 0, 32) . '"';
+    if (preg_match('#^helper/.*-(windows|linux)-|\.apk$#', $path)) { // the address would name the file commander.php
+        header('Content-Disposition: attachment; filename="' . basename($path) . '"');
+    }
     header('Content-Type: ' . ($types[strtolower(pathinfo($path, PATHINFO_EXTENSION))] ?? 'application/octet-stream'));
     header('Cache-Control: no-cache');
     header("ETag: $tag");
@@ -238,12 +485,12 @@ function singleFile(string $path): never
         http_response_code(304);
         exit;
     }
-    ini_set('zlib.output_compression', '0');
+    setting('zlib.output_compression', '0');
     $data = singleRead($entry);
-    if (str_contains($_SERVER['HTTP_ACCEPT_ENCODING'] ?? '', 'gzip') && !str_starts_with($path, 'helper/')) {
+    if (!$changes && str_contains($_SERVER['HTTP_ACCEPT_ENCODING'] ?? '', 'gzip') && !str_starts_with($path, 'helper/')) {
         header('Content-Encoding: gzip');
     } else {
-        $data = gzdecode($data);
+        $data = strtr((string) gzdecode($data), $changes);
     }
     header('Content-Length: ' . strlen($data));
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'HEAD') {
@@ -252,46 +499,85 @@ function singleFile(string $path): never
     exit;
 }
 
-function singlePage(string $base): never
+/**
+ * The page. Its files are reached as commander.php?f=js/main.js, because every web server can pass that to PHP without being set up for it.
+ * The modules import each other by their names; the import map says where those are.
+ */
+function singlePage(string $address): never
 {
     header('Content-Type: text/html; charset=utf-8');
-    header("Content-Security-Policy: frame-ancestors 'none'");
-    $page = (string) gzdecode(singleRead(singleIndex()['index.html']));
-    $address = htmlspecialchars($base);
-    $broken = 'The web server doesn&#039;t pass the addresses under ' . $address . ' to PHP. With nginx use: location ~ \.php(/|$)';
-    // The files are reached as commander.php/js/main.js: the base makes every relative address such.
-    echo str_replace(['<meta charset="UTF-8">', '<script type="module"'],
-        ["<meta charset=\"UTF-8\">\n  <base href=\"$address\">", "<script type=\"module\" onerror=\"document.body.style.color = '#fff'; document.body.textContent = this.dataset.broken\" data-broken=\"$broken\""], $page);
+    header("Content-Security-Policy: frame-ancestors 'none'; base-uri 'none'");
+    $modules = [];
+    foreach (array_keys(singleIndex()) as $path) {
+        if (str_starts_with($path, 'js/') && str_ends_with($path, '.js')) {
+            $modules['./' . substr($path, 3)] = "$address?f=$path";
+        }
+    }
+    $map = json_encode(['imports' => $modules], JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES);
+    $broken = 'The browser could not load the program. It needs a current Chrome, Edge, Firefox or Safari.';
+    echo strtr((string) gzdecode(singleRead(singleIndex()['index.html'])), [
+        '<html lang="hu">' => '<html lang="hu" data-files="?f=">',
+        'href="style.css"' => 'href="?f=style.css"',
+        '<script type="module" src="js/main.js"' => "<script type=\"importmap\">$map</script>\n"
+            . "  <script type=\"module\" src=\"?f=js/main.js\" onerror=\"document.body.style.color = '#fff'; document.body.textContent = this.dataset.broken\" data-broken=\"$broken\"",
+    ]);
     exit;
+}
+
+/** What is asked for: commander.php?f=js/main.js. The phone may use commander.php/clip/ too, if the web server passes it. */
+function askedPath(string $script): string
+{
+    $asked = $_GET['f'] ?? null;
+    if (!is_string($asked)) {
+        $address = (string) parse_url('http://x' . ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
+
+        return str_starts_with($address, "$script/") ? ltrim(rawurldecode(substr($address, strlen($script))), '/') : '';
+    }
+    if (str_contains($asked, '?')) { // the phone and the helper put box.php?a=wait after the address of the mailbox
+        [$asked, $more] = explode('?', $asked, 2);
+        parse_str($more, $parameters);
+        $_GET = $parameters + $_GET;
+    }
+
+    return $asked;
 }
 
 function singleMain(): void
 {
-    // Its own address, then what is asked of it: /tools/commander.php/js/main.js
-    $address = (string) parse_url('http://x' . ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
+    hideWarnings();
     $script = PHP_SAPI === 'cli-server' ? '' : $_SERVER['SCRIPT_NAME'];
     $home = $script ?: '/';
-    $path = ltrim(rawurldecode(str_starts_with($address, $script) ? substr($address, strlen($script)) : ''), '/');
+    $path = askedPath($script);
 
     header('X-Content-Type-Options: nosniff');
     header('X-Frame-Options: DENY');
     header('Referrer-Policy: same-origin'); // with no-referrer the login form would have no Origin
-    if (LOGIN_HASH === '' || LOGIN_KEY === '') {
-        loginPage('No password is set yet. In the folder of this file run: php ' . basename(__FILE__) . ' setup', 503, false);
+    header('Cache-Control: no-store');
+    if (PHP_OS_FAMILY === 'Windows') {
+        loginPage('This server runs Windows. The Commander needs a server with Linux or another Unix; Windows is fine for the computer you use it from.', 503);
     }
+    $here = in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true) && preg_match('/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i', $_SERVER['HTTP_HOST'] ?? '');
+    $login = storedLogin();
+    if (!loginSecure() && !$here && !($login !== null && str_ends_with($login, ' 1')) && !str_starts_with($path, 'clip/')) {
+        loginPage('Open this page with https:// at the beginning of its address, so that nobody on the way can read the password. '
+            . 'If that does not work, turn on HTTPS (SSL) for the website first; most providers give it for free.', 403);
+    }
+    if ($login === null) {
+        $path === '' ? firstStart($home) : loginPage('No password is set yet.', 503);
+    }
+    [$hash, $key, $plain] = explode(' ', $login);
+    define('LOGIN_HASH', $hash);
+    define('LOGIN_KEY', $key);
+    define('LOGIN_PLAIN_HTTP', $plain === '1');
     // The phone can't log in; its mailbox has its own keys, runs nothing and gives access to no files.
     if ($path === 'clip/box.php') {
         clipBox();
         exit;
     }
     if (str_starts_with($path, 'clip/')) {
-        singleFile($path === 'clip/' ? 'clip/index.html' : $path);
+        $relative = isset($_GET['f']) ? ['href="page.css"' => 'href="?f=clip/page.css"', 'src="page.js"' => 'src="?f=clip/page.js"', 'href="web-commander.apk"' => 'href="?f=clip/web-commander.apk"'] : [];
+        $path === 'clip/' ? singleFile('clip/index.html', $relative) : singleFile($path);
     }
-    $here = in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true) && preg_match('/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i', $_SERVER['HTTP_HOST'] ?? '');
-    if (!loginSecure() && !LOGIN_PLAIN_HTTP && !$here) {
-        loginPage('Open this page with https://, so that nobody on the way can read the password.', 403, false);
-    }
-    header('Cache-Control: no-store');
     if (!loggedIn()) {
         if ($path !== '') {
             http_response_code(401);
@@ -299,9 +585,9 @@ function singleMain(): void
             exit('{"error":"The login has expired; reload the page"}');
         }
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            login(is_string($_POST['password'] ?? null) ? $_POST['password'] : '', $home);
+            login($home);
         }
-        loginPage('Whoever logs in here can run any command on this server.', 200);
+        loginPage('Whoever logs in here can run any command on this server.', 200, ['password' => 'Password']);
     }
     if ($path === 'api.php') {
         define('ALLOWED_HOSTS', [preg_replace('/:\d+$/', '', strtolower($_SERVER['HTTP_HOST'] ?? ''))]); // the cookie belongs to this name
@@ -313,7 +599,10 @@ function singleMain(): void
         header("Location: $home", true, 303);
         exit;
     }
-    $path === '' ? singlePage("$script/") : singleFile($path);
+    if ($path === 'password') {
+        changePassword($home);
+    }
+    $path === '' ? singlePage((string) parse_url('http://x' . ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH)) : singleFile($path);
 }
 
 // ------------------------------------------------------------------ The Commander

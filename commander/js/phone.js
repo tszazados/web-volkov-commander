@@ -1,6 +1,7 @@
 // @ts-check
 import { closeOutside } from "./mouse.js";
 import { clamp, printCentered } from "./text.js";
+import { fileURL, isSingle } from "./address.js";
 import { helperCall, knowsHelper, probeHelper } from "./helper.js";
 import { serverCall } from "./api.js";
 /**
@@ -11,8 +12,12 @@ import { serverCall } from "./api.js";
  * @typedef {{ offer: string, link: string, qr: string[] }} Offer
  */
 
-/** A postaláda címe; a Commander mappájában van. */
-const boxURL = () => new URL("clip/", document.baseURI.replace(/[?#].*$/, "")).href;
+/** A postaláda címe; a Commander mappájában van, az egyfájlos változatnak pedig a neve után, ha a webszerver azt is átadja a PHP-nak. */
+let box = "";
+function boxPlaces() {
+  const page = document.baseURI.replace(/[?#].*$/, "");
+  return isSingle() ? [`${page.replace(/\/$/, "")}/clip/`, fileURL("clip/")] : [new URL("clip/", page).href];
+}
 
 /** null: nem fut a segédprogram, "old": még nem ismeri. @returns {Promise<PhoneState | "old" | null>} */
 export async function phoneState() {
@@ -27,13 +32,16 @@ export async function phoneState() {
 
 /** Eléri-e a telefon a postaládát, jelszó nélkül. */
 export async function boxReachable() {
-  const response = await fetch(`${boxURL()}box.php?a=hello`, { credentials: "omit", cache: "no-store" }).catch(() => null);
-  return Boolean(response?.ok && (await response.json().catch(() => ({}))).clip === 1);
+  for (box of boxPlaces()) {
+    const response = await fetch(`${box}box.php?a=hello`, { credentials: "omit", cache: "no-store" }).catch(() => null);
+    if (response?.ok && (await response.json().catch(() => ({}))).clip === 1) return true;
+  }
+  return false;
 }
 
-/** @returns {Promise<Offer>} */
+/** Csak a boxReachable után. @returns {Promise<Offer>} */
 export async function offerPhone() {
-  const { channel, key, offer, blob, link, qr } = await helperCall({ action: "phonestart", server: boxURL() });
+  const { channel, key, offer, blob, link, qr } = await helperCall({ action: "phonestart", server: box });
   await serverCall({ action: "clipcreate", channel, key, offer, blob });
   await helperCall({ action: "phoneconfirm" });
   return { offer, link, qr };

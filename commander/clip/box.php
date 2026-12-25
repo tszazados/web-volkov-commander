@@ -47,7 +47,7 @@ if ($action === 'hello') {
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     answer(405, ['error' => 'Use POST']);
 }
-$root = getenv('COMMANDER_CLIP_DIR') ?: '/var/lib/commander/clip';
+$root = getenv('COMMANDER_CLIP_DIR') ?: (defined('SINGLE_FILE') ? singleConfigDir() : '/var/lib/commander') . '/clip';
 
 if ($action === 'offer') {
     $file = "$root/offer-" . field('OFFER', '/^[0-9a-f]{32}$/D');
@@ -111,7 +111,9 @@ if ($action === 'put') {
 
 if ($action === 'wait') {
     $after = (int) ($_GET['after'] ?? 0);
-    set_time_limit(CLIP_WAIT + 30);
+    if (function_exists('set_time_limit')) {
+        @set_time_limit(CLIP_WAIT + 30);
+    }
     $end = microtime(true) + CLIP_WAIT;
     do {
         [$number, $from] = latest($channel);

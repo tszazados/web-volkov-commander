@@ -143,6 +143,9 @@ $index = [];
 $data = '';
 foreach ($files as $path => $source) {
     $content = (string) file_get_contents($source);
+    if ($path === 'style.css') {
+        $content = str_replace('url("fonts/', 'url("?f=fonts/', $content); // commander.php?f=style.css mellől
+    }
     $packed = (string) gzencode($content, 9);
     $index[$path] = [strlen($data), strlen($packed), strlen($content), hash('sha256', $content)];
     $data .= $packed;

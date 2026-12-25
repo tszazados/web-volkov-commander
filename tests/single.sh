@@ -4,39 +4,107 @@ set -e
 cd "$(dirname "$0")/.."
 [ -f dist/commander.php ] || { echo "Run php tools/pack.php first" >&2; exit 1; }
 work=$(mktemp -d)
-trap 'kill $server 2>/dev/null; rm -rf "$work"' EXIT
+trap 'chmod -R u+w "$work"; kill $server 2>/dev/null; rm -rf "$work"' EXIT
 cp dist/commander.php "$work/"
+chmod 644 "$work/commander.php"
+size=$(wc -c < "$work/commander.php")
 port=${PORT:-8095}
 url=http://127.0.0.1:$port
 password='correct horse battery'
 code() { curl -s --path-as-is -o /dev/null -w '%{http_code}' "$@"; }
+api() { curl -s -b "$work/jar" -H 'X-Commander: 1' "$url/?f=api.php" "$@"; }
 expect() { # leírás várt kapott
   [ "$2" = "$3" ] || { echo "FAILED: $1: $3 instead of $2" >&2; exit 1; }
   echo "ok $1"
 }
-serve() { (cd "$work" && exec php -d opcache.enable_cli=0 -S 127.0.0.1:$port commander.php >/dev/null 2>&1) & server=$!; sleep 2; }
+contains() { # leírás szöveg kapott
+  case "$3" in *"$2"*) echo "ok $1" ;; *) echo "FAILED: $1: no '$2' in: $3" >&2; exit 1 ;; esac
+}
+choose() { curl -s -H "Origin: $url" --data-urlencode "new=$1" --data-urlencode "again=$2" "$url/"; }
+serve() { (cd "$work" && exec php -d opcache.revalidate_freq=0 -S 127.0.0.1:$port commander.php >/dev/null 2>&1) & server=$!; sleep 2; }
 
+# ---------------- Az első indítás
 serve
-expect "without a password set: the page" 503 "$(code $url/)"
-expect "without a password set: the API" 503 "$(code -H 'X-Commander: 1' -d 'action=list&path=/' $url/api.php)"
+contains "the first start asks for a password" 'name="again"' "$(curl -s $url/)"
+for path in api.php js/main.js password config.php; do
+  expect "without a password set: $path" 503 "$(code -H 'X-Commander: 1' -d 'action=list&path=/' "$url/?f=$path")"
+done
+contains "a short password is refused" 'must have 12 to 72' "$(choose short short)"
+contains "two different passwords are refused" 'not the same' "$(choose "$password" "$password.")"
+expect "a password from another page is refused" 403 "$(code -H 'Origin: http://example.com' --data-urlencode "new=$password" --data-urlencode "again=$password" $url/)"
+expect "another host name without HTTPS" 403 "$(code -H 'Host: example.com' $url/)"
+
+# Ha nem tudja magát írni, a jelszó fájlját adja oda; magától nem indul el. (A root bármit írhat, neki ezt nem lehet kipróbálni.)
+if [ "$(id -u)" != 0 ]; then
+  touch "$work/later"; chmod 444 "$work/commander.php"; chmod 555 "$work"
+  # a saját fájlját a chmod után is írni tudja
+  contains "a write-protected file of its own is made writable" 'Only its hash is kept' "$(curl -s $url/)"
+  [ -w "$work/commander.php" ] || { echo "FAILED: it is still write-protected" >&2; exit 1; }
+  chmod 755 "$work"
+fi
+sed "s/const FIRST_START = 30 \* 60;/const FIRST_START = 0;       /" "$work/commander.php" > "$work/late.php"
 kill $server; wait $server 2>/dev/null || true
+mv "$work/commander.php" "$work/good.php"; mv "$work/late.php" "$work/commander.php"
+serve
+contains "after half an hour it doesn't save a password" 'has been here for more than' "$(curl -s $url/)"
+choose "$password" "$password" > "$work/file"
+contains "but gives a file" "const LOGIN = '\$2y\$12" "$(cat "$work/file")"
+expect "and still has no password" 503 "$(code "$url/?f=api.php")"
+cp "$work/file" "$work/commander-login.php"
+expect "with the file next to it: the login" 303 "$(code -H "Origin: $url" --data-urlencode "password=$password" $url/)"
+expect "a request for the file shows nothing" 0 "$(php "$work/commander-login.php" | wc -c)"
+rm "$work/commander-login.php"; mv "$work/good.php" "$work/commander.php"
+expect "a password in the first half hour" 303 "$(code -c "$work/jar" -H "Origin: $url" --data-urlencode "new=$password" --data-urlencode "again=$password" $url/)"
+expect "is written into the file, which keeps its length" "$size" "$(wc -c < "$work/commander.php")"
+expect "others can't read the file" 600 "$(stat -c %a "$work/commander.php")"
+expect "and nobody can choose another" 403 "$(code -H "Origin: $url" --data-urlencode "new=another password" --data-urlencode "again=another password" $url/)"
+expect "the first browser is logged in" 200 "$(code -b "$work/jar" "$url/?f=js/main.js")"
+
+# ---------------- Belépés
+for path in api.php js/main.js helper/version.txt config.php password ../api.php; do
+  expect "logged out: $path" 401 "$(code -H 'X-Commander: 1' "$url/?f=$path")"
+done
+expect "logged out: the phone's page" 200 "$(code "$url/?f=clip/")"
+contains "the phone's mailbox" '"clip":1' "$(curl -s "$url/?f=clip/box.php?a=hello")"
+contains "the phone's mailbox, with the older address" '"clip":1' "$(curl -s "$url/clip/box.php?a=hello")"
+expect "an invented cookie" 401 "$(code -b "commander=9999999999-$(printf %064d 0)" "$url/?f=js/main.js")"
+expect "an invented HTTP login" 401 "$(code -u admin:admin "$url/?f=js/main.js")"
+expect "a wrong password" 403 "$(code -H "Origin: $url" -d password=wrong $url/)"
+expect "a login from another page" 403 "$(code -H 'Origin: http://example.com' --data-urlencode "password=$password" $url/)"
+rm "$work/jar"
+expect "the login" 303 "$(code -c "$work/jar" -H "Origin: $url" --data-urlencode "password=$password" $url/)"
+contains "the page" '?f=js/main.js' "$(curl -s -b "$work/jar" $url/)"
+curl -s -b "$work/jar" "$url/?f=js/main.js" | cmp - commander/js/main.js && echo "ok a file from inside"
+expect "the API without its header" 403 "$(code -b "$work/jar" -d 'action=list&path=/' "$url/?f=api.php")"
+contains "the API" '"items"' "$(api -d 'action=list&path=/')"
+contains "it is not read-only" '"readonly":false,"fixed":false,"single":true' "$(api -d action=setup)"
+
+# ---------------- Jelszócsere, új változat
+new='a completely new one'
+expect "changing the password needs the present one" 200 "$(code -b "$work/jar" -H "Origin: $url" -d password=wrong --data-urlencode "new=$new" --data-urlencode "again=$new" "$url/?f=password")"
+expect "changing the password" 303 "$(code -b "$work/jar" -c "$work/jar2" -H "Origin: $url" --data-urlencode "password=$password" --data-urlencode "new=$new" --data-urlencode "again=$new" "$url/?f=password")"
+expect "the other browsers are logged out" 401 "$(code -b "$work/jar" "$url/?f=js/main.js")"
+expect "this one is not" 200 "$(code -b "$work/jar2" "$url/?f=js/main.js")"
+php dist/commander.php upgrade "$work/commander.php" > /dev/null
+expect "an upgrade from the command line keeps the password" 200 "$(code -b "$work/jar2" "$url/?f=js/main.js")"
+printf '%s\n%s\nn\n' "$password" "$password" | php "$work/commander.php" setup > /dev/null
+expect "a password from the command line" 303 "$(code -H "Origin: $url" --data-urlencode "password=$password" $url/)"
 if printf 'short\nshort\nn\n' | php "$work/commander.php" setup > /dev/null 2>&1; then
   echo "FAILED: it accepted a short password" >&2; exit 1
 fi
-echo "ok a short password is refused"
-printf '%s\n%s\nn\n' "$password" "$password" | php "$work/commander.php" setup > /dev/null
-serve
-for path in api.php js/main.js helper/version.txt config.php ../api.php; do
-  expect "logged out: $path" 401 "$(code -H 'X-Commander: 1' "$url/$path")"
+echo "ok a short password is refused there too"
+
+# ---------------- A külön fájlokból álló változat: nincs saját jelszava, ezért csak olvas
+kill $server; wait $server 2>/dev/null || true
+cp -r commander "$work/files"
+(cd "$work" && exec php -S 127.0.0.1:$port -t files >/dev/null 2>&1) & server=$!; sleep 2
+expect "separate files: without config.php nothing" 500 "$(code -H 'X-Commander: 1' -d 'action=list&path=/' $url/api.php)"
+echo "<?php const ALLOWED_HOSTS = ['127.0.0.1'];" > "$work/files/config.php"
+separate() { curl -s -H 'X-Commander: 1' "$url/api.php" "$@"; }
+contains "separate files: reading" '"items"' "$(separate -d 'action=list&path=/')"
+contains "separate files: always read-only" '"readonly":true,"fixed":true' "$(separate -d action=setup)"
+for action in run save delete upload readonly clipcreate; do
+  contains "separate files: no $action" 'This copy is read-only' "$(separate -d "action=$action&path=/tmp&command=id&on=0")"
 done
-expect "logged out: the phone's page" 200 "$(code $url/clip/)"
-expect "an invented cookie" 401 "$(code -b "commander=9999999999-$(printf %064d 0)" $url/js/main.js)"
-expect "an invented HTTP login" 401 "$(code -u admin:admin $url/js/main.js)"
-expect "a wrong password" 403 "$(code -H "Origin: $url" -d password=wrong $url/)"
-expect "a login from another page" 403 "$(code -H 'Origin: http://example.com' --data-urlencode "password=$password" $url/)"
-expect "another host name without HTTPS" 403 "$(code -H 'Host: example.com' $url/)"
-expect "the login" 303 "$(code -c "$work/jar" -H "Origin: $url" --data-urlencode "password=$password" $url/)"
-expect "the page" 200 "$(code -b "$work/jar" $url/)"
-curl -s -b "$work/jar" $url/js/main.js | cmp - commander/js/main.js && echo "ok a file from inside"
-expect "the API without its header" 403 "$(code -b "$work/jar" -d 'action=list&path=/' $url/api.php)"
-expect "the API" 200 "$(code -b "$work/jar" -H 'X-Commander: 1' -d 'action=list&path=/' $url/api.php)"
+echo "<?php const ALLOWED_HOSTS = ['127.0.0.1']; const FULL_ACCESS = true;" > "$work/files/config.php"
+contains "separate files: everything, if config.php says so" '"cwd"' "$(separate -d 'action=run&path=/tmp&command=true&cols=80&rows=25')"

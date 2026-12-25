@@ -26,25 +26,55 @@ behind it) · **[Download](https://github.com/tszazados/web-volkov-commander/rel
 
 ## Install
 
-Needs PHP 8.3 or newer on Linux. **Whoever gets in can run any command as the web server's user**, so choose the password
-accordingly.
+**You have a website and an FTP login? That is enough.** The website needs PHP 8.1 or newer on Linux (nearly every web hosting has
+that) and HTTPS. A Windows server (IIS) won't do; the computer you use it from can be anything.
 
-**One file**: download `commander.php`, then
+1. Download **[commander.php](https://github.com/tszazados/web-volkov-commander/releases/latest)**. This one file is everything. You
+   may rename it.
+2. Upload it with your FTP program into the folder of your website.
+3. Open `https://your-site.example/commander.php` right away, and choose a password.
+
+It starts only when it has a password. It writes the password's hash into itself, never the password. If the web server doesn't let
+it do that, it says so, and gives you a small file, `commander-login.php`, to upload next to it. The first password can be chosen in
+the first 30 minutes after the upload, so that a stranger can't do it before you; later just upload the file again.
+
+**Whoever knows this password can do everything the website's owner can**: read and change all files, run commands. Make it long, and
+use it nowhere else.
+
+### What to set for what
+
+| To use | You need |
+|---|---|
+| Panels, copying, viewer, editor, find | nothing more |
+| Command line; archives and documents on the server | a hosting that lets PHP start programs (`proc_open`). Many cheap ones don't; the Commander tells you |
+| Drives of your own computer | the helper: Alt+F1, This computer, download, start it. It shows a code; type that into the page. Archives there open without the server |
+| SFTP, FTPS, FTP servers | the helper, and the login of that server. It can remember the password, on your computer only |
+| Commands on your own computer | the helper's icon in the system tray, right click: allow commands (off by default) |
+| Phone clipboard | the helper, then F9, Commands, phone cLipboard: scan the code with an Android phone; that page gives the app, and connects it |
+
+**Where things are kept.** Settings: in your browser, with a copy on the server, so another browser starts with the same. The copy, the
+user menu and the phone's mailbox are in `/var/lib/commander` if that exists and PHP can write it; otherwise the Commander makes a
+hidden folder, `.commander-…`, above the website or next to itself.
+
+**Password.** Change it: F9, Options. Forgot it: upload `commander.php` again. Log out: F10.
+
+**New version.** Upload it over the old one, and choose the password again (with a `commander-login.php` that isn't needed). With a
+command line the password stays: `php new/commander.php upgrade /path/of/the/old/commander.php`.
+
+### With a command line
 
 ```sh
-php commander.php setup                # asks for a password, and writes its hash into the file
+php commander.php setup                                         # sets the password without the browser
+PHP_CLI_SERVER_WORKERS=8 php -S 127.0.0.1:8080 commander.php    # try it on your own computer: http://127.0.0.1:8080
 ```
 
-and copy it to the web server, or try it at once on your own computer:
+Apache and nginx need no special setting: whatever runs a `.php` file is enough.
 
-```sh
-PHP_CLI_SERVER_WORKERS=8 php -S 127.0.0.1:8080 commander.php
-```
+### Separate files
 
-Everything is inside, the helper programs and the phone's app too. It needs HTTPS (or `localhost`). Apache works as it is; for
-nginx the PHP block has to be `location ~ \.php(/|$)` with `fastcgi_split_path_info ^(.+?\.php)(/.*)$`.
-
-**Separate files**, protected by the web server's own password (faster on a server without opcache):
+For development, or if the web server's own login (LDAP, single sign-on) has to guard it. These files have no password of their own, so
+**they only read**, run no commands, and show a red lock on the panels, until `config.php` says `const FULL_ACCESS = true;`. Say that
+only when the web server asks for a password. Without one don't put them on a server at all: reading is public then, too.
 
 ```sh
 php commander-install.php /var/www/commander example.com      # later upgrades it, and keeps config.php
@@ -68,22 +98,23 @@ Alias "/commander" "/var/www/commander"
 </Directory>
 ```
 
-Settings, the user menu and the phone clipboard's data are kept in `/var/lib/commander`; create it, writable for PHP.
-
-**The helper** is offered by the Commander itself: Alt+F1, This computer.
-
 ## Build
 
-Needs PHP and [Go](https://go.dev); the Android SDK and a JDK only for the phone's app.
+**Packing** the files of `commander/` into one, after you changed something:
+
+```sh
+php tools/pack.php                     # dist/commander.php (one file) and dist/commander-install.php
+```
+
+The whole program needs PHP and [Go](https://go.dev), and for the phone's app the Android SDK and a JDK. Before packing:
 
 ```sh
 tools/build-helper.sh                  # helper/dist/: the helper for Windows and Linux, and the server's archive program
 ANDROID_HOME=… tools/build-android.sh  # android/dist/: the phone's app (optional)
-php tools/pack.php                     # dist/commander.php (one file) and dist/commander-install.php
 tools/build-demo.sh                    # dist/demo/: the demo, static files for any web server
 ```
 
-Without the first step the pack has no helper, and archives and documents can't be opened on the server. Only the helper, on
+Without the first of these the pack has no helper, and archives and documents can't be opened on the server. Only the helper, on
 Windows: `cd helper`, then `go build -ldflags "-H windowsgui"`.
 
 Tests: `node --test tests/*.test.mjs`, `tests/single.sh`, and `go test ./...` in `helper/`.
@@ -93,9 +124,10 @@ in `helper/update.pub`, then `UPDATE_KEY=key.pem tools/sign-update.sh` after bui
 
 ## Security
 
-- **The server**: `commander.php` has its own login: bcrypt, about one guess a second, a signed `HttpOnly`, `SameSite=Strict`
-  cookie for 24 hours, and it refuses plain HTTP. The separate files rely on the web server's password, and answer only to the
-  host names in `config.php`. Other web pages can't send requests in either case. Read-only mode: F9, Options.
+- **The server**: `commander.php` has its own login: a bcrypt hash inside the file, about one guess a second, a signed `HttpOnly`,
+  `SameSite=Strict` cookie for 24 hours, and it refuses plain HTTP. It never runs without a password. The separate files rely on the web
+  server's password, answer only to the host names in `config.php`, and are read-only by default. Other web pages can't send requests in
+  either case. Read-only mode for `commander.php`: F9, Options; the red lock on the panels shows it.
 - **The helper** listens only on 127.0.0.1, and a page gets in only with the code the helper shows. Running commands is off, and can
   be allowed only in the helper's own menu, never by a page. It downloads nothing, and accepts only upgrades signed with the
   release key.

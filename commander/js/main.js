@@ -30,6 +30,7 @@ import { KeyboardWindow } from "./keyboard.js";
 import { decide, pairUp, plan } from "./sync.js";
 import { SyncWindow } from "./syncer.js";
 import { MAX_TABS, tabName, tabStrip } from "./tabs.js";
+import { fileURL, isSingle } from "./address.js";
 import { passwordHooks } from "./passwords.js";
 import { DOWNLOADS, HelperTooOld, confirmPairing, handOverUpdate, helperBlocked, installUpdate, knowsHelper, networkCall, networkHooks, newerHelper, probeHelper, startPairing } from "./helper.js";
 /** @typedef {import("./files.js").Sort} Sort */
@@ -192,7 +193,9 @@ function ask(options) {
 /** @param {string[]} text */
 const showError = (...text) => ask({ title: " Error ", text: text.map((line) => shorten(line, 70)), buttons: [" Ok "], error: true });
 
-const showReadOnly = () => showError("The server is read-only.", 'It can be turned off in the menu: Options, "read-only server".');
+const showReadOnly = () => (server.fixed
+  ? showError("This copy of the Commander only reads the server's files:", "it has no password of its own. commander.php can do everything.")
+  : showError("The server is read-only.", 'It can be turned off in the menu: Options, "read-only server".'));
 
 /** @param {unknown} error */
 const messageOf = (error) => /** @type {Error} */ (error).message;
@@ -343,7 +346,7 @@ async function collect(panel, items) {
 }
 
 /** Kilépés az átmeneti panelről oda, ahonnan jöttünk. @param {Panel} panel */
-const leaveTemporary = (panel) => open(panel, beforeTemporary.get(panel) ?? "/");
+const leaveTemporary = (panel) => open(panel, beforeTemporary.get(panel) ?? server.start);
 
 /**
  * Több mappa tartalma egyszerre, név szerint kereshetően; undefined, ha a mappa már nincs meg, null, ha nem olvasható.
@@ -760,7 +763,7 @@ async function chooseDrive(side) {
       } catch (error) {
         return showError("Can't remove the local folder", messageOf(error));
       }
-      for (const other of tabs.flat()) if (other.path.startsWith(`${chosenLocal.letter}:`)) await open(other, "/");
+      for (const other of tabs.flat()) if (other.path.startsWith(`${chosenLocal.letter}:`)) await open(other, server.start);
     }
     return chooseDrive(side);
   }
@@ -881,7 +884,7 @@ async function chooseSite(side, chosen) {
     } catch (error) {
       await showError(`Can't ${removing ? "remove" : "disconnect"} ${site.name}`, messageOf(error));
     }
-    for (const other of tabs.flat()) if (networkName(other.path) === site.name && isNetwork(other.path)) await open(other, "/");
+    for (const other of tabs.flat()) if (networkName(other.path) === site.name && isNetwork(other.path)) await open(other, server.start);
     return chooseSite(side);
   }
   await enter(site.name);
@@ -1076,7 +1079,7 @@ async function phoneClipboard() {
       }
     }
     if (!(await boxReachable())) {
-      await showError("The phone can't reach the server's clip folder without a password.", "The README of the program tells what to set in Apache.");
+      await showError("The phone can't reach the server's clip folder without a password.", "The README of the program tells what to set in the web server.");
       return;
     }
     await showPhoneCode(await offerPhone());
@@ -1129,13 +1132,13 @@ async function downloadHelper(title) {
   const download = chosen && DOWNLOADS[chosen.button];
   if (!download) return false;
   // Előbb megnézzük, hogy fent van-e: a hiányzó fájl helyett a böngésző egy hibaoldalt mentene.
-  const response = await fetch(`helper/${download.file}`, { method: "HEAD" }).catch(() => null);
+  const response = await fetch(fileURL(`helper/${download.file}`), { method: "HEAD" }).catch(() => null);
   if (!response?.ok) {
     await showError("The helper program is not installed on this server.");
     return false;
   }
   const link = document.createElement("a");
-  link.href = `helper/${download.file}`;
+  link.href = fileURL(`helper/${download.file}`);
   link.download = download.file;
   link.click();
   await ask({
@@ -3153,7 +3156,8 @@ async function quit() {
       text: ["Quit? That makes no sense here :)", "", "This is a demo, there is no DOS to go back to.", "Have a look around, then just close the tab."],
     }));
   }
-  const answer = await ask({ title: ` ${NAME} `, text: ["Do you want to quit?"], buttons: ["Yes", "No"] });
+  const answer = await ask({ title: ` ${NAME} `, text: ["Do you want to quit?"], buttons: ["Yes", "No", ...(isSingle() ? ["Log out"] : [])] });
+  if (answer?.button === 2) return void (location.href = fileURL("logout"));
   if (answer?.button !== 0) return;
   quitted = true;
   terminal.cols = screen.cols;
@@ -3281,7 +3285,7 @@ function buildMenu() {
         { text: text(" cOlors...", 20, "#colors"), action: () => void chooseColors() },
         { text: " advanced Options..." },
         { text: text(" eXtension file edit...", 20, "#extensions"), action: () => void editConfigFile("vc.ext", EXTENSION_TEMPLATE) },
-        { text: " Viewers..." },
+        isSingle() ? { text: " change passWord...", action: () => void (location.href = fileURL("password")) } : { text: " Viewers..." },
         { text: " Editors..." },
         null,
         { text: " Auto menus", checked: state.autoMenus, action: toggleSetting("autoMenus") },
@@ -3295,7 +3299,7 @@ function buildMenu() {
         { text: " cLock", checked: state.clock, action: toggleSetting("clock") },
         { text: text(" directorY tabs", 20, "#tabs"), checked: state.tabs, action: toggleSetting("tabs") },
         null,
-        { text: " read-only serveR", checked: server.readOnly, action: () => void toggleReadOnly() },
+        { text: " read-only serveR", checked: server.readOnly, action: server.fixed ? undefined : () => void toggleReadOnly() },
         { text: " auto save setUp", checked: state.autoSave, action: toggleSetting("autoSave") },
         { text: text(" Save setup", 20, "Shift+F9"), action: () => void saveSetup() },
       ],
@@ -3375,6 +3379,7 @@ screen.onFrame = () => {
     return "";
   });
   updateQuickView();
+  for (const panel of panels) panel.locked = server.readOnly && panel.path !== TEMP && ownerOf(panel.path) === "server";
   const strips = panels.map((_, i) => tabsShown(i, width));
   panels.forEach((panel, i) => {
     if (!panel.visible) return;
@@ -4138,13 +4143,16 @@ try {
   const setup = await call({ action: "setup" });
   configDir = setup.config;
   server.readOnly = setup.readonly === true;
+  server.fixed = setup.fixed === true;
   server.demo = setup.demo === true;
+  server.start = setup.start ?? "/";
   if (!localStorage.getItem(STORAGE_KEY)) {
     const text = await readConfigFile("setup.json");
     if (text) {
       localStorage.setItem(STORAGE_KEY, text);
       location.reload();
     }
+    for (const panel of panels) panel.path = server.start;
   }
 } catch {
   // Enélkül is működik, csak a menü- és kiterjesztésfájl nem.
@@ -4173,7 +4181,7 @@ passwordHooks.ask = async (archive, wrong) => {
 };
 await Promise.all(panels.map(async (panel) => {
   const { path } = panel;
-  if (!(await open(panel, path)) && path !== "/") await open(panel, "/"); // a mentett mappa azóta eltűnt
+  if (!(await open(panel, path)) && path !== server.start) await open(panel, server.start); // a mentett mappa azóta eltűnt
 }));
 for (const panel of panels) if (panel.kind === "tree") void setTree(panel);
 fetchDrives().catch(() => {});

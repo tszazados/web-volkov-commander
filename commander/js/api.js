@@ -1,5 +1,6 @@
 // @ts-check
 import * as local_ from "./local.js";
+import { apiURL } from "./address.js";
 import { HELPER_URL, helperRequest } from "./helper.js";
 import { checkPasswordNeeded, passwordHeaders, withPasswords } from "./passwords.js";
 import { driveRoot, isHelper, isLocal, ownerOf, resolvePath } from "./paths.js";
@@ -18,8 +19,8 @@ import { driveRoot, isHelper, isLocal, ownerOf, resolvePath } from "./paths.js";
  * @property {boolean} [archives] a tömörített fájlokban is @property {boolean} [bulk] csak a fájlok, csomagokban
  */
 
-/** A szerver állapota; a readOnly az Options menüből kapcsolható, és a szerver maga is betartatja. A demo: a demo/ mappa bemutatója. */
-export const server = { readOnly: false, demo: false };
+/** A szerver állapota; a readOnly az Options menüből kapcsolható, és a szerver maga is betartatja. A fixed: nem kapcsolható ki. A start: ide lép a panel, ha a mappája eltűnt. A demo: a demo/ mappa bemutatója. */
+export const server = { readOnly: false, fixed: false, demo: false, start: "/" };
 
 /** Ekkora fájlt töltünk le egyben a lejátszáshoz. */
 const MEDIA_LIMIT = 2 ** 31;
@@ -43,7 +44,7 @@ export const serverRequest = (params, signal, body) => withPasswords(() => sendT
 async function sendToServer(params, signal, body) {
   // A fejléc nélkül a szerver nem válaszol: más weboldal ilyet nem tud küldeni.
   const headers = { "X-Commander": "1", ...passwordHeaders(false), ...(body ? { "Content-Type": "application/octet-stream" } : {}) };
-  const url = body ? `api.php?${encode(params)}` : "api.php";
+  const url = apiURL(body ? String(encode(params)) : "");
   const response = await fetch(url, { method: "POST", headers, body: body ? /** @type {BodyInit} */ (body) : encode(params), signal });
   if (response.ok) return response;
   const data = await response.json().catch(() => ({}));
@@ -132,7 +133,7 @@ export async function mediaAddress(path, type, signal) {
     if (/** @type {Error} */ (error).message !== "Unknown action") throw error;
   }
   if (url && isHelper(path)) return HELPER_URL + url;
-  if (url && isSecureContext) return url;
+  if (url && isSecureContext) return apiURL(String(encode({ action: "media", path })));
   const response = await remoteRequest(path, { action: "download", path }, signal);
   if (Number(response.headers.get("Content-Length")) > MEDIA_LIMIT) {
     void response.body?.cancel();

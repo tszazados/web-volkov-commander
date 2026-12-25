@@ -37,6 +37,10 @@ const TRIANGLES = {
 TRIANGLES["►"] = TRIANGLES["▶"];
 TRIANGLES["◄"] = TRIANGLES["◀"];
 
+/** Egy lakat, mint SVG-útvonal, 12×16-os rajzlapon: a csak olvasható panelek jele. Nincs ilyen karakter, ezért saját kódot kap. */
+export const LOCK = "\ue000";
+const LOCK_PATH = "M1 7h10v8H1zM2.5 7V4.5a3.5 3.5 0 0 1 7 0V7H7.7V4.6a1.7 1.7 0 0 0-3.4 0V7z";
+
 /**
  * Megrajzolja a karaktert a (0,0)-nál kezdődő w×h-s cellába, az aktuális fillStyle-lal.
  * @param {CanvasRenderingContext2D} ctx
@@ -61,6 +65,15 @@ export function drawGlyph(ctx, char, w, h) {
     ctx.beginPath();
     for (const [x, y] of triangle) ctx.lineTo(x * w, y * h);
     ctx.fill();
+    return true;
+  }
+  if (char === LOCK) {
+    const size = Math.min(w / 12, h / 16);
+    ctx.save();
+    ctx.translate((w - 12 * size) / 2, (h - 16 * size) / 2);
+    ctx.scale(size, size);
+    ctx.fill(new Path2D(LOCK_PATH));
+    ctx.restore();
     return true;
   }
   if (char === "√") {

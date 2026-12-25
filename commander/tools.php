@@ -17,12 +17,9 @@ const MEDIA_TYPES = [
     'mp3' => 'audio/mpeg', 'm4a' => 'audio/mp4', 'aac' => 'audio/aac', 'ogg' => 'audio/ogg', 'oga' => 'audio/ogg', 'opus' => 'audio/ogg', 'flac' => 'audio/flac', 'wav' => 'audio/wav',
 ];
 const MEDIA_PIECE = 4 << 20;
-const CONFIG_DIR = '/var/lib/commander';
-/** Ha ez a fájl megvan, a szerver csak olvasható. */
-const READ_ONLY_FILE = CONFIG_DIR . '/readonly';
-/** A Commander saját fájljai a CONFIG_DIR-ben; ezek ilyenkor is menthetők. */
+/** A Commander saját fájljai a configDir() mappában; ezek ilyenkor is menthetők. */
 const OWN_FILES = ['setup.json', 'vc.mnu', 'vc.ext'];
-/** Amelyik kérés a szerveren bármit megváltoztathat. */
+/** Amelyik kérés a szerveren bármit megváltoztathat. A saját jelszó nélküli változatban a telefonok sem változhatnak. */
 const CHANGING_ACTIONS = ['run', 'copy', 'move', 'delete', 'mkdir', 'save', 'attributes', 'upload', 'mkdirs', 'remove', 'pack'];
 /** Ezekbe a fájlrendszerekbe a keresés nem megy bele: nem valódi fájlok, és némelyik olvasása örökre várna. */
 const PSEUDO_FILESYSTEMS = ['proc', 'sysfs', 'devtmpfs', 'devpts', 'cgroup', 'cgroup2', 'securityfs', 'debugfs',
@@ -331,7 +328,7 @@ function sendMedia(string $path): void
         header("Content-Range: bytes $from-$to/$size");
     }
     header('Content-Length: ' . ($to - $from + 1));
-    set_time_limit(0);
+    noTimeLimit();
     fseek($file, $from);
     for ($left = $to - $from + 1; $left > 0 && !connection_aborted(); $left -= strlen($data)) {
         $data = (string) fread($file, min($left, 1 << 18));
@@ -354,7 +351,7 @@ function loadFile(string $path): void
     header('Content-Type: application/octet-stream');
     header("X-File-Time: {$stat['mtime']}");
     header("X-File-Size: {$stat['size']}");
-    header('X-File-Writable: ' . (is_writable($path) && (!serverReadOnly() || dirname($path) === CONFIG_DIR) ? '1' : '0'));
+    header('X-File-Writable: ' . (is_writable($path) && (!serverReadOnly() || dirname($path) === configDir()) ? '1' : '0'));
     echo stream_get_contents($file);
 }
 
@@ -479,9 +476,21 @@ function memoryInfo(): array
         'uptime' => (int) (float) @file_get_contents('/proc/uptime'),
         'processes' => $processes,
         'cpus' => preg_match_all('/^processor/m', (string) @file_get_contents('/proc/cpuinfo')),
-        'host' => gethostname(),
+        'host' => hostName(),
         'user' => currentUser()['name'],
     ];
+}
+
+/** A Commander saját fájljainak helye; az egyfájlos változat maga keres egyet (single-stub.php). */
+function configDir(): string
+{
+    return defined('SINGLE_FILE') ? singleConfigDir() : '/var/lib/commander';
+}
+
+/** Saját jelszava csak az egyfájlos változatnak van. A külön fájlokból álló ezért csak olvas, amíg a config.php mást nem mond. */
+function alwaysReadOnly(): bool
+{
+    return !defined('SINGLE_FILE') && !(defined('FULL_ACCESS') && FULL_ACCESS === true);
 }
 
 /** Options / read-only server: be van-e kapcsolva. */
@@ -489,41 +498,57 @@ function serverReadOnly(): bool
 {
     clearstatcache();
 
-    return is_file(READ_ONLY_FILE);
+    return alwaysReadOnly() || is_file(configDir() . '/readonly');
 }
 
 /** Csak olvasható szerveren nem futhat, ami változtat; a Commander saját beállításai kivételek. */
 function checkReadOnly(string $action): void
 {
+    if (alwaysReadOnly() && in_array($action, [...CHANGING_ACTIONS, 'readonly', 'clipcreate', 'clipremove'], true)) {
+        throw new ApiError('This copy is read-only: it has no password of its own. Use commander.php, or see FULL_ACCESS in config.example.php');
+    }
     if (!in_array($action, CHANGING_ACTIONS, true) || !serverReadOnly()) {
         return;
     }
-    if ($action === 'save' && dirname(param('path')) === CONFIG_DIR && in_array(basename(param('path')), OWN_FILES, true)) {
+    if ($action === 'save' && dirname(param('path')) === configDir() && in_array(basename(param('path')), OWN_FILES, true)) {
         return;
     }
     throw new ApiError('The server is read-only (Options menu)');
 }
 
+function hostName(): string
+{
+    return function_exists('gethostname') ? (string) gethostname() : (string) ($_SERVER['HTTP_HOST'] ?? '');
+}
+
+function makeConfigDir(): string
+{
+    if (!@is_dir(configDir())) {
+        @mkdir(configDir(), 0700, true);
+    }
+
+    return configDir();
+}
+
 /** @return array{readonly: bool} */
 function setReadOnly(bool $on): array
 {
-    if (!is_dir(CONFIG_DIR)) {
-        @mkdir(CONFIG_DIR, 0700, true);
-    }
-    if ($on ? @file_put_contents(READ_ONLY_FILE, "1\n") === false : serverReadOnly() && !@unlink(READ_ONLY_FILE)) {
+    $file = makeConfigDir() . '/readonly';
+    if ($on ? @file_put_contents($file, "1\n") === false : serverReadOnly() && !@unlink($file)) {
         throw new ApiError(lastError());
     }
 
     return ['readonly' => serverReadOnly()];
 }
 
-/** A Commander saját fájljainak helye (felhasználói menü, kiterjesztések, beállítások). @return array<string, string> */
+/**
+ * A Commander saját fájljainak helye (felhasználói menü, kiterjesztések, beállítások); fixed: a csak olvasás nem kapcsolható ki;
+ * start: ahol az első megnyitáskor a panelek állnak. @return array<string, mixed>
+ */
 function setup(): array
 {
-    if (!is_dir(CONFIG_DIR)) {
-        @mkdir(CONFIG_DIR, 0700, true);
-    }
     $user = currentUser();
 
-    return ['readonly' => serverReadOnly(), 'config' => CONFIG_DIR, 'home' => $user['dir'], 'user' => $user['name'], 'host' => (string) gethostname()];
+    return ['readonly' => serverReadOnly(), 'fixed' => alwaysReadOnly(), 'single' => defined('SINGLE_FILE'), 'start' => defined('SINGLE_FILE') ? __DIR__ : '/',
+        'config' => alwaysReadOnly() ? configDir() : makeConfigDir(), 'home' => $user['dir'], 'user' => $user['name'], 'host' => hostName()];
 }

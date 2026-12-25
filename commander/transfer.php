@@ -24,7 +24,7 @@ function downloadFile(string $path): void
 {
     $file = openFile($path);
     $stat = fstat($file);
-    set_time_limit(0);
+    noTimeLimit();
     header('Content-Type: application/octet-stream');
     header("Content-Length: {$stat['size']}");
     header("X-File-Time: {$stat['mtime']}");

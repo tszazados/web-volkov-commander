@@ -1,4 +1,5 @@
 // @ts-check
+import { fileURL } from "./address.js";
 import { readPart, wholeFile } from "./api.js";
 import { maybeInArchive } from "./files.js";
 
@@ -11,7 +12,7 @@ import { maybeInArchive } from "./files.js";
 const PART = 1 << 18;
 const WHOLE = 1 << 20; // eddig egyben töltjük le
 const MARGIN = 0.98;
-const base = new URL("../pdf/", import.meta.url).href;
+const base = fileURL("pdf/");
 
 /** @type {Promise<any> | null} */
 let library = null;

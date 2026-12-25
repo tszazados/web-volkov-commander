@@ -1,0 +1,38 @@
+# The single file on the oldest PHP it promises to work with, and behind an nginx with the usual, unchanged settings.
+name: Server
+on:
+  push:
+    branches: [main, "server-**"]
+    paths: ["commander/**", "tools/**", "tests/**", ".github/workflows/server.yml"]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          php8.1 --version | grep "PHP 8.1"
+          sudo update-alternatives --set php /usr/bin/php8.1
+          php tools/pack.php
+          tests/single.sh
+      - name: nginx
+        run: |
+          sudo apt-get install -y nginx php8.1-fpm > /dev/null
+          sudo install -d -o www-data /srv/site
+          sudo install -o www-data -m 644 dist/commander.php /srv/site/files.php
+          sudo tee /etc/nginx/sites-enabled/default > /dev/null <<'END'
+          server {
+            listen 8101;
+            root /srv/site;
+            location / { try_files $uri $uri/ =404; }
+            location ~ \.php$ { include snippets/fastcgi-php.conf; fastcgi_pass unix:/run/php/php8.1-fpm.sock; }
+          }
+          END
+          sudo systemctl restart php8.1-fpm nginx
+          origin=http://localhost:8101 page=$origin/files.php password='correct horse battery'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -c jar -H "Origin: $origin" --data-urlencode "new=$password" --data-urlencode "again=$password" $page)" = 303
+          curl -sf -b jar "$page?f=js/main.js" | cmp - commander/js/main.js
+          curl -s -b jar -H 'X-Commander: 1' -d action=setup "$page?f=api.php" | tee /dev/stderr | grep -q '"readonly":false'
+          curl -s -b jar -H 'X-Commander: 1' -d 'action=run&path=/srv/site&cols=80&rows=25&command=id -un' "$page?f=api.php" | grep -q "$(printf 'www-data\r\n' | base64 | cut -c1-10)"
+          curl -s "$page?f=clip/box.php?a=hello" | grep -q '"clip":1'

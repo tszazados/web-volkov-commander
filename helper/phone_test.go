@@ -27,7 +27,7 @@ func phoneServer(t *testing.T, address string) string {
 	needs(t, "php")
 	web := t.TempDir()
 	run(t, "../commander", "cp", "-r", ".", web)
-	must(t, os.WriteFile(filepath.Join(web, "config.php"), []byte("<?php const ALLOWED_HOSTS = ['127.0.0.1', '10.0.2.2'];"), 0o600))
+	must(t, os.WriteFile(filepath.Join(web, "config.php"), []byte("<?php const ALLOWED_HOSTS = ['127.0.0.1', '10.0.2.2']; const FULL_ACCESS = true;"), 0o600))
 	server := exec.Command("php", "-S", address, "-t", web)
 	server.Env = append(os.Environ(), "PHP_CLI_SERVER_WORKERS=8", "COMMANDER_CLIP_DIR="+filepath.Join(t.TempDir(), "clip"))
 	must(t, server.Start())

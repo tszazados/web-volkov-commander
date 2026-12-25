@@ -74,7 +74,8 @@ function archiveRequest(string $action): ?array
 /** A géphez való segédprogram. */
 function archiveProgram(): string
 {
-    $machine = ['x86_64' => 'amd64', 'amd64' => 'amd64', 'aarch64' => 'arm64', 'arm64' => 'arm64'][php_uname('m')] ?? '';
+    $machine = ['x86_64' => 'amd64', 'amd64' => 'amd64', 'aarch64' => 'arm64', 'arm64' => 'arm64'][function_exists('php_uname') ? php_uname('m') : 'x86_64'] ?? '';
+    needPrograms();
     if (defined('SINGLE_FILE') && PHP_OS_FAMILY === 'Linux' && $machine !== '') {
         return singleProgram("helper/server-linux-$machine");
     }
@@ -113,7 +114,7 @@ function documentText(string $path): ?string
 /** A kérés a segédprogramnak, a válasza a böngészőnek. @param array<string, string> $parameters */
 function runArchiveRequest(array $parameters): void
 {
-    set_time_limit(0);
+    noTimeLimit();
     ignore_user_abort(true);
     $null = ['file', '/dev/null', 'w'];
     $process = proc_open([archiveProgram(), '-api'], [['pipe', 'r'], ['pipe', 'w'], $null], $pipes, '/');

@@ -3,7 +3,7 @@
 const key = location.hash.slice(1);
 if (/^[\w-]{43}$/.test(key)) {
   const button = /** @type {HTMLAnchorElement} */ (document.getElementById("open"));
-  const server = new URL(".", location.href);
+  const server = new URL(location.search ? location.href : ".", location.href); // commander.php?f=clip/, vagy a mappa
   server.hash = "";
   const data = new URLSearchParams({ server: server.href, key });
   button.href = `intent://pair?${data}#Intent;scheme=webcommander;package=io.github.tszazados.webcommander;end`;

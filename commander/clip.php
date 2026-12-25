@@ -10,7 +10,7 @@ const CLIP_CHANNELS = 20;
 
 function clipRoot(): string
 {
-    $root = getenv('COMMANDER_CLIP_DIR') ?: CONFIG_DIR . '/clip';
+    $root = getenv('COMMANDER_CLIP_DIR') ?: makeConfigDir() . '/clip';
     if (!is_dir($root) && !@mkdir($root, 0700)) {
         throw new ApiError("Can't create $root: create " . dirname($root) . ' and make it writable for PHP');
     }

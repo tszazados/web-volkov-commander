@@ -43,8 +43,8 @@ declare(strict_types=1);
  *
  * Ha egy útvonal tömörített fájl belsejébe vezet, a kérést a helper/ mappa programja végzi el (archive.php).
  *
- * NINCS benne belépés és mappakorlát: mindent elér, amit a PHP-t futtató felhasználó.
- * A belépést az Apache kéri (/etc/httpd/conf.d/commander.conf); anélkül ne legyen kívülről elérhető.
+ * NINCS benne belépés és mappakorlát: mindent elér, amit a PHP-t futtató felhasználó. A belépést az egyfájlos változat
+ * (tools/single-stub.php) maga kéri. Külön fájlokként a webszerver jelszava kell elé, és alapból csak olvasható.
  */
 
 // A helyi beállítások: ALLOWED_HOSTS, a címek, amelyeken a Commander elérhető (minta: config.example.php).
@@ -68,7 +68,7 @@ const KILL = 9;
  */
 const SHELL = <<<'BASH'
     echo $$ >&3
-    stty cols "$2" rows "$3" <&1
+    stty cols "$2" rows "$3" <&1 2>/dev/null
     shopt -s expand_aliases
     alias ls='ls --color=auto' grep='grep --color=auto'
     cd..() { cd ..; }
@@ -77,6 +77,47 @@ const SHELL = <<<'BASH'
     BASH;
 
 final class ApiError extends RuntimeException {}
+
+/** A webtárhelyek egy része letiltja; ott marad a beállított időkorlát. */
+function noTimeLimit(): void
+{
+    if (function_exists('set_time_limit')) {
+        @set_time_limit(0);
+    }
+}
+
+function setting(string $name, string $value): void
+{
+    if (function_exists('ini_set')) {
+        @ini_set($name, $value);
+    }
+}
+
+/** Egy figyelmeztetés a válaszban elrontaná a JSON-t; ahol a tárhely nem engedi átállítani, ott mi nyeljük el. */
+function hideWarnings(): void
+{
+    setting('display_errors', '0');
+    if (!in_array(strtolower((string) ini_get('display_errors')), ['', '0', 'off', 'stderr'], true)) {
+        set_error_handler(fn() => true);
+    }
+}
+
+/** Van, ahol a PHP nem indíthat programot: ott nincs parancssor, archívum és dokumentum. */
+function needPrograms(): void
+{
+    if (!function_exists('proc_open')) {
+        throw new ApiError("This web hosting doesn't let PHP start programs (proc_open), so commands, archives and documents don't work here");
+    }
+}
+
+/** @return array{total: float, free: float} */
+function diskSpace(string $path): array
+{
+    return [
+        'total' => (float) (function_exists('disk_total_space') ? @disk_total_space($path) : 0),
+        'free' => (float) (function_exists('disk_free_space') ? @disk_free_space($path) : 0),
+    ];
+}
 
 require __DIR__ . '/operations.php';
 require __DIR__ . '/tools.php';
@@ -88,7 +129,13 @@ require __DIR__ . '/clip.php';
 function listDirectory(string $path): array
 {
     if (!is_dir($path)) {
-        throw new ApiError(file_exists($path) ? 'Not a directory' : 'Directory not found');
+        $allowed = ini_get('open_basedir');
+        throw new ApiError(match (true) {
+            file_exists($path) => 'Not a directory',
+            $allowed && !array_filter(explode(PATH_SEPARATOR, $allowed), fn(string $folder) => str_starts_with("$path/", rtrim($folder, '/') . '/'))
+                => "This web hosting lets PHP only into $allowed",
+            default => 'Directory not found',
+        });
     }
     $names = @scandir($path, SCANDIR_SORT_NONE);
     if ($names === false) {
@@ -157,9 +204,9 @@ function drives(): array
         if (($internal && $path !== '/') || !is_dir($path) || !is_readable($path)) {
             continue;
         }
-        $total = @disk_total_space($path);
-        if ($total) {
-            $drives[$path] = $mount + ['total' => $total, 'free' => @disk_free_space($path) ?: 0]; // egymásra csatolva a későbbi él
+        $space = diskSpace($path);
+        if ($space['total']) {
+            $drives[$path] = $mount + $space; // egymásra csatolva a későbbi él
         }
     }
     ksort($drives);
@@ -168,6 +215,9 @@ function drives(): array
     $unique = [];
     foreach ($drives as $path => $drive) {
         $unique[stat($path)['dev'] ?? $path] ??= $drive;
+    }
+    if (!$unique) { // a szolgáltató nem mutatja a lemezeket: legalább ide lehessen jönni
+        $unique[] = ['device' => '', 'path' => __DIR__, 'type' => 'web'] + diskSpace(__DIR__);
     }
 
     return array_values($unique);
@@ -184,8 +234,7 @@ function systemInfo(string $path): array
     return [
         'device' => $mount['device'],
         'mount' => $mount['path'],
-        'total' => @disk_total_space($path) ?: 0,
-        'free' => @disk_free_space($path) ?: 0,
+        ...diskSpace($path),
         'memory' => 1024 * (int) ($memory['MemTotal'] ?? 0),
         'memoryFree' => 1024 * (int) ($memory['MemAvailable'] ?? 0),
         'dirinfo' => is_file($note) ? (string) @file_get_contents($note, length: 4096) : null,
@@ -195,9 +244,10 @@ function systemInfo(string $path): array
 /** Innentől a válasz soronként egy JSON-üzenet, és a művelet a kapcsolat bontásáról is tudni fog. */
 function startStream(): void
 {
-    set_time_limit(0);
+    noTimeLimit();
     ignore_user_abort(true);
     header('Content-Type: application/x-ndjson; charset=utf-8');
+    header('X-Accel-Buffering: no'); // az nginx se gyűjtse össze
 }
 
 /** Egy üzenet a menet közben küldött válaszban. @param array<string, mixed> $message */
@@ -217,18 +267,18 @@ function runCommand(string $path, string $command, int $cols, int $rows): void
     if (!is_dir($path)) {
         throw new ApiError(insideArchive($path, true) ? "Commands can't run inside an archive" : 'Directory not found');
     }
+    needPrograms();
     $user = currentUser();
     $env = [
         'HOME' => $user['dir'], 'USER' => $user['name'], 'LOGNAME' => $user['name'], 'SHELL' => '/bin/bash',
         'PATH' => '/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin', 'LANG' => 'C.UTF-8',
         'TERM' => 'linux', 'PWD' => $path, 'PAGER' => 'cat', 'GIT_PAGER' => 'cat', 'SYSTEMD_PAGER' => 'cat',
     ];
-    $process = proc_open(
-        ['setsid', '-w', 'bash', '-lc', SHELL, 'commander', $command, (string) $cols, (string) $rows],
-        // A kimenet terminál, hogy az ls oszlopos és színes legyen; a bemenet üres, hogy a sudo se várjon jelszóra.
-        [['file', '/dev/null', 'r'], ['pty'], ['pty'], ['pipe', 'w']],
-        $pipes, $path, $env,
-    );
+    $start = ['setsid', '-w', 'bash', '-lc', SHELL, 'commander', $command, (string) $cols, (string) $rows];
+    // A kimenet terminál, hogy az ls oszlopos és színes legyen; a bemenet üres, hogy a sudo se várjon jelszóra.
+    // Némelyik tárhelyen nincs terminál: ott egyszerű cső.
+    $process = @proc_open($start, [['file', '/dev/null', 'r'], ['pty'], ['pty'], ['pipe', 'w']], $pipes, $path, $env)
+        ?: @proc_open($start, [['file', '/dev/null', 'r'], ['pipe', 'w'], ['redirect', 1], ['pipe', 'w']], $pipes, $path, $env);
     if (!$process) {
         throw new ApiError("Can't start the shell");
     }
@@ -320,6 +370,7 @@ function listParam(): array
     return $list;
 }
 
+hideWarnings();
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 checkOrigin();
@@ -371,6 +422,12 @@ try {
 } catch (ApiError $e) {
     http_response_code(400);
     $result = ['error' => $e->getMessage()];
+} catch (Error $e) {
+    if (!preg_match('/^Call to undefined function (\w+)/', $e->getMessage(), $m)) {
+        throw $e;
+    }
+    http_response_code(400);
+    $result = ['error' => "This web hosting has turned off the PHP function $m[1]"];
 }
 
 if ($result !== null) { // a null már elküldte a saját válaszát

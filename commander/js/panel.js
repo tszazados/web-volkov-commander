@@ -1,5 +1,6 @@
 // @ts-check
 import { maskToRegExp, sortItems, isHidden } from "./files.js";
+import { LOCK } from "./glyphs.js";
 import { baseName, shownPath } from "./paths.js";
 import { NAME, VERSION } from "./version.js";
 import { clamp, groupDigits, humanSize, printCentered, shorten } from "./text.js";
@@ -23,6 +24,8 @@ const SELECTED = 0x1e;
 const CURSOR_SELECTED = 0x3e;
 const TITLE = 0x1e;
 const OTHER_GROUP = 0x17; // minden második csoport
+/** A lakat a címben: piros, a cím hátterén. @type {Record<number, number>} */
+const LOCKED = { [CURSOR]: 0x34, [NORMAL]: 0x1c, [TITLE]: 0x1c };
 
 /** Hol van a névben a keresett szöveg; -1, ha sehol, vagy nem ott, ahol kellene. @param {Item} item @param {Search} search */
 function matchPlace(item, { text, anywhere }) {
@@ -42,6 +45,8 @@ export class Panel {
   narrow = null;
   showHidden = true;
   brief = false;
+  /** Csak olvasható helyen áll: lakat van a címében. */
+  locked = false;
   visible = true;
   sort = /** @type {Sort} */ ("name");
   items = /** @type {Item[]} */ ([]);
@@ -358,23 +363,31 @@ export class Panel {
     else if (this.kind === "tree") this.tree?.draw(screen, x + 2, 1, width - 4, height - 2, { normal: NORMAL, cursor: CURSOR }, active);
     else this.#drawFiles(screen, x, width, height, active, miniStatus);
 
+    const lock = (/** @type {number} */ attr, /** @type {number} */ from, /** @type {string} */ text) => {
+      if (!text.includes(LOCK)) return;
+      screen.attr(LOCKED[attr]);
+      screen.printAt(from + text.indexOf(LOCK), 0, LOCK);
+    };
     for (const { index, x: at, text } of tabs) {
-      screen.attr(index !== current ? NORMAL : active ? CURSOR : TITLE);
+      const attr = index !== current ? NORMAL : active ? CURSOR : TITLE;
+      screen.attr(attr);
       screen.printAt(x + 1 + at, 0, text);
+      lock(attr, x + 1 + at, text);
     }
     if (tabs.length) return;
     const title = this.kind === "info" ? " Info " : this.kind === "view" ? " Quick view " : this.kind === "tree" ? " Tree " : ` ${this.title(width - 4)} `;
     screen.attr(active ? CURSOR : NORMAL);
     printCentered(screen, x + width / 2, 0, title);
+    lock(active ? CURSOR : NORMAL, x + width / 2 - Math.floor((title.length + 1) / 2), title);
   }
 
-  /** A szűrők és a mappa. @param {number} room ennyi hely van rá */
+  /** A lakat, a szűrők és a mappa. @param {number} room ennyi hely van rá */
   title(room) {
     const masks = [
       ...(this.filter.mode !== "all" ? [this.filter.mode === "exec" ? "*" : this.filter.mask] : []),
       ...(this.narrow ? [`${this.narrow.anywhere ? "*" : ""}${shorten(this.narrow.text, 12)}*`] : []),
     ];
-    const filtered = masks.map((mask) => `${mask}  `).join("");
+    const filtered = (this.locked ? `${LOCK} ` : "") + masks.map((mask) => `${mask}  `).join("");
     return shorten(filtered + shorten(this.results?.label ?? shownPath(this.path), Math.max(1, room - filtered.length)), room);
   }
 

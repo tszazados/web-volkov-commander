@@ -79,7 +79,8 @@ function install(string $target, array $hosts): array
     $kept = is_file($config);
     if (!$kept) {
         $list = implode(', ', array_map(fn(string $host) => var_export($host, true), $hosts));
-        if (@file_put_contents($config, "<?php\n// The host names the Commander is reached by.\nconst ALLOWED_HOSTS = [$list];\n") === false) {
+        if (@file_put_contents($config, "<?php\n// The host names the Commander is reached by.\nconst ALLOWED_HOSTS = [$list];\n\n"
+            . "// Without this the files of the server can only be read, and no commands run. Remove the // only if the web server asks for a password here.\n// const FULL_ACCESS = true;\n") === false) {
             throw new InstallError("Can't write $config");
         }
     }
@@ -123,7 +124,8 @@ if (PHP_SAPI === 'cli') {
             . "  </Directory>\n\n"
             . "Only if you want the phone clipboard, let the phone reach this one folder without the password:\n\n"
             . "  <Directory \"{$argv[1]}/clip\">\n      AuthType None\n      Require all granted\n  </Directory>\n\n"
-            . "  htpasswd -cB /etc/httpd/commander.htpasswd <user>\n";
+            . "  htpasswd -cB /etc/httpd/commander.htpasswd <user>\n\n"
+            . "Until config.php says FULL_ACCESS it only reads. commander.php, the single file, has its own password and does everything.\n";
     } catch (InstallError $error) {
         fwrite(STDERR, $error->getMessage() . "\n");
         exit(1);

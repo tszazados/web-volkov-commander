@@ -49,6 +49,11 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   the panel, Del removes one, F4 renames it, F6 moves it up. They can be on
   any drive, network connection or in an archive.
 
+**Read-only**
+  A red lock before the path: the files of the server can only be read, and it
+  runs no commands. F9, Options turns it on and off. The version made of
+  separate files is always so, unless its config.php says otherwise.
+
 **Tabs**
   A panel can have up to nine directories open. They are listed in its top
   line as soon as there are two of them.

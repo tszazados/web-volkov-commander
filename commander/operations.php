@@ -24,15 +24,15 @@ function lastError(): string
 /** A PHP-t futtató felhasználó. @return array{name: string, dir: string} */
 function currentUser(): array
 {
-    $id = (string) fileowner('/proc/self');
-    foreach (file('/etc/passwd', FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+    $id = (string) (function_exists('posix_geteuid') ? posix_geteuid() : @fileowner('/proc/self'));
+    foreach (@file('/etc/passwd', FILE_IGNORE_NEW_LINES) ?: [] as $line) {
         $fields = explode(':', $line);
         if (($fields[2] ?? '') === $id) {
             return ['name' => $fields[0], 'dir' => $fields[5]];
         }
     }
 
-    return ['name' => $id, 'dir' => '/'];
+    return ['name' => $id, 'dir' => @is_readable('/') ? '/' : __DIR__];
 }
 
 /** Teljes útvonal a . és .. feloldásával; a ~ a saját mappa. */
@@ -115,8 +115,8 @@ function walk(string $path, string $to = '', bool $move = false): Generator
  */
 function scanItems(string $base, array $names, string $target, bool $move): array
 {
-    set_time_limit(0);
-    ini_set('memory_limit', '1G');
+    noTimeLimit();
+    setting('memory_limit', '1G');
     $items = [];
     $destination = absolutePath($target, $base);
     $verb = $move ? 'move' : 'copy';
@@ -423,7 +423,7 @@ function readPart(string $path, int $offset, int $length): void
 /** @return array{offset: int} a találat helye, vagy -1 */
 function findInFile(string $path, int $offset, string $needle): array
 {
-    set_time_limit(0);
+    noTimeLimit();
     $file = openFile($path);
     fseek($file, $offset);
     $overlap = strlen($needle) - 1;

@@ -5,6 +5,7 @@
  * a program ablakában megjelenő kódot egyszer be kell írni, utána egy titkos kulccsal kérdezünk.
  */
 
+import { fileURL } from "./address.js";
 import { checkPasswordNeeded, passwordHeaders, withPasswords } from "./passwords.js";
 
 export const HELPER_URL = "http://127.0.0.1:36715";
@@ -148,7 +149,7 @@ export async function newerHelper() {
   const found = knowsHelper() && (await probeHelper());
   const running = versionParts((found && found.version) || "");
   if (!running) return null;
-  const response = await fetch("helper/version.txt", { cache: "no-store" }).catch(() => null);
+  const response = await fetch(fileURL("helper/version.txt"), { cache: "no-store" }).catch(() => null);
   const version = response?.ok ? (await response.text()).trim() : "";
   const offered = versionParts(version);
   const difference = offered?.map((part, i) => part - running[i]).find((part) => part !== 0) ?? 0;
@@ -162,12 +163,12 @@ export async function newerHelper() {
 export async function handOverUpdate() {
   const platform = (await probeHelper())?.platform;
   if (!platform) return false;
-  const response = await fetch("helper/update.txt", { cache: "no-store" }).catch(() => null);
+  const response = await fetch(fileURL("helper/update.txt"), { cache: "no-store" }).catch(() => null);
   const manifest = response?.ok ? await response.text() : "";
   const file = manifest.split("\n").map((line) => line.split(" ")).find((fields) => fields.length === 3 && fields[0] === platform)?.[2];
   if (!file || !/^[\w.-]+$/.test(file)) return false;
   if ((await helperCall({ action: "update", step: "check", manifest })).ready) return true;
-  const program = await fetch(`helper/${file}`, { cache: "no-store" });
+  const program = await fetch(fileURL(`helper/${file}`), { cache: "no-store" });
   if (!program.ok) return false;
   const sent = await sendToHelper({ action: "update", step: "file", manifest }, undefined, new Uint8Array(await program.arrayBuffer()));
   return (await sent.json()).ready === true;

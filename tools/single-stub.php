@@ -546,7 +546,9 @@ function singleMain(): void
 {
     hideWarnings();
     $script = PHP_SAPI === 'cli-server' ? '' : $_SERVER['SCRIPT_NAME'];
-    $home = $script ?: '/';
+    $address = (string) parse_url('http://x' . ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
+    $folder = $script === '' ? '/' : substr($script, 0, (int) strrpos($script, '/') + 1);
+    $home = rawurldecode($address) === $folder ? $address : ($script ?: '/'); // if it is the index of its folder, the login is valid there
     $path = askedPath($script);
 
     header('X-Content-Type-Options: nosniff');
@@ -595,7 +597,9 @@ function singleMain(): void
         exit;
     }
     if ($path === 'logout') {
-        loginCookie('', 1, $home);
+        foreach (array_unique([$home, $folder, $script ?: '/']) as $place) {
+            loginCookie('', 1, $place);
+        }
         header("Location: $home", true, 303);
         exit;
     }

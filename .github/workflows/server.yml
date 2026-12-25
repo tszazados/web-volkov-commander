@@ -25,6 +25,7 @@ jobs:
           server {
             listen 8101;
             root /srv/site;
+            index files.php;
             location / { try_files $uri $uri/ =404; }
             location ~ \.php$ { include snippets/fastcgi-php.conf; fastcgi_pass unix:/run/php/php8.1-fpm.sock; }
           }
@@ -36,3 +37,5 @@ jobs:
           curl -s -b jar -H 'X-Commander: 1' -d action=setup "$page?f=api.php" | tee /dev/stderr | grep -q '"readonly":false'
           curl -s -b jar -H 'X-Commander: 1' -d 'action=run&path=/srv/site&cols=80&rows=25&command=id -un' "$page?f=api.php" | grep -q "$(printf 'www-data\r\n' | base64 | cut -c1-10)"
           curl -s "$page?f=clip/box.php?a=hello" | grep -q '"clip":1'
+          test "$(curl -s -o /dev/null -w '%{redirect_url}' -c jar2 -H "Origin: $origin" --data-urlencode "password=$password" $origin/)" = $origin/
+          curl -s -b jar2 $origin/ | grep -q 'data-files='

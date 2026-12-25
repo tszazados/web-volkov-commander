@@ -1,3 +1,5 @@
+//go:build !js
+
 package main
 
 // A segédprogram a szerveren: az api.php indítja (-api), ha a kérés egy tömörített fájl belsejét érinti.
@@ -15,8 +17,6 @@ import (
 	"os/signal"
 	"syscall"
 )
-
-var serverMode bool
 
 func serveOnce() {
 	serverMode = true

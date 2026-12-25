@@ -48,7 +48,8 @@ declare(strict_types=1);
  */
 
 // A helyi beállítások: ALLOWED_HOSTS, a címek, amelyeken a Commander elérhető (minta: config.example.php).
-if (is_file(__DIR__ . '/config.php')) {
+// Az egyfájlos változat (tools/pack.php) ezt előbb maga megadja.
+if (!defined('ALLOWED_HOSTS') && is_file(__DIR__ . '/config.php')) {
     require __DIR__ . '/config.php';
 }
 if (!defined('ALLOWED_HOSTS')) {

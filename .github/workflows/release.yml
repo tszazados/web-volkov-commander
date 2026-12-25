@@ -49,12 +49,13 @@ jobs:
             done
           done
           cmp android/dist/web-commander.apk "$RUNNER_TEMP/installed/clip/web-commander.apk"
+          tests/single.sh
       - name: VirusTotal
         env:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
         run: |
           { echo "## Files"; echo; echo "| File | SHA-256 | VirusTotal |"; echo "|---|---|---|"; } > notes.md
-          for file in helper/dist/web-* android/dist/web-commander.apk dist/commander-install.php; do
+          for file in dist/commander.php dist/commander-install.php helper/dist/web-* android/dist/web-commander.apk; do
             hash=$(sha256sum "$file" | cut -d' ' -f1)
             link="-"
             case "$file" in *.exe|*.apk)
@@ -69,4 +70,4 @@ jobs:
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md helper/dist/web-* android/dist/web-commander.apk dist/commander-install.php
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md dist/commander.php dist/commander-install.php helper/dist/web-* android/dist/web-commander.apk

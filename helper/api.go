@@ -24,6 +24,9 @@ const (
 	foundLimit = 5000
 )
 
+// serverMode: a szerver fájljait adjuk (server.go), nem a böngésző gépéét; az útvonalak előtag nélküliek.
+var serverMode bool
+
 // request: egy kérés paraméterei.
 type request struct {
 	r        *http.Request

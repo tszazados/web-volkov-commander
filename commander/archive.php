@@ -75,6 +75,9 @@ function archiveRequest(string $action): ?array
 function archiveProgram(): string
 {
     $machine = ['x86_64' => 'amd64', 'amd64' => 'amd64', 'aarch64' => 'arm64', 'arm64' => 'arm64'][php_uname('m')] ?? '';
+    if (defined('SINGLE_FILE') && PHP_OS_FAMILY === 'Linux' && $machine !== '') {
+        return singleProgram("helper/server-linux-$machine");
+    }
     $program = __DIR__ . "/helper/server-linux-$machine";
     if (PHP_OS_FAMILY !== 'Linux' || $machine === '' || !is_file($program)) {
         throw new ApiError('This needs the program helper/server-linux-' . ($machine ?: '…') . ' on the server');

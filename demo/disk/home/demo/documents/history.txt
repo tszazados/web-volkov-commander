@@ -1,0 +1,4 @@
+Norton Commander   1986   John Socha        the one that started it
+Volkov Commander   1991   Vsevolod Volkov   64 KB, written in assembly
+Dos Navigator      1991   RIT Labs          everything and the kitchen sink
+Far Manager        1996   Eugene Roshal     the same idea on Windows

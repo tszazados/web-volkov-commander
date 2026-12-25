@@ -4,9 +4,7 @@ declare(strict_types=1);
 /*
  * tszazados' web commander installer, version @VERSION@.
  *
- * From the command line:  php commander-install.php <target folder> <host name>[,<host name>...]
- * From a browser:         put it in a password-protected folder and open it; it installs into a folder
- *                         next to itself, which inherits that protection.
+ *   php commander-install.php <target folder> <host name>[,<host name>...]
  *
  * The Commander runs shell commands as the web server's user, so it must never be reachable without a
  * password. The files follow the __halt_compiler() call at the end of this program, compressed.
@@ -133,74 +131,9 @@ if (PHP_SAPI === 'cli') {
     exit(0);
 }
 
-// ------------------------------------------------------------------ Browser
-
-header('Content-Type: text/html; charset=utf-8');
-header('X-Frame-Options: DENY');
-header('Cache-Control: no-store');
-$h = fn(string $text) => htmlspecialchars($text, ENT_QUOTES);
-$user = $_SERVER['REMOTE_USER'] ?? $_SERVER['PHP_AUTH_USER'] ?? $_SERVER['REDIRECT_REMOTE_USER'] ?? '';
-$host = (string) preg_replace('/:\d+$/', '', strtolower((string) ($_SERVER['HTTP_HOST'] ?? '')));
-$message = '';
-$done = '';
-
-if ($user === '') {
-    $message = 'This installer only runs from a password-protected folder, because the Commander it installs '
-        . 'can run any command on this server. Protect this folder (for example with Apache basic authentication), '
-        . 'or install from the command line: php ' . basename(__FILE__) . ' &lt;folder&gt; &lt;host name&gt;';
-} elseif (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
-    try {
-        // Only this page may send the form.
-        $origin = (string) parse_url((string) ($_SERVER['HTTP_ORIGIN'] ?? ''), PHP_URL_HOST);
-        if ($origin === '' || strtolower($origin) !== $host) {
-            throw new InstallError('The request did not come from this page');
-        }
-        $folder = (string) ($_POST['folder'] ?? '');
-        if (!preg_match('/^[\w-][\w.-]*$/', $folder)) {
-            throw new InstallError('The folder name may contain only letters, digits, ".", "_" and "-"');
-        }
-        [$count, $kept] = install(__DIR__ . "/$folder", hostList((string) ($_POST['hosts'] ?? '')));
-        $removed = isset($_POST['remove']) && @unlink(__FILE__);
-        $done = "Installed $count files into " . $h($folder) . ($kept ? ' (config.php kept)' : '') . '.'
-            . ($removed ? ' The installer has removed itself.' : ' Delete this installer now.')
-            . ' <a href="' . $h(rawurlencode($folder)) . '/">Open the Commander</a>';
-    } catch (InstallError $error) {
-        $message = $h($error->getMessage());
-    }
-}
-?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title>tszazados&#039; web commander installer</title>
-  <style>
-    body { background: #0000a8; color: #55ffff; font: 16px/1.5 monospace; max-width: 46em; margin: 2em auto; padding: 0 1em; }
-    h1 { color: #ffff55; font-size: 1.2em; }
-    input[type=text] { width: 100%; background: #00a8a8; color: #000; border: 0; padding: .3em; font: inherit; }
-    button { background: #a8a8a8; color: #000; border: 0; padding: .3em 1.5em; font: inherit; cursor: pointer; }
-    .error { background: #a80000; color: #fff; padding: .5em; }
-    a { color: #ffff55; }
-  </style>
-</head>
-<body>
-  <h1>tszazados&#039; web commander installer <?= $h(INSTALLER_VERSION) ?></h1>
-  <?php if ($done !== ''): ?>
-    <p><?= $done ?></p>
-  <?php else: ?>
-    <?php if ($message !== ''): ?><p class="error"><?= $message ?></p><?php endif ?>
-    <?php if ($user !== ''): ?>
-      <form method="post">
-        <p>Folder (next to this installer; an existing one is upgraded, its config.php is kept):<br>
-          <input type="text" name="folder" value="<?= $h((string) ($_POST['folder'] ?? 'commander')) ?>"></p>
-        <p>Host names the Commander is reached by (comma separated):<br>
-          <input type="text" name="hosts" value="<?= $h((string) ($_POST['hosts'] ?? $host)) ?>"></p>
-        <p><label><input type="checkbox" name="remove" checked> Delete this installer afterwards</label></p>
-        <p><button>Install</button></p>
-      </form>
-    <?php endif ?>
-  <?php endif ?>
-</body>
-</html>
-<?php
+// It doesn't install from a browser: PHP can't tell for sure whether the web server has asked for a password.
+http_response_code(403);
+header('Content-Type: text/plain; charset=utf-8');
+echo "Run this installer from the command line, and delete it from here:\n  php ", basename(__FILE__), " <target folder> <host name>\n"
+    . "Without a command line use commander.php, the single-file version: it has its own login.\n";
 __halt_compiler();

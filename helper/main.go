@@ -66,6 +66,9 @@ var (
 const maxWrongCodes = 10
 
 func main() {
+	if runDemo() {
+		return
+	}
 	prepareConsole()
 	flag.IntVar(&port, "port", defaultPort, "the port to listen on (127.0.0.1 only)")
 	unpair := flag.Bool("unpair", false, "forget every paired browser and exit")

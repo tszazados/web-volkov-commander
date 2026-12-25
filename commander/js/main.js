@@ -608,6 +608,9 @@ async function chooseDrive(side) {
   if (!result) return;
   const index = result.button;
   const chosenLocal = index >= drives.length && index < helperStart ? locals[index - drives.length] : null;
+  if (server.demo && (result.key ? result.key !== "=" : index >= drives.length && index <= adding)) {
+    return void (await ask({ title: " Demo ", text: ["The demo can't leave this page.", "The installed Commander can."], buttons: [" Ok "] }));
+  }
 
   if (result.key === "Delete") {
     if (!chosenLocal) return chooseDrive(side);
@@ -3007,6 +3010,12 @@ async function saveSetup() {
 
 /** F10. */
 async function quit() {
+  if (server.demo) {
+    return void (await ask({
+      title: ` ${NAME} `, buttons: [" All right "],
+      text: ["Quit? That makes no sense here :)", "", "This is a demo, there is no DOS to go back to.", "Have a look around, then just close the tab."],
+    }));
+  }
   const answer = await ask({ title: ` ${NAME} `, text: ["Do you want to quit?"], buttons: ["Yes", "No"] });
   if (answer?.button !== 0) return;
   quitted = true;
@@ -3945,6 +3954,7 @@ try {
   const setup = await call({ action: "setup" });
   configDir = setup.config;
   server.readOnly = setup.readonly === true;
+  server.demo = setup.demo === true;
   if (!localStorage.getItem(STORAGE_KEY)) {
     const text = await readConfigFile("setup.json");
     if (text) {

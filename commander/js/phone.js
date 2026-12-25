@@ -12,7 +12,7 @@ import { serverCall } from "./api.js";
  */
 
 /** A postaláda címe; a Commander mappájában van. */
-const boxURL = () => new URL("clip/", location.href.replace(/[?#].*$/, "")).href;
+const boxURL = () => new URL("clip/", document.baseURI.replace(/[?#].*$/, "")).href;
 
 /** null: nem fut a segédprogram, "old": még nem ismeri. @returns {Promise<PhoneState | "old" | null>} */
 export async function phoneState() {

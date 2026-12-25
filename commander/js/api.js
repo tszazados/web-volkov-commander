@@ -18,8 +18,8 @@ import { driveRoot, isHelper, isLocal, ownerOf, resolvePath } from "./paths.js";
  * @property {boolean} [archives] a tömörített fájlokban is @property {boolean} [bulk] csak a fájlok, csomagokban
  */
 
-/** A szerver állapota; a readOnly az Options menüből kapcsolható, és a szerver maga is betartatja. */
-export const server = { readOnly: false };
+/** A szerver állapota; a readOnly az Options menüből kapcsolható, és a szerver maga is betartatja. A demo: a demo/ mappa bemutatója. */
+export const server = { readOnly: false, demo: false };
 
 /** Ekkora fájlt töltünk le egyben a lejátszáshoz. */
 const MEDIA_LIMIT = 2 ** 31;

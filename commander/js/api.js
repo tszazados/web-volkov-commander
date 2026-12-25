@@ -1,6 +1,6 @@
 // @ts-check
 import * as local_ from "./local.js";
-import { helperRequest } from "./helper.js";
+import { HELPER_URL, helperRequest } from "./helper.js";
 import { checkPasswordNeeded, passwordHeaders, withPasswords } from "./passwords.js";
 import { driveRoot, isHelper, isLocal, ownerOf, resolvePath } from "./paths.js";
 /**
@@ -20,6 +20,9 @@ import { driveRoot, isHelper, isLocal, ownerOf, resolvePath } from "./paths.js";
 
 /** A szerver állapota; a readOnly az Options menüből kapcsolható, és a szerver maga is betartatja. */
 export const server = { readOnly: false };
+
+/** Ekkora fájlt töltünk le egyben a lejátszáshoz. */
+const MEDIA_LIMIT = 2 ** 31;
 
 /** @param {Params} params */
 const encode = (params) => new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)]));
@@ -108,6 +111,34 @@ export async function readPart(path, offset, length) {
 export async function loadImage(path, signal) {
   if (isLocal(path)) return local_.image(path);
   return (await remoteRequest(path, { action: "image", path }, signal)).blob();
+}
+
+/** Egy dokumentum (docx, xlsx, odt…) szövege UTF-8-ban. @param {string} path @param {AbortSignal} signal */
+export async function loadText(path, signal) {
+  return new Uint8Array(await (await remoteRequest(path, { action: "text", path }, signal)).arrayBuffer());
+}
+
+/**
+ * Egy videó vagy hangfájl címe a böngésző lejátszójának, amely darabokban kéri. Ahol ez nem megy (tömörített fájlban,
+ * régi segédprogramnál, titkosítatlan oldalon), ott előbb az egészet letöltjük. A blob: címet a végén vissza kell vonni.
+ * @param {string} path @param {string} type @param {AbortSignal} signal
+ */
+export async function mediaAddress(path, type, signal) {
+  if (isLocal(path)) return URL.createObjectURL(await local_.wholeFile(path));
+  let url = "";
+  try {
+    ({ url } = await remoteCall(path, { action: "media", path }, signal));
+  } catch (error) {
+    if (/** @type {Error} */ (error).message !== "Unknown action") throw error;
+  }
+  if (url && isHelper(path)) return HELPER_URL + url;
+  if (url && isSecureContext) return url;
+  const response = await remoteRequest(path, { action: "download", path }, signal);
+  if (Number(response.headers.get("Content-Length")) > MEDIA_LIMIT) {
+    void response.body?.cancel();
+    throw new Error("The file is too large to play from here; copy it out first");
+  }
+  return URL.createObjectURL(new Blob([await response.blob()], { type }));
 }
 
 /** Az egész fájl bájtjai, méretkorlát nélkül. @param {string} path @param {AbortSignal} signal */

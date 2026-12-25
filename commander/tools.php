@@ -9,6 +9,14 @@ declare(strict_types=1);
 const EDIT_LIMIT = 10 << 20;
 const IMAGE_LIMIT = 64 << 20;
 const FOUND_LIMIT = 5000;
+/** Amelyik fájloknak a szövegét a helper/ programja kiolvassa (document.go). */
+const TEXT_DOCUMENT = '/\.(docx|docm|dotx|xlsx|xlsm|xltx|pptx|pptm|ppsx|odt|ott|ods|odp)$/i';
+/** Amit a böngésző lejátszójának adunk; a típus a névből jön, hogy a fájl ne lehessen például weboldal. */
+const MEDIA_TYPES = [
+    'mp4' => 'video/mp4', 'm4v' => 'video/mp4', 'mov' => 'video/mp4', 'webm' => 'video/webm', 'mkv' => 'video/webm', 'ogv' => 'video/ogg', '3gp' => 'video/3gpp',
+    'mp3' => 'audio/mpeg', 'm4a' => 'audio/mp4', 'aac' => 'audio/aac', 'ogg' => 'audio/ogg', 'oga' => 'audio/ogg', 'opus' => 'audio/ogg', 'flac' => 'audio/flac', 'wav' => 'audio/wav',
+];
+const MEDIA_PIECE = 4 << 20;
 const CONFIG_DIR = '/var/lib/commander';
 /** Ha ez a fájl megvan, a szerver csak olvasható. */
 const READ_ONLY_FILE = CONFIG_DIR . '/readonly';
@@ -225,6 +233,13 @@ function fileContains(string $path, FindOptions $options, float &$last): ?bool
     if (!is_file($path) || !is_readable($path) || !($file = @fopen($path, 'r'))) {
         return null;
     }
+    // A dokumentumokban a szövegüket nézzük; amelyik nem olvasható, annak a bájtjait.
+    if (preg_match(TEXT_DOCUMENT, $path) && ($text = documentText($path)) !== null) {
+        fclose($file);
+        $file = fopen('php://temp', 'w+');
+        fwrite($file, $text);
+        rewind($file);
+    }
     $tail = '';
     while (!feof($file)) {
         $data = $tail . fread($file, 1 << 20);
@@ -272,6 +287,60 @@ function sendImage(string $path): void
     header("Content-Type: $type");
     header("Content-Length: $size");
     fpassthru($file);
+}
+
+/** F3 egy videón vagy hangfájlon: a címe. @return array{url: string} */
+function mediaAddress(string $path): array
+{
+    fclose(openFile($path));
+    if (!isset(MEDIA_TYPES[strtolower(pathinfo($path, PATHINFO_EXTENSION))])) {
+        throw new ApiError('Not a video or audio file');
+    }
+
+    return ['url' => 'api.php?' . http_build_query(['action' => 'media', 'path' => $path])];
+}
+
+/** A fájl egy darabja a böngésző lejátszójának. Kis darabok, hogy a megállított film ne foglaljon egy PHP-folyamatot. */
+function sendMedia(string $path): void
+{
+    $type = MEDIA_TYPES[strtolower(pathinfo($path, PATHINFO_EXTENSION))] ?? null;
+    if ($type === null) {
+        throw new ApiError('Not a video or audio file');
+    }
+    $file = openFile($path);
+    $size = fstat($file)['size'];
+    $from = 0;
+    $to = $size - 1;
+    header("Content-Type: $type");
+    header('X-Content-Type-Options: nosniff');
+    header('Accept-Ranges: bytes');
+    if (preg_match('/^bytes=(\d{0,18})-(\d{0,18})$/', $_SERVER['HTTP_RANGE'] ?? '', $m) && $m[1] . $m[2] !== '') {
+        if ($m[1] === '') { // az utolsó ennyi bájt
+            $from = max(0, $size - (int) $m[2]);
+        } else {
+            $from = (int) $m[1];
+            $to = $m[2] === '' ? $to : min($to, (int) $m[2]);
+        }
+        $to = min($to, $from + MEDIA_PIECE - 1);
+        if ($from > $to) {
+            http_response_code(416);
+            header("Content-Range: bytes */$size");
+            return;
+        }
+        http_response_code(206);
+        header("Content-Range: bytes $from-$to/$size");
+    }
+    header('Content-Length: ' . ($to - $from + 1));
+    set_time_limit(0);
+    fseek($file, $from);
+    for ($left = $to - $from + 1; $left > 0 && !connection_aborted(); $left -= strlen($data)) {
+        $data = (string) fread($file, min($left, 1 << 18));
+        if ($data === '') {
+            return;
+        }
+        echo $data;
+        flush();
+    }
 }
 
 /** A szerkesztőnek: az egész fájl, a méretével, idejével és azzal, hogy írható-e. */

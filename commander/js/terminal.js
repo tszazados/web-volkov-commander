@@ -74,7 +74,7 @@ export class Terminal {
       const { chars, attrs } = this.#lines[first + y];
       for (let start = 0, x = 1; x <= chars.length; x++) {
         if (x < chars.length && attrs[x] === attrs[start]) continue;
-        screen.attr(attrs[start]);
+        screen.attr(attrs[start], true);
         screen.printAt(start, y, chars.slice(start, x).join(""));
         start = x;
       }

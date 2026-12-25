@@ -191,8 +191,12 @@ func dispatch(q request) (any, error) {
 		return nil, readPart(q)
 	case "find":
 		return findAction(q)
+	case "text":
+		return nil, textAction(q)
 	case "image":
 		return nil, sendImage(q)
+	case "media":
+		return mediaAction(q)
 	case "load":
 		return nil, loadFile(q)
 	case "save":

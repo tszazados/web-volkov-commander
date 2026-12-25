@@ -40,8 +40,8 @@ function archiveRequest(string $action): ?array
     $touched = match ($action) {
         'list', 'info', 'attributes' => insideArchive($path, true),
         'findfiles' => insideArchive($path, true) || preg_match('/"(archives|bulk)":true/', param('options')),
-        'read', 'find', 'image', 'load', 'save', 'stat', 'download', 'mkdirs', 'remove' => insideArchive($path),
-        'bulk', 'pack', 'unstage', 'duplicates', 'tree', 'digests' => true,
+        'read', 'find', 'image', 'media', 'load', 'save', 'stat', 'download', 'mkdirs', 'remove' => insideArchive($path),
+        'bulk', 'pack', 'unstage', 'duplicates', 'tree', 'digests', 'text' => true,
         default => false,
     };
     if ($action === 'mkdir') {
@@ -84,6 +84,27 @@ function archiveProgram(): string
     }
 
     return $program;
+}
+
+/** Egy dokumentum szövege a kereséshez; null, ha nem olvasható, vagy nincs meg a program. */
+function documentText(string $path): ?string
+{
+    try {
+        $process = proc_open([archiveProgram(), '-api'], [['pipe', 'r'], ['pipe', 'w'], ['file', '/dev/null', 'w']], $pipes, '/');
+    } catch (ApiError) {
+        return null;
+    }
+    if (!$process) {
+        return null;
+    }
+    @fwrite($pipes[0], json_encode(['params' => ['action' => 'text', 'path' => $path], 'passwords' => ''], JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
+    fclose($pipes[0]);
+    $start = json_decode((string) fgets($pipes[1]), true);
+    $text = (string) stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+    proc_close($process);
+
+    return ($start['status'] ?? 0) === 200 ? $text : null;
 }
 
 /** A kérés a segédprogramnak, a válasza a böngészőnek. @param array<string, string> $parameters */

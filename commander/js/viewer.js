@@ -43,6 +43,13 @@ class FileBytes {
     }
   }
 
+  /** A szöveg (UTF-8 vagy a fájl kódolása) következő helye és hossza, vagy null. @param {string} text @param {number} offset @param {boolean} utf8 */
+  async find(text, offset, utf8) {
+    const needle = String.fromCharCode(...(utf8 ? new TextEncoder().encode(text) : toWindows1250(text)));
+    const found = (await call({ action: "find", path: this.path, offset, text: btoa(needle) })).offset;
+    return found < 0 ? null : { from: found, to: found + needle.length };
+  }
+
   /** @param {number} offset @returns {number} a bájt, vagy -1 */
   at(offset) {
     return this.#blocks.get(Math.floor(offset / BLOCK))?.[offset % BLOCK] ?? -1;
@@ -51,6 +58,37 @@ class FileBytes {
   /** @param {number} from @param {number} to */
   slice(from, to) {
     return Uint8Array.from({ length: to - from }, (_, i) => Math.max(0, this.at(from + i)));
+  }
+}
+
+/** Egy dokumentum kiolvasott szövege, egészben a memóriában. */
+class TextBytes extends FileBytes {
+  #bytes;
+
+  /** @param {string} path @param {Uint8Array} bytes */
+  constructor(path, bytes) {
+    super(path);
+    this.#bytes = bytes;
+    this.size = bytes.length;
+  }
+
+  async load() {}
+
+  /** @param {number} offset */
+  at(offset) {
+    return this.#bytes[offset] ?? -1;
+  }
+
+  /** Itt az ékezetes betűk kis- és nagybetűje is egyforma. @param {string} text @param {number} offset */
+  async find(text, offset) {
+    const length = (/** @type {string} */ part) => new TextEncoder().encode(part).length;
+    const rest = new TextDecoder().decode(this.#bytes.subarray(offset));
+    const lower = rest.toLowerCase();
+    const at = lower.length === rest.length ? lower.indexOf(text.toLowerCase()) : rest.indexOf(text);
+    if (at < 0) return null;
+    // Ha az offset egy betű közepére esik, a dekódolt eleje hosszabb lenne: a végétől számolunk.
+    const from = this.size - length(rest.slice(at));
+    return { from, to: from + length(rest.slice(at, at + text.length)) };
   }
 }
 
@@ -71,10 +109,14 @@ export class Viewer {
   #found = { from: -1, to: -1 };
   #queue = Promise.resolve();
 
-  /** @param {string} path @param {() => void} onChange @param {(error: Error) => void} onError */
-  constructor(path, onChange, onError) {
+  /**
+   * @param {string} path @param {() => void} onChange @param {(error: Error) => void} onError
+   * @param {Uint8Array} [text] egy dokumentum szövege; ekkor ezt mutatja a fájl bájtjai helyett
+   */
+  constructor(path, onChange, onError, text) {
     this.path = path;
-    this.#file = new FileBytes(path);
+    this.document = text !== undefined;
+    this.#file = text ? new TextBytes(path, text) : new FileBytes(path);
     this.#onChange = onChange;
     this.#onError = onError;
   }
@@ -143,13 +185,11 @@ export class Viewer {
 
   /** A találat sora kerül felülre. @param {string} text @param {boolean} next az előző találat után folytassa @returns {Promise<boolean>} */
   async search(text, next) {
-    const bytes = new TextEncoder().encode(text);
-    const needle = btoa(String.fromCharCode(...(this.#utf8 ? bytes : toWindows1250(text))));
-    const offset = next && this.continued ? this.#found.from + 1 : this.#top;
-    const found = (await call({ action: "find", path: this.path, offset, text: needle })).offset;
-    if (found < 0) return false;
+    const place = await this.#file.find(text, next && this.continued ? this.#found.from + 1 : this.#top, this.#utf8);
+    if (!place) return false;
+    const { from: found } = place;
     await this.#run(async () => {
-      this.#found = { from: found, to: found + atob(needle).length };
+      this.#found = place;
       this.#top = await this.#align(found);
       const row = await this.#rowAt(this.#top);
       const column = row.offsets.findIndex((at) => at >= found);

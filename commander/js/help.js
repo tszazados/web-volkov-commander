@@ -15,6 +15,7 @@ const TITLE = 0x3e;
 const TEXT = `
 **tszazados' web commander**: a web based Volkov Commander. It works on the
 files of the server; everything runs with the rights of the web server's user.
+Author: tszazados (Opus 5.6)
 
 Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   https://github.com/tszazados/web-volkov-commander    (**G** opens it)
@@ -23,14 +24,24 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Tab            Other panel                 Insert        Select / unselect
   Enter          Enter a directory           Gray + - *    Select, unselect, invert group
   Ctrl+PgUp      Parent directory            Gray /        Restore the selection
-  Alt+letter     Speed search in the panel   Ctrl+R        Re-read the panel
+  Alt+letter     Quick search in the panel   Ctrl+R        Re-read the panel
   Ctrl+F1, F2    Left / right panel on/off   Ctrl+O        Both panels on/off
   Ctrl+P         Other panel on/off          Ctrl+U        Swap panels
   Ctrl+L         Info panel                  Ctrl+Q        Quick view
   Ctrl+F         Filter (file mask)          Ctrl+B        All files below
   Alt+F1, F2     Drive (mounted filesystems) Alt+F9        Screen size
   Alt+F10        Directory tree              Alt+F6        Directory sizes
+  Shift+F11      Twice as many characters on the screen, and back
   Space          Size of the directory under the cursor (when nothing is typed)
+
+**Quick search** (Alt+letter, then go on typing)
+  Up, Down steps between the files found, Enter opens one. In its window:
+    Ctrl+A  anywhere: the text can be anywhere in the name, not only at its
+            beginning; names that begin with it still come first
+    Ctrl+S  filter panel: only the matching files are listed
+  A click on them does the same, and both are remembered. Esc closes the search
+  and shows every file again. Any other key works on the filtered list: Gray +
+  selects, F5 copies from it. Then Esc brings the other files back.
 
 **Mouse**
   Click          Move the cursor there       Double click  Open, as Enter does
@@ -64,6 +75,7 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
 
 **Find file** (Alt+F7)
   "More options": size, date, what to leave out, how deep, regular expression.
+  "Containing" looks into the text of docx, xlsx, pptx, odt, ods, odp files too.
   "to Panel" puts the files found into the panel, where they can be selected,
   viewed, copied, deleted and renamed together. There Ctrl+PgUp goes to the
   directory of the file, Enter on .. back to where the search started.
@@ -153,6 +165,10 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   password is saved only if you ask for it (on Windows encrypted for your
   user). Plain FTP sends it unencrypted; choose FTPS or SFTP if you can.
 
+**Colors** (F9, Options)
+  Blue is the original. The list shows each one at once: Enter keeps it, Esc
+  goes back to the previous one. The output of the commands stays as it is.
+
 **Other**
   F1 Help   F2 User menu   F9 Menu   F10 Quit   F11 Full screen
     Alt+F5 Memory   Alt+F7 Find file
@@ -161,16 +177,22 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Options / read-only serveR: nothing can be changed on the server, and no
   command runs there. It is for everyone who uses this Commander. Ctrl+Q on a directory counts its
   files and size, on an image it shows the picture,
-  on a PDF the first page.
+  on a PDF the first page, on a document (docx, xlsx...) its text.
 
 **Viewer (F3)**
   F2  Wrap / unwrap      F4, Enter  Hex / text      F7  Search
   Shift+F7  Next         Ctrl+Left, Right  40 columns     Esc, F10  Quit
   An image is shown as a picture: arrows, PgUp, PgDn  Previous / next image,
-  F4  As text. Options / View images and PDFs turns both off.
+  F4  As text. Options / View images, videos... turns all of these off.
   A PDF is shown in pages: PgUp, PgDn, arrows  Move, Left, Right  Page,
   Home, End  First / last page, F5  Go to page, F2  Whole page / full width,
   + -  Zoom, F7, Shift+F7  Search, F4  As text.
+  Of a docx, xlsx, pptx, odt, ods or odp file the text is shown, the tables in
+  columns; F4  The file itself. In local folders (L:) this doesn't work.
+  Videos and music (mp4, webm, mp3, ogg, flac, wav...) are played: Space  Pause,
+  Left, Right  5 seconds, Up, Down  Volume, M  Mute, Home  Beginning, PgUp, PgDn
+  Previous / next one; click on the line at the bottom to jump. Avi, wmv and the
+  like can't be played by the browser, some mkv and mov files neither.
 
 **Editor (F4)**
   F2, Ctrl+S  Save       Shift+F2  Save as          Shift+F10  Save and quit

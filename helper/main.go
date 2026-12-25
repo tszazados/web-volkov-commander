@@ -131,7 +131,7 @@ func main() {
 		os.Exit(1)
 	}
 	say(fmt.Sprintf("%s helper %s (%s/%s), listening on http://%s", programName, version, runtime.GOOS, runtime.GOARCH, address))
-	say("Free software under the GNU AGPL 3.0 license; the source code is at " + sourceURL)
+	say("Author: tszazados (Opus 5.6). Free software under the GNU AGPL 3.0 license; the source code is at " + sourceURL)
 	if len(state.Pairings) > 0 {
 		say(fmt.Sprintf("%d paired browser(s). To forget them, start the program with -unpair.", len(state.Pairings)))
 	}
@@ -244,6 +244,10 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	header.Set("Cache-Control", "no-store")
+	if strings.HasPrefix(r.URL.Path, mediaPrefix) {
+		handleMedia(w, r)
+		return
+	}
 
 	switch r.URL.Path {
 	case "/hello":

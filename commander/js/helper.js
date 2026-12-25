@@ -145,7 +145,8 @@ const versionParts = (version) => /^v(\d+)\.(\d+)\.(\d+)$/.exec(version.trim())?
 
 /** Az ezen a szerveren letölthető segédprogram változata, ha újabb a futónál; különben null. */
 export async function newerHelper() {
-  const running = versionParts((knowsHelper() && (await probeHelper()))?.version ?? "");
+  const found = knowsHelper() && (await probeHelper());
+  const running = versionParts((found && found.version) || "");
   if (!running) return null;
   const response = await fetch("helper/version.txt", { cache: "no-store" }).catch(() => null);
   const version = response?.ok ? (await response.text()).trim() : "";

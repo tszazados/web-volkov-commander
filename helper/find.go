@@ -116,13 +116,26 @@ func (o *findOptions) contains(fs filesystem, path string, stopped func() error)
 	if !info.Mode().IsRegular() {
 		return false, fail("Not a regular file")
 	}
+	if textDocument.MatchString(path) { // a dokumentum szövegében; ha nem olvasható, akkor a bájtjaiban
+		text, err := documentText(fs, path, stopped)
+		if err == nil {
+			return o.containsIn(bytes.NewReader(text), stopped)
+		}
+		if stopped() != nil || errors.As(err, new(passwordError)) || errors.Is(err, errEncrypted) {
+			return false, err
+		}
+	}
 	file, err := fs.OpenFile(path, os.O_RDONLY, 0)
 	if err != nil {
 		return false, err
 	}
 	defer file.Close()
+	return o.containsIn(file, stopped)
+}
+
+func (o *findOptions) containsIn(source io.ReaderAt, stopped func() error) (bool, error) {
 	if o.content == nil {
-		place, err := searchFile(file, 0, o.text, stopped)
+		place, err := searchFile(source, 0, o.text, stopped)
 		return place >= 0, err
 	}
 	// Egész sorokat nézünk; a végtelen hosszú sort (bináris fájl) kis átfedéssel daraboljuk.
@@ -131,7 +144,7 @@ func (o *findOptions) contains(fs filesystem, path string, stopped func() error)
 		if err := stopped(); err != nil {
 			return false, err
 		}
-		count, err := file.ReadAt(buffer, offset)
+		count, err := source.ReadAt(buffer, offset)
 		if err != nil && err != io.EOF {
 			return false, err
 		}

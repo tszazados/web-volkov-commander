@@ -23,6 +23,8 @@ declare(strict_types=1);
  *   action=digests path data   ellenőrző összegek; a data a mappához mért nevek (archive.php)
  *   action=duplicates path mask options   azonos tartalmú fájlok (archive.php)
  *   action=image path                   egy kép, a valódi típusával
+ *   action=text path                    egy dokumentum (docx, xlsx, odt…) szövege (archive.php)
+ *   action=media path                   POST: egy videó vagy hang címe; GET: a fájl egy darabja a lejátszónak
  *   action=load path                    egy egész fájl a szerkesztőnek
  *   action=save path time size force    mentés; a tartalom a kérés törzse
  *   action=attributes path data set clear time   jogok és idő
@@ -288,7 +290,9 @@ function stopCommand(int $group, bool $force): array
 function checkOrigin(): void
 {
     $host = preg_replace('/:\d+$/', '', strtolower($_SERVER['HTTP_HOST'] ?? ''));
-    if (!in_array($host, ALLOWED_HOSTS, true) || ($_SERVER['HTTP_X_COMMANDER'] ?? '') !== '1') {
+    // A lejátszó maga kéri a fájlt, és nem tud fejlécet küldeni; hogy a mi oldalunkról, azt a böngésző igazolja.
+    $player = $_SERVER['REQUEST_METHOD'] === 'GET' && ($_GET['action'] ?? '') === 'media' && ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '') === 'same-origin';
+    if (!in_array($host, ALLOWED_HOSTS, true) || (($_SERVER['HTTP_X_COMMANDER'] ?? '') !== '1' && !$player)) {
         http_response_code(403);
         exit('{"error":"Forbidden"}');
     }
@@ -343,6 +347,7 @@ try {
         'sizes' => directorySizes(listParam()),
         'findfiles' => findFiles(param('path'), new FindOptions(param('mask'), (string) base64_decode(param('text')), param('options'))),
         'image' => sendImage(param('path')),
+        'media' => $_SERVER['REQUEST_METHOD'] === 'GET' ? sendMedia(param('path')) : mediaAddress(param('path')),
         'load' => loadFile(param('path')),
         'save' => saveFile(param('path'), (string) file_get_contents('php://input'), param('time'), param('size'), param('force') === '1'),
         'attributes' => setAttributes(param('path'), listParam(), (int) param('set'), (int) param('clear'), param('time')),

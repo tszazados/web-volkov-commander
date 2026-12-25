@@ -5,6 +5,7 @@ import { NAME, VERSION } from "./version.js";
 import { clamp, groupDigits, humanSize, printCentered, shorten } from "./text.js";
 /**
  * @typedef {{ mode: "all" | "exec" | "custom", mask: string }} Filter
+ * @typedef {{ text: string, anywhere: boolean }} Search a gyorskereső szövege; anywhere: a név belsejében is, nem csak az elején
  * @typedef {{ label: string, groups?: boolean, reload?: () => void }} Results
  * @typedef {{ files: number, dirs: number, bytes: number, denied: number, done: boolean }} Summary
  * @typedef {{ viewer: import("./viewer.js").Viewer | null, error: string, summary: Summary | null, image: { width: number, height: number, pages?: number } | null }} Quick
@@ -22,6 +23,13 @@ const CURSOR_SELECTED = 0x3e;
 const TITLE = 0x1e;
 const OTHER_GROUP = 0x17; // minden második csoport
 
+/** Hol van a névben a keresett szöveg; -1, ha sehol, vagy nem ott, ahol kellene. @param {Item} item @param {Search} search */
+function matchPlace(item, { text, anywhere }) {
+  if (item.fullName === "..") return -1;
+  const place = baseName(item.fullName).toLocaleLowerCase().indexOf(text.toLocaleLowerCase());
+  return anywhere || place === 0 ? place : -1;
+}
+
 export class Panel {
   path = "/";
   kind = /** @type {"files" | "info" | "view" | "tree"} */ ("files");
@@ -29,6 +37,8 @@ export class Panel {
   tree = null;
   /** @type {Filter} */
   filter = { mode: "all", mask: "*.*" };
+  /** A gyorskereső szűrése: amíg él, csak a neki megfelelő nevek látszanak. @type {Search | null} */
+  narrow = null;
   showHidden = true;
   brief = false;
   visible = true;
@@ -69,6 +79,7 @@ export class Panel {
    */
   show(path, items, select, results = null) {
     const same = path === this.path && Boolean(results) === Boolean(this.results);
+    if (!same || results?.label !== this.results?.label) this.narrow = null;
     this.results = results;
     if (same) {
       const marks = this.items.filter((item) => item.selected).map((item) => item.fullName);
@@ -82,17 +93,22 @@ export class Panel {
     this.path = path;
     this.#all = items;
     this.items = this.#filtered();
+    if (this.narrow && select !== undefined && !this.items.some(({ fullName }) => fullName === select)) {
+      this.narrow = null; // pl. az átnevezett vagy most létrehozott fájl ne tűnjön el
+      this.items = this.#filtered();
+    }
     this.#files = sum(this.items.filter((item) => !item.dir));
     this.#selected = { count: 0, bytes: 0 };
     this.#sortItems();
     this.#goTo(select, fallback);
   }
 
-  /** A szűrő és a rejtett fájlok beállítása szerint. A mappák mindig látszanak. */
+  /** A szűrő és a rejtett fájlok beállítása szerint; a mappák ezektől mindig látszanak. A gyorskereső szűrése a mappákra is hat. */
   #filtered() {
+    const narrow = this.narrow;
     const mask = this.filter.mode === "custom" ? maskToRegExp(this.filter.mask) : null;
     return this.#all.filter((item) => item.fullName === ".." || (
-      (this.showHidden || !isHidden(item)) &&
+      (this.showHidden || !isHidden(item)) && (!narrow || matchPlace(item, narrow) >= 0) &&
       (item.dir || (this.filter.mode === "exec" ? (item.mode & 0o111) !== 0 : !mask || mask.test(baseName(item.fullName))))));
   }
 
@@ -104,6 +120,36 @@ export class Panel {
     this.#sortItems();
     this.#selectionChanged();
     this.#goTo(name);
+  }
+
+  /** A gyorskereső szűrése be vagy ki; a kurzor a fájlján marad. @param {Search | null} narrow */
+  setNarrow(narrow) {
+    if (!narrow && !this.narrow) return;
+    this.narrow = narrow;
+    this.refilter();
+  }
+
+  /**
+   * Gyorskeresés: a kurzor az első névre áll, ami így kezdődik, vagy ha nincs ilyen, amelyikben benne van.
+   * @param {Search} search @param {boolean} filter a többi név el is tűnik-e @param {boolean} [force] akkor is szűr, ha nincs találat
+   * @returns {boolean} volt-e találat; ha nem, minden a régiben marad
+   */
+  find(search, filter, force = false) {
+    const before = this.narrow;
+    this.setNarrow(filter ? search : null);
+    const places = this.items.map((item) => matchPlace(item, search));
+    const first = places.indexOf(0);
+    const index = first >= 0 ? first : places.findIndex((place) => place > 0);
+    if (index >= 0) this.move(index - this.current);
+    else if (!force) this.setNarrow(before);
+    return index >= 0;
+  }
+
+  /** A következő (1) vagy az előző (-1) találat; ha nincs több, a kurzor marad. @param {Search} search @param {1 | -1} step */
+  findNext(search, step) {
+    let index = this.current + step;
+    while (this.items[index] && matchPlace(this.items[index], search) < 0) index += step;
+    if (this.items[index]) this.move(index - this.current);
   }
 
   /** Alt+F6 után: a mappák mérete a méretoszlopba kerül. @param {Map<string, number>} sizes */
@@ -311,7 +357,11 @@ export class Panel {
     else if (this.kind === "tree") this.tree?.draw(screen, x + 2, 1, width - 4, height - 2, { normal: NORMAL, cursor: CURSOR }, active);
     else this.#drawFiles(screen, x, width, height, active, miniStatus);
 
-    const filtered = this.kind === "files" && this.filter.mode !== "all" ? `${this.filter.mode === "exec" ? "*" : this.filter.mask}  ` : "";
+    const masks = this.kind !== "files" ? [] : [
+      ...(this.filter.mode !== "all" ? [this.filter.mode === "exec" ? "*" : this.filter.mask] : []),
+      ...(this.narrow ? [`${this.narrow.anywhere ? "*" : ""}${shorten(this.narrow.text, 12)}*`] : []),
+    ];
+    const filtered = masks.map((mask) => `${mask}  `).join("");
     const title = this.kind === "info" ? " Info " : this.kind === "view" ? " Quick view " : this.kind === "tree" ? " Tree "
       : ` ${filtered}${shorten(this.results?.label ?? shownPath(this.path), width - 4 - filtered.length)} `;
     screen.attr(active ? CURSOR : NORMAL);

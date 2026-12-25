@@ -29,7 +29,15 @@ it contains no code from it.
 - **Temporary panel** (Commands menu): collect files from several directories, drives and connections into one list,
   then copy, move, rename or pack them together.
 - **Saved searches and rename templates**: "saVed" in the Find File and Multi-rename windows.
+- **Quick search** (Alt+letter): jumps to the file while you type, looks anywhere in the names, and lists only the
+  matching files; both can be turned off in its window.
 - **Pictures and PDF files** in the viewer (F3) and the quick view (Ctrl+Q); PDF with search, zoom and passwords.
+- **Documents**: F3 and Ctrl+Q show the text of docx, xlsx, pptx, odt, ods and odp files, and Find file looks inside
+  them. No office program is needed: `helper/document.go` reads them.
+- **Videos and music** (F3): whatever the browser can play (mp4, webm, mp3, ogg, flac, wav...), from the server, your
+  computer or a network connection, without downloading the whole file first.
+- **Ten color schemes** (Options menu, Colors), the original blue among them, and Shift+F11 puts twice as many characters
+  on the screen.
 - **Find duplicates** (Commands menu): files with the same content, compared by size and SHA-256, on the server, on your
   computer, on network connections and in local folders. It can select all but the newest or oldest copy, and warns
   before every copy of a file would be deleted.
@@ -175,6 +183,8 @@ from the `pdfjs-dist` package: `legacy/build/pdf.min.mjs` as `pdf.js`, `legacy/b
 `worker.js`, with its `cmaps`, `standard_fonts` (as `fonts`) and `wasm` directories and their licenses.
 
 ## License
+
+Author: tszazados (Opus 5.6)
 
 Copyright (C) 2026 tszazados. Free software under the [GNU Affero General Public License 3.0](LICENSE): you may
 use, change and share it, but whoever gets a changed version, or uses one over the network, must be able to get

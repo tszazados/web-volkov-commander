@@ -18,6 +18,7 @@ import { clamp, printCentered, shorten } from "./text.js";
  * @property {string[]} [keys] ezekre a billentyűkre is bezárul, a kijelölt tétellel és a billentyűvel
  * @property {number} [centerX] erre az oszlopra igazítva, különben középen
  * @property {boolean} [error] piros ablak
+ * @property {(index: number) => void} [onMove] a lista kurzora másik tételre lépett
  */
 
 const BOX = { normal: 0x70, bright: 0x7e, cursor: 0x30, y: 5 };
@@ -58,6 +59,14 @@ export class Dialog {
     const buttons = list ?? this.#options.buttons ?? [];
     if (key === "Escape" || key === "F10") return this.#done(null);
     if (!buttons.length && !this.#options.input) return; // csak megszakítani lehet
+    const before = this.#button;
+    this.#press(key, buttons);
+    if (this.#button !== before) this.#options.onMove?.(this.#button);
+  }
+
+  /** @param {string} key @param {string[]} buttons */
+  #press(key, buttons) {
+    const { list } = this.#options;
     if (key === "Enter") return this.#done({ button: this.#button, value: this.#value });
     if (this.#options.keys?.includes(key)) return this.#done({ button: this.#button, value: this.#value, key });
     if (this.#options.input && buttons.length && ["Tab", "ArrowUp", "ArrowDown"].includes(key)) {
@@ -151,7 +160,10 @@ export class Dialog {
     }
     if (list.length) {
       listZone(screen, x + 4, row, longest + 2, Math.min(list.length, visible), {
-        top: this.#listTop, count: list.length, current: this.#button, set: (index) => { this.#button = index; },
+        top: this.#listTop, count: list.length, current: this.#button, set: (index) => {
+          this.#button = index;
+          this.#options.onMove?.(index);
+        },
       });
     }
     list.slice(this.#listTop, this.#listTop + visible).forEach((item, at) => {

@@ -73,6 +73,7 @@ export class Screen {
   #ink = /** @type {string | number} */ ("#ffffff"); #paper = /** @type {string | number} */ ("#000000");
   #inkId = 0; #paperId = 0;
   #bright = false; #inverse = false; #attr = 0;
+  #tones = /** @type {Record<number, import("./colors.js").Tones>} */ ({});
   #border = "#000000";
 
   #cursorOn = true; #cursorBlink = true; #cursorCell = -1;
@@ -127,11 +128,22 @@ export class Screen {
   ink(color) { this.#ink = color; this.#updateColors(); }
   /** @param {string | number} color CSS-szín vagy 0–7-es Spectrum-színkód */
   paper(color) { this.#paper = color; this.#updateColors(); }
-  /** Ink és paper egyben, DOS-os színbájttal: 0x1b = világos cián kéken. @param {number} value */
-  attr(value) {
-    this.#ink = VGA[value & 15];
-    this.#paper = VGA[(value >> 4) & 15];
+  /**
+   * Ink és paper egyben, DOS-os színbájttal: 0x1b = világos cián kéken, vagy ami a választott színek szerint ennek felel meg.
+   * @param {number} value @param {boolean} [plain] mindenképp az eredeti DOS-színek (a parancsok kimenete)
+   */
+  attr(value, plain = false) {
+    const [ink, paper] = [value & 15, (value >> 4) & 15];
+    const tones = plain ? undefined : this.#tones[paper];
+    this.#ink = tones?.inks[ink] ?? VGA[ink];
+    this.#paper = tones?.paper ?? VGA[paper];
     this.#updateColors();
+  }
+
+  /** Más színek; a következő rajzolástól érvényes. @param {Record<number, import("./colors.js").Tones>} tones a háttér DOS-os száma szerint */
+  setColors(tones) {
+    this.#tones = tones;
+    this.invalidate();
   }
   /** A számmal megadott színek világosabb változata. @param {boolean} on */
   bright(on) { this.#bright = on; this.#updateColors(); }

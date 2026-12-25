@@ -7,13 +7,15 @@ import { Form } from "./form.js";
 import { Terminal } from "./terminal.js";
 import { CommandLine } from "./commandline.js";
 import { Viewer } from "./viewer.js";
+import { MediaView, isMedia } from "./media.js";
 import { Editor } from "./editor.js";
 import { Help } from "./help.js";
+import { SCHEMES } from "./colors.js";
 import { DirTree, TreeDialog } from "./tree.js";
 import { FindWindow } from "./finder.js";
 import { Saver, drawClock } from "./saver.js";
 import { copyOrMove, deleteItems, makeDirectory, packFiles, renameSteps, syncFiles, transferInto } from "./operations.js";
-import { call, loadFile, loadImage, saveFile, server, stream } from "./api.js";
+import { call, loadFile, loadImage, loadText, saveFile, server, stream } from "./api.js";
 import { canShareFiles, copiedAs, copiedFiles, copiedId, forgetCopied, onThisComputer, pastedFiles, pathList, rememberFiles, shareFiles, shareFolder } from "./clipboard.js";
 import { groupDigits, humanSize, shorten } from "./text.js";
 import { ARCHIVE, HIDDEN, READONLY, SYSTEM, TEMP, archiveOf, baseName, canCreateArchive, dirName, folderOf, isWindows, nativePath, quote, isArchive, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, listDirectory, maybeInArchive, loadDrives, loadInfo, makeItem, maskToRegExp, networkName, opensOnEnter, prefixOf, resolvePath } from "./files.js";
@@ -39,8 +41,11 @@ const STORAGE_KEY = "commander";
 const HELPER_SKIP_KEY = "commander-helper-skip"; // az elhalasztott frissítés
 const SHOW_OUTPUT_MS = 150;
 const QUICK_VIEW_MS = 80;
+const DOCUMENT_WAIT_MS = 300;
 const TREE_FOLLOW_MS = 150;
 const PDF = /\.pdf$/i;
+/** Ezeknek a szövegét a segédprogram olvassa ki (helper/document.go). */
+const DOCUMENT = /\.(docx|docm|dotx|xlsx|xlsm|xltx|pptx|pptm|ppsx|odt|ott|ods|odp)$/i;
 const IMAGE = /\.(png|jpe?g|gif|webp|bmp|ico|svg|avif)$/i;
 /** @type {[number, number | "auto"][]} */
 const MODES = [[160, "auto"], [80, 25], [160, 25]];
@@ -64,6 +69,7 @@ const KEY_LABELS = {
   modal: ["Help", "", "", "", "", "", "", "", "", "Quit"],
   image: ["", "", "Quit", "Text", "", "", "", "", "", "Quit"],
   pdf: ["Help", "Width", "Quit", "Text", "Page", "", "Search", "", "", "Quit"],
+  media: ["Help", "Pause", "Quit", "Text", "", "", "", "", "", "Quit"],
 };
 
 const MENU_TEMPLATE = `' User menu. A line "key: Label" starts an entry, the indented lines under it
@@ -105,8 +111,9 @@ const panels = [new Panel(), new Panel()];
 const keys = new KeyMap();
 const state = loadState();
 const screen = new Screen(canvas, {
-  cols: MODES[state.mode][0], rows: MODES[state.mode][1], fontFamily: `${FONT}, monospace`, fontWeight: 100,
+  cols: modeSize()[0], rows: modeSize()[1], fontFamily: `${FONT}, monospace`, fontWeight: 100,
 });
+screen.setColors(colorsOf(state.colors));
 const menu = new Menu(buildMenu);
 const terminal = new Terminal();
 const commandLine = new CommandLine();
@@ -136,6 +143,8 @@ let quick = { viewer: null, error: "", summary: null, image: null, file: "", tim
 let shownImage = null;
 /** F3 egy PDF-en: az egész képernyőn; közben ez az overlay. A modul csak akkor töltődik be, ha kell. @type {import("./pdf.js").PdfView | null} */
 let shownPdf = null;
+/** F3 egy videón vagy hangfájlon: a lejátszó; közben ez az overlay. @type {MediaView | null} */
+let shownMedia = null;
 /** Alt+betű: gyorskeresés a panelen. */
 let speed = /** @type {{ text: string } | null} */ (null);
 /** F10 után: a képernyő a parancsok kimenetét mutatja, és egy billentyűre újraindul. */
@@ -2078,21 +2087,30 @@ function rereadNow(panel) {
   else reread(panel);
 }
 
-/** A gyorskereső: az első név, ami így kezdődik. @param {string} text @returns {boolean} */
-function speedSearch(text) {
-  const panel = activePanel();
-  const needle = text.toLocaleLowerCase();
-  const index = panel.items.findIndex((item) => baseName(item.fullName).toLocaleLowerCase().startsWith(needle));
-  if (index < 0) return false;
-  panel.move(index - panel.current);
+/** A gyorskereső. @param {string} text @param {boolean} [force] a szűrés akkor is változzon, ha nincs találat @returns {boolean} van-e találat */
+function speedSearch(text, force) {
+  if (text) return activePanel().find({ text, anywhere: state.searchAnywhere }, state.searchFilters, force);
+  activePanel().setNarrow(null);
   return true;
+}
+
+/** A gyorskereső ablakának kapcsolói. @param {"searchAnywhere" | "searchFilters"} key */
+function toggleSearch(key) {
+  toggleSetting(key)();
+  if (speed) speedSearch(speed.text, true);
 }
 
 // ------------------------------------------------------------------ Nézőke
 
-/** @param {string} path */
-function createViewer(path) {
-  return new Viewer(path, () => screen.invalidate(), (error) => void showError("Can't read the file", path, error.message));
+/** @param {string} path @param {Uint8Array} [text] */
+function createViewer(path, text) {
+  return new Viewer(path, () => screen.invalidate(), (error) => void showError("Can't read the file", path, error.message), text);
+}
+
+/** F4: a szöveg helyett hexában; egy dokumentumon a fájl maga. */
+function viewRaw() {
+  if (viewer?.document) void openText(viewer.path);
+  else viewer?.toggleHex();
 }
 
 /** Egy kép letöltése és kibontása. @param {string} path @param {AbortSignal} signal */
@@ -2143,15 +2161,24 @@ function imageKey(key) {
     void openText(path);
   } else {
     const step = ["ArrowRight", "ArrowDown", "PageDown", " "].includes(key) ? 1 : ["ArrowLeft", "ArrowUp", "PageUp", "Backspace"].includes(key) ? -1 : 0;
-    const panel = activePanel();
-    // Csak a panelről nyitott képnél lapozhatunk, a keresésből nyitottnál nem.
-    if (!step || !panel.currentItem || joinPath(panel.path, panel.currentItem.fullName) !== path) return;
-    for (let i = panel.current + step; panel.items[i]; i += step) {
-      if (panel.items[i].dir || !IMAGE.test(panel.items[i].fullName)) continue;
-      panel.current = i;
-      return showImage(joinPath(panel.path, panel.items[i].fullName));
-    }
+    const next = step ? neighbour(path, step, (name) => IMAGE.test(name)) : "";
+    if (next) showImage(next);
   }
+}
+
+/**
+ * A panelen a következő vagy az előző ugyanilyen fájl; a kurzor is odamegy. Csak ha a nézett fájlt a panelről nyitottuk meg.
+ * @param {string} path @param {number} step @param {(name: string) => boolean} same
+ */
+function neighbour(path, step, same) {
+  const panel = activePanel();
+  if (!panel.currentItem || joinPath(panel.path, panel.currentItem.fullName) !== path) return "";
+  for (let i = panel.current + step; panel.items[i]; i += step) {
+    if (panel.items[i].dir || !same(panel.items[i].fullName)) continue;
+    panel.current = i;
+    return joinPath(panel.path, panel.items[i].fullName);
+  }
+  return "";
 }
 
 function drawImageView() {
@@ -2172,6 +2199,75 @@ function drawModal(window) {
   if (!window) return;
   screen.zone(0, 0, screen.cols, screen.rows, () => "");
   window.draw(screen);
+}
+
+// ------------------------------------------------------------------ Videó és hang
+
+/** @type {Overlay} */
+const mediaOverlay = { hasCursor: false, draw: () => {}, key: (key) => mediaKey(key) };
+
+/** @param {string} path */
+function showMedia(path) {
+  shownMedia?.close();
+  overlay = mediaOverlay;
+  shownMedia = new MediaView(path, () => screen.invalidate(), (message) => {
+    closeMedia();
+    void offerAsItIs(path, message);
+  }, () => saver.activity());
+  screen.invalidate();
+}
+
+function closeMedia() {
+  shownMedia?.close();
+  shownMedia = null;
+  overlay = null;
+}
+
+/** @param {string} key */
+function mediaKey(key) {
+  const shown = shownMedia;
+  if (!shown) return;
+  const step = key === "PageDown" ? 1 : key === "PageUp" ? -1 : 0;
+  if (["Escape", "F3", "F10", "Enter"].includes(key)) closeMedia();
+  else if (key === "F4") {
+    closeMedia();
+    void openText(shown.path);
+  } else if (key === "F1") void showHelp();
+  else if (step) {
+    const next = neighbour(shown.path, step, isMedia);
+    if (next) showMedia(next);
+  } else shown.key(key);
+}
+
+/** Amit a nézőke nem tud szépen megmutatni: a saját programjával, vagy a fájl bájtjai. @param {string} path @param {string} message */
+async function offerAsItIs(path, message) {
+  const own = isHelper(path) && !isNetwork(path) && !archiveOf(path);
+  const buttons = [...(own ? [" Open with its program "] : []), " View as text ", " Cancel "];
+  const answer = await ask({ title: " View ", text: [message, shorten(path, 70)], buttons });
+  const choice = buttons[answer?.button ?? buttons.length - 1];
+  if (choice === " View as text ") await openText(path);
+  else if (choice !== " Cancel ") await openWithProgram(path);
+}
+
+// ------------------------------------------------------------------ Dokumentumok
+
+/** Docx, xlsx, odt és társaik: a szövegük a szokásos nézőkében. @param {string} path */
+async function showDocument(path) {
+  const controller = new AbortController();
+  const waiting = setTimeout(() => {
+    ui.progress(new Dialog({ title: " View ", text: ["Reading the document", shorten(path, 60)] }, () => controller.abort()));
+  }, DOCUMENT_WAIT_MS);
+  let text, problem = "";
+  try {
+    text = await loadText(path, controller.signal);
+  } catch (error) {
+    problem = messageOf(error) === "Unknown action" ? "The helper program is too old to read documents" : messageOf(error);
+  }
+  clearTimeout(waiting);
+  ui.progress(null);
+  if (controller.signal.aborted || overlay || dialog || viewer || editor) return; // közben már mást csinálunk
+  if (text) await openText(path, text);
+  else await offerAsItIs(path, problem);
 }
 
 // ------------------------------------------------------------------ PDF
@@ -2278,12 +2374,14 @@ async function view() {
 async function openViewer(path) {
   if (state.viewImages && PDF.test(path) && !viewer) return showPdf(path);
   if (state.viewImages && IMAGE.test(path) && !viewer) return showImage(path);
+  if (state.viewImages && isMedia(path) && !viewer) return showMedia(path);
+  if (state.viewImages && DOCUMENT.test(path) && !isLocal(path) && !viewer) return showDocument(path); // a böngésző mappáiból nincs, aki kiolvassa
   await openText(path);
 }
 
-/** @param {string} path */
-async function openText(path) {
-  const next = createViewer(path);
+/** @param {string} path @param {Uint8Array} [text] egy dokumentum szövege */
+async function openText(path, text) {
+  const next = createViewer(path, text);
   try {
     await next.open();
     viewer = next;
@@ -2317,8 +2415,8 @@ const viewerActions = {
   "F3": () => { viewer = null; },
   "F10": () => { viewer = null; },
   "F2": () => viewer?.toggleWrap(),
-  "F4": () => viewer?.toggleHex(),
-  "Enter": () => viewer?.toggleHex(),
+  "F4": viewRaw,
+  "Enter": viewRaw,
   "F7": () => void search(false),
   "Shift+F7": () => void search(true),
   "F1": () => void showHelp(),
@@ -2345,7 +2443,7 @@ function updateQuickView() {
       else if (state.viewImages && IMAGE.test(item.fullName)) await quickImage(request, file, controller.signal);
       else if (state.viewImages && PDF.test(item.fullName)) await quickPdf(request, file, controller.signal);
       else {
-        const next = createViewer(file);
+        const next = createViewer(file, state.viewImages && DOCUMENT.test(item.fullName) && !isLocal(file) ? await loadText(file, controller.signal) : undefined);
         await next.open();
         request.viewer = next;
       }
@@ -2394,6 +2492,7 @@ async function quickPdf(request, path, signal) {
  * @param {number} panelHeight
  */
 function placePicture(panelHeight) {
+  shownMedia?.place(screen.cellBox(0, 1, screen.cols, screen.rows - 3), overlay === mediaOverlay && !dialog && !saver.active && !quitted);
   shownPdf?.place(screen.cellBox(0, 1, screen.cols, screen.rows - 2), overlay === pdfOverlay && !dialog && !saver.active && !quitted);
   if (shownImage) {
     if (!shownImage.url || dialog || saver.active || quitted) picture.hidden = true;
@@ -2422,9 +2521,38 @@ function fitPicture(image, box) {
   picture.hidden = false;
 }
 
+/** A képernyő mérete karakterben; sűrűn mindkét irányban gyök kettőször annyi, vagyis összesen kétszer. @returns {[number, number | "auto"]} */
+function modeSize() {
+  const [cols, rows] = MODES[state.mode];
+  return state.dense ? [2 * Math.round(cols * Math.SQRT1_2), rows === "auto" ? rows : Math.round(rows * Math.SQRT2)] : [cols, rows];
+}
+
 function nextMode() {
   state.mode = (state.mode + 1) % MODES.length;
-  screen.setMode(...MODES[state.mode]);
+  screen.setMode(...modeSize());
+}
+
+/** Shift+F11. */
+function toggleDense() {
+  state.dense = !state.dense;
+  screen.setMode(...modeSize());
+  saveState();
+}
+
+/** @param {string} id */
+function colorsOf(id) {
+  return (SCHEMES.find((scheme) => scheme.id === id) ?? SCHEMES[0]).papers;
+}
+
+/** Options / Colors: a lista a választott színeket azonnal mutatja, az Esc az előzőket adja vissza. */
+async function chooseColors() {
+  const answer = await ask({
+    title: " Colors ", text: [], list: SCHEMES.map(({ name }) => name), selected: Math.max(0, SCHEMES.findIndex(({ id }) => id === state.colors)),
+    onMove: (index) => screen.setColors(SCHEMES[index].papers),
+  });
+  if (answer) state.colors = SCHEMES[answer.button].id;
+  screen.setColors(colorsOf(state.colors));
+  saveState();
 }
 
 // ------------------------------------------------------------------ Szerkesztő
@@ -2649,6 +2777,11 @@ async function commandsHere() {
 /** Enter egy fájlon ezen a gépen: Linuxon a futtatható fájl elindul, minden más a hozzá rendelt programmal nyílik meg. @param {string} path @param {Item} item */
 async function openHere(path, item) {
   if (!isWindows(path) && item.mode & 0o111 && activePanel().path !== TEMP) return runCommand(`./${quote(item.fullName, path)}`);
+  await openWithProgram(path);
+}
+
+/** @param {string} path */
+async function openWithProgram(path) {
   if (!(await commandsHere())) return;
   try {
     await call({ action: "open", path });
@@ -2780,6 +2913,8 @@ async function configuration() {
         { type: "check", name: "insertDown", text: "Insert moves down", value: state.insertDown }],
       [{ type: "check", name: "autoTree", text: "Auto change directory", value: state.autoTree },
         { type: "check", name: "autoSizes", text: "auto Directory sizes", value: state.autoSizes }],
+      [{ type: "check", name: "searchAnywhere", text: "seaRch in whole name", value: state.searchAnywhere },
+        { type: "check", name: "searchFilters", text: "search filTers panel", value: state.searchFilters }],
       [{ type: "label", text: "─" }],
       [{ type: "label", text: "Screen options", bright: true }],
       [{ type: "check", name: "keyBar", text: "Key bar", value: state.keyBar },
@@ -2789,21 +2924,21 @@ async function configuration() {
         { type: "check", name: "fullScreen", text: "Full screen", value: state.fullScreen },
         { type: "check", name: "autoMenus", text: "Auto menus", value: state.autoMenus }],
       [{ type: "check", name: "autoSave", text: "aUto save setup", value: state.autoSave }],
-      [{ type: "check", name: "viewImages", text: "View images and PDFs", value: state.viewImages }],
+      [{ type: "check", name: "viewImages", text: "View images, videos and documents", value: state.viewImages }],
       [{ type: "label", text: "─" }],
       [{ type: "button", text: "[ Save ]", id: "save" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
     ],
   });
   if (!result || result.id === "cancel") return;
   const { values } = result;
-  for (const key of ["showHidden", "insertDown", "autoTree", "autoSizes", "keyBar", "miniStatus", "clock", "pathPrompt", "fullScreen", "autoMenus", "autoSave", "viewImages"]) {
+  for (const key of ["showHidden", "insertDown", "autoTree", "autoSizes", "keyBar", "miniStatus", "clock", "pathPrompt", "fullScreen", "autoMenus", "autoSave", "viewImages", "searchAnywhere", "searchFilters"]) {
     /** @type {Record<string, unknown>} */ (state)[key] = values[key] === true;
   }
   state.blank = Number(values.blank ?? state.blank);
   applySettings();
 }
 
-/** @param {"autoMenus" | "pathPrompt" | "keyBar" | "fullScreen" | "autoSizes" | "viewImages" | "miniStatus" | "autoSave" | "clock" | "showHidden"} key */
+/** @param {"autoMenus" | "pathPrompt" | "keyBar" | "fullScreen" | "autoSizes" | "viewImages" | "miniStatus" | "autoSave" | "clock" | "showHidden" | "searchAnywhere" | "searchFilters"} key */
 const toggleSetting = (key) => () => {
   state[key] = !state[key];
   applySettings();
@@ -2890,7 +3025,7 @@ function placeLink(url, x, y, width) {
 
 async function showHelp() {
   await new Promise((resolve) => {
-    const under = overlay === pdfOverlay ? pdfOverlay : null;
+    const under = overlay === pdfOverlay || overlay === mediaOverlay ? overlay : null;
     overlay = new Help(() => {
       overlay = under;
       resolve(null);
@@ -2993,6 +3128,7 @@ function buildMenu() {
       items: [
         { text: text(" Configuration...", 20, "#configuration"), action: () => void configuration() },
         { text: text(" keyBoard...", 20, "#keys"), action: () => void keyboard() },
+        { text: text(" cOlors...", 20, "#colors"), action: () => void chooseColors() },
         { text: " advanced Options..." },
         { text: text(" eXtension file edit...", 20, "#extensions"), action: () => void editConfigFile("vc.ext", EXTENSION_TEMPLATE) },
         { text: " Viewers..." },
@@ -3002,14 +3138,14 @@ function buildMenu() {
         { text: " Path prompt", checked: state.pathPrompt, action: toggleSetting("pathPrompt") },
         { text: text(" Key bar", 20, "#keyBar"), checked: state.keyBar, action: toggleSetting("keyBar") },
         { text: text(" Full screen", 20, "#fullScreen"), checked: state.fullScreen, action: toggleSetting("fullScreen") },
+        { text: text(" Twice the characters", 20, "#dense"), checked: state.dense, action: toggleDense },
         { text: " auto Directory sizes", checked: state.autoSizes, action: toggleSetting("autoSizes") },
-        { text: " View images and PDFs", checked: state.viewImages, action: toggleSetting("viewImages") },
+        { text: " View images, videos...", checked: state.viewImages, action: toggleSetting("viewImages") },
         { text: " miNi status", checked: state.miniStatus, action: toggleSetting("miniStatus") },
         { text: " cLock", checked: state.clock, action: toggleSetting("clock") },
         { text: " Memory allocation" },
         null,
         { text: " read-only serveR", checked: server.readOnly, action: () => void toggleReadOnly() },
-        null,
         { text: " auto save setUp", checked: state.autoSave, action: toggleSetting("autoSave") },
         { text: text(" Save setup", 20, "Shift+F9"), action: () => void saveSetup() },
       ],
@@ -3045,6 +3181,15 @@ screen.onFrame = () => {
     screen.cursor(!dialog || dialog.hasCursor);
     return;
   }
+  if (shownMedia) {
+    screen.zone(0, 0, screen.cols, screen.rows, () => "");
+    shownMedia.draw(screen);
+    drawKeyBar(shownMedia.element.paused ? KEY_LABELS.media.with(1, "Play") : KEY_LABELS.media);
+    if (overlay instanceof Help) drawModal(overlay);
+    drawModal(dialog);
+    screen.cursor(Boolean(dialog?.hasCursor));
+    return;
+  }
   if (shownImage || shownPdf) {
     screen.zone(0, 0, screen.cols, screen.rows, (mouse) => (mouse.kind === "wheel" && shownPdf ? (mouse.wheel > 0 ? "ArrowDown" : "ArrowUp") : ""));
     if (shownPdf) drawPdfView();
@@ -3066,7 +3211,8 @@ screen.onFrame = () => {
   if (viewer) {
     viewer.drawStatus(screen);
     viewer.draw(screen, 0, 1, screen.cols, screen.rows - 2);
-    const labels = viewer.hex ? KEY_LABELS.hex : viewer.wrap ? KEY_LABELS.wrap : KEY_LABELS.unwrap;
+    const text = viewer.wrap ? KEY_LABELS.wrap : KEY_LABELS.unwrap;
+    const labels = viewer.hex ? KEY_LABELS.hex : viewer.document ? text.with(3, "Raw") : text;
     drawKeyBar(dialog || overlay ? KEY_LABELS.modal : barLabels("viewer", { plain: labels, shift: KEY_LABELS.viewShift }));
     drawModal(overlay);
     drawModal(dialog);
@@ -3106,15 +3252,24 @@ screen.onFrame = () => {
   screen.cursor(dialog ? dialog.hasCursor : overlay ? overlay.hasCursor : speed ? true : !progress && !menu.active);
 };
 
-/** A VC gyorskeresője: kis ablak az aktív panel alján. @param {number} width @param {number} height */
+/** A VC gyorskeresője: kis ablak az aktív panel alján, két kapcsolóval. @param {number} width @param {number} height */
 function drawSpeedSearch(width, height) {
   if (!speed) return;
   const x = state.active * width + 8;
-  const y = Math.min(height - 2, screen.rows - 3);
+  const y = Math.min(height - 2, screen.rows - 5);
+  const checks = /** @type {const} */ ([["searchAnywhere", "^A anywhere"], ["searchFilters", "^S filter panel"]]);
   screen.attr(0x70);
   screen.printAt(x, y, `╔${"═".repeat(22)}╗`);
   screen.printAt(x, y + 1, `║ Search: ${" ".repeat(13)}║`);
-  screen.printAt(x, y + 2, `╚${"═".repeat(22)}╝`);
+  screen.zone(x, y, 24, 5, () => "");
+  checks.forEach(([key, text], i) => {
+    screen.printAt(x, y + 2 + i, `║ [${state[key] ? "x" : " "}] ${text.padEnd(17)}║`);
+    screen.zone(x + 1, y + 2 + i, 22, 1, (mouse) => {
+      if (isClick(mouse)) toggleSearch(key);
+      return "";
+    });
+  });
+  screen.printAt(x, y + 4, `╚${"═".repeat(22)}╝`);
   screen.attr(0x30);
   const shown = speed.text.slice(-12);
   screen.printAt(x + 10, y + 1, shown.padEnd(12));
@@ -3211,7 +3366,10 @@ const actions = {
   "Ctrl+PageDown": onPanel(openArchive),
   "Backspace": () => commandLine.backspace(),
   "Delete": () => commandLine.delete(),
-  "Escape": () => { commandLine.text = ""; },
+  "Escape": () => {
+    if (commandLine.text) commandLine.text = "";
+    else activePanel().setNarrow(null);
+  },
   "Ctrl+y": () => { commandLine.text = ""; },
   "Ctrl+s": () => commandLine.move(-1),
   "Ctrl+d": () => commandLine.move(1),
@@ -3278,6 +3436,8 @@ const actions = {
   "#extensions": () => void editConfigFile("vc.ext", EXTENSION_TEMPLATE),
   "#configuration": () => void configuration(),
   "#keys": () => void keyboard(),
+  "#colors": () => void chooseColors(),
+  "#dense": toggleDense,
   "#keyBar": toggleSetting("keyBar"),
   "#fullScreen": toggleSetting("fullScreen"),
   "#hidden": toggleSetting("showHidden"),
@@ -3355,6 +3515,11 @@ addEventListener("keydown", (event) => {
     void browserFullScreen();
     return;
   }
+  if (context === "panel" ? keys.lookup("panel", pressed) === "#dense" : pressed === "Shift+F11" && !custom) { // ez is bárhol működik
+    event.preventDefault();
+    toggleDense();
+    return;
+  }
 
   const modal = dialog ?? overlay ?? progress ?? (menu.active ? menu : null);
   clipboardKey = pressed;
@@ -3403,6 +3568,7 @@ addEventListener("keydown", (event) => {
   const char = [...event.key].length === 1 ? event.key : "";
   if (filesPanel && char && !custom && ((event.altKey && !event.ctrlKey && !altGraph) || (speed && typed))) {
     event.preventDefault();
+    if (!speed) activePanel().setNarrow(null); // új keresés: a régi szűrés véget ér
     const text = (speed?.text ?? "") + char;
     if (speedSearch(text)) speed = { text };
     else speed ??= { text: "" };
@@ -3413,12 +3579,22 @@ addEventListener("keydown", (event) => {
     if (event.key === "Backspace") {
       event.preventDefault();
       speed = { text: speed.text.slice(0, -1) };
-      if (speed.text) speedSearch(speed.text);
+      speedSearch(speed.text, true);
       screen.invalidate();
       return;
     }
-    speed = null;
+    const toggled = { "Ctrl+a": /** @type {const} */ ("searchAnywhere"), "Ctrl+s": /** @type {const} */ ("searchFilters") }[pressed];
+    const step = { ArrowDown: /** @type {const} */ (1), ArrowUp: /** @type {const} */ (-1) }[event.key];
+    if (toggled || (step && speed.text && !event.ctrlKey && !event.shiftKey)) {
+      event.preventDefault();
+      if (toggled) toggleSearch(toggled);
+      else if (step) activePanel().findNext({ text: speed.text, anywhere: state.searchAnywhere }, step);
+      screen.invalidate();
+      return;
+    }
+    speed = null; // a szűrés megmarad: a parancs a leszűrt fájlokra vonatkozik
     if (event.key === "Escape") {
+      activePanel().setNarrow(null);
       event.preventDefault();
       screen.invalidate();
       return;
@@ -3727,6 +3903,10 @@ function loadState() {
     insertDown: saved.insertDown !== false,
     autoTree: saved.autoTree !== false,
     autoSave: saved.autoSave !== false,
+    dense: saved.dense === true,
+    colors: SCHEMES.some(({ id }) => id === saved.colors) ? String(saved.colors) : SCHEMES[0].id,
+    searchAnywhere: saved.searchAnywhere !== false,
+    searchFilters: saved.searchFilters !== false,
   };
   panels.forEach((panel, i) => {
     const from = saved.panels?.[i] ?? { path: saved.paths?.[i] };

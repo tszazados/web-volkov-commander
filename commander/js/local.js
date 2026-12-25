@@ -378,6 +378,9 @@ export const image = (path) => guard(async () => {
   return file;
 });
 
+/** F3 egy videón vagy hangfájlon. @param {string} path @returns {Promise<Blob>} */
+export const wholeFile = (path) => guard(() => fileAt(path));
+
 /** A szerkesztőnek. A time itt ezredmásodperc, de csak a mentéskori összevetéshez kell. @param {string} path */
 export const load = (path) => guard(async () => {
   const file = await fileAt(path);

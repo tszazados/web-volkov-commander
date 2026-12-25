@@ -34,7 +34,7 @@ export const COMMANDS = {
     ["Ctrl+Insert", "File names to the clipboard", "Names"], ["Shift+Insert", "Paste text into the command line", "PasTxt"],
     ["Ctrl+Enter", "File name into the command line", "InsNam"], ["Ctrl+e", "Previous command", "PrvCmd"], ["Ctrl+y", "Clear the command line", "Clear"],
     ["Ctrl+s", "Command line: left", "Left"], ["Ctrl+d", "Favorites; command line: right", "Favor"], ["Shift+F1", "Drawing statistics", "Stats"],
-    ["#browser", "Full screen", "FulScr"], ["#dense", "Twice as many characters", "Dense"], ["#colors", "Colors", "Colors"], ["#compare", "Compare directories", "Compar"], ["#sync", "Synchronize directories", "Sync"], ["#temp", "Temporary panel", "TmpPan"], ["#toTemp", "Add to the temporary panel", "AddTmp"], ["#duplicates", "Find duplicates", "Duplic"],
+    ["#browser", "Full screen", "FulScr"], ["#dense", "More characters: 1.5x, 2x", "Dense"], ["#colors", "Colors", "Colors"], ["#compare", "Compare directories", "Compar"], ["#sync", "Synchronize directories", "Sync"], ["#temp", "Temporary panel", "TmpPan"], ["#toTemp", "Add to the temporary panel", "AddTmp"], ["#duplicates", "Find duplicates", "Duplic"],
     ["#copies", "Select copies", "Copies"], ["#fullNames", "Full paths to the clipboard", "Paths"], ["#explorer", "Copy files for Explorer", "Explor"],
     ["#phone", "Phone clipboard", "Phone"], ["#menuFile", "Menu file edit", "MnuFil"], ["#extensions", "Extension file edit", "ExtFil"],
     ["#configuration", "Configuration", "Config"], ["#keys", "Keyboard", "Keys"], ["#keyBar", "Key bar on/off", "KeyBar"],

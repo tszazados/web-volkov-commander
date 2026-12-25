@@ -51,6 +51,8 @@ const DOCUMENT = /\.(docx|docm|dotx|xlsx|xlsm|xltx|pptx|pptm|ppsx|odt|ott|ods|od
 const IMAGE = /\.(png|jpe?g|gif|webp|bmp|ico|svg|avif)$/i;
 /** @type {[number, number | "auto"][]} */
 const MODES = [[160, "auto"], [80, 25], [160, 25]];
+/** Shift+F11: hányszor annyi karakter legyen a képernyőn. */
+const DENSITIES = [1, 1.5, 2];
 /** @type {Sort[]} */
 const SORTS = ["name", "ext", "time", "size", "unsorted"];
 const BLANK_DELAYS = [0, 1, 5, 10, 30];
@@ -2663,10 +2665,11 @@ function fitPicture(image, box) {
   picture.hidden = false;
 }
 
-/** A képernyő mérete karakterben; sűrűn mindkét irányban gyök kettőször annyi, vagyis összesen kétszer. @returns {[number, number | "auto"]} */
+/** A képernyő mérete karakterben; a sűrítés a két irány között oszlik meg. @returns {[number, number | "auto"]} */
 function modeSize() {
   const [cols, rows] = MODES[state.mode];
-  return state.dense ? [2 * Math.round(cols * Math.SQRT1_2), rows === "auto" ? rows : Math.round(rows * Math.SQRT2)] : [cols, rows];
+  const ratio = Math.sqrt(DENSITIES[state.dense]);
+  return [2 * Math.round(cols * ratio / 2), rows === "auto" ? rows : Math.round(rows * ratio)];
 }
 
 function nextMode() {
@@ -2674,9 +2677,9 @@ function nextMode() {
   screen.setMode(...modeSize());
 }
 
-/** Shift+F11. */
-function toggleDense() {
-  state.dense = !state.dense;
+/** Shift+F11: egyszeres, másfélszeres, kétszeres, és elölről. */
+function nextDensity() {
+  state.dense = (state.dense + 1) % DENSITIES.length;
   screen.setMode(...modeSize());
   saveState();
 }
@@ -3292,7 +3295,7 @@ function buildMenu() {
         { text: " Path prompt", checked: state.pathPrompt, action: toggleSetting("pathPrompt") },
         { text: text(" Key bar", 20, "#keyBar"), checked: state.keyBar, action: toggleSetting("keyBar") },
         { text: text(" Full screen", 20, "#fullScreen"), checked: state.fullScreen, action: toggleSetting("fullScreen") },
-        { text: text(" Twice the characters", 20, "#dense"), checked: state.dense, action: toggleDense },
+        { text: text(` more characTers${state.dense ? ` ${DENSITIES[state.dense]}x` : ""}`, 20, "#dense"), checked: state.dense > 0, action: nextDensity },
         { text: " auto Directory sizes", checked: state.autoSizes, action: toggleSetting("autoSizes") },
         { text: " View images, videos...", checked: state.viewImages, action: toggleSetting("viewImages") },
         { text: " miNi status", checked: state.miniStatus, action: toggleSetting("miniStatus") },
@@ -3600,7 +3603,7 @@ const actions = {
   "#configuration": () => void configuration(),
   "#keys": () => void keyboard(),
   "#colors": () => void chooseColors(),
-  "#dense": toggleDense,
+  "#dense": nextDensity,
   "#keyBar": toggleSetting("keyBar"),
   "#fullScreen": toggleSetting("fullScreen"),
   "#hidden": toggleSetting("showHidden"),
@@ -3681,7 +3684,7 @@ addEventListener("keydown", (event) => {
   }
   if (context === "panel" ? keys.lookup("panel", pressed) === "#dense" : pressed === "Shift+F11" && !custom) { // ez is bárhol működik
     event.preventDefault();
-    toggleDense();
+    nextDensity();
     return;
   }
 
@@ -4089,7 +4092,7 @@ function loadState() {
     insertDown: saved.insertDown !== false,
     autoTree: saved.autoTree !== false,
     autoSave: saved.autoSave !== false,
-    dense: saved.dense === true,
+    dense: [0, 1, 2].includes(saved.dense) ? Number(saved.dense) : saved.dense === true ? 2 : 0, // a 0.18-ig csak ki- és bekapcsolva volt
     colors: SCHEMES.some(({ id }) => id === saved.colors) ? String(saved.colors) : SCHEMES[0].id,
     searchAnywhere: saved.searchAnywhere !== false,
     searchFilters: saved.searchFilters !== false,

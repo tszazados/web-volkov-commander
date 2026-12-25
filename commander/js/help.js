@@ -32,7 +32,7 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Ctrl+D         Favorite directories        Ctrl+Up       New tab (see below)
   Alt+F1, F2     Drive (mounted filesystems) Alt+F9        Screen size
   Alt+F10        Directory tree              Alt+F6        Directory sizes
-  Shift+F11      Twice as many characters on the screen, and back
+  Shift+F11      More characters on the screen: 1.5 times, twice, and back
   Space          Size of the directory under the cursor (when nothing is typed)
 
 **Quick search** (Alt+letter, then go on typing)

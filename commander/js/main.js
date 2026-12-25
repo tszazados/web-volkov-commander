@@ -13,7 +13,7 @@ import { Help } from "./help.js";
 import { SCHEMES } from "./colors.js";
 import { DirTree, TreeDialog } from "./tree.js";
 import { FindWindow } from "./finder.js";
-import { Saver, drawClock } from "./saver.js";
+import { CLOCK_WIDTH, Saver, drawClock } from "./saver.js";
 import { copyOrMove, deleteItems, makeDirectory, packFiles, renameSteps, syncFiles, transferInto } from "./operations.js";
 import { call, loadFile, loadImage, loadText, saveFile, server, stream } from "./api.js";
 import { canShareFiles, copiedAs, copiedFiles, copiedId, forgetCopied, onThisComputer, pastedFiles, pathList, rememberFiles, shareFiles, shareFolder } from "./clipboard.js";
@@ -29,6 +29,7 @@ import { NAME } from "./version.js";
 import { KeyboardWindow } from "./keyboard.js";
 import { decide, pairUp, plan } from "./sync.js";
 import { SyncWindow } from "./syncer.js";
+import { MAX_TABS, tabName, tabStrip } from "./tabs.js";
 import { passwordHooks } from "./passwords.js";
 import { DOWNLOADS, HelperTooOld, confirmPairing, handOverUpdate, helperBlocked, installUpdate, knowsHelper, networkCall, networkHooks, newerHelper, probeHelper, startPairing } from "./helper.js";
 /** @typedef {import("./files.js").Sort} Sort */
@@ -52,6 +53,8 @@ const MODES = [[160, "auto"], [80, 25], [160, 25]];
 /** @type {Sort[]} */
 const SORTS = ["name", "ext", "time", "size", "unsorted"];
 const BLANK_DELAYS = [0, 1, 5, 10, 30];
+/** A kedvenc mappák gyorsbillentyűi a listában. */
+const FAVORITE_KEYS = "123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 // Az alsó sor feliratai, ahogy a VC-ben: lenyomott módosítóval mások.
 const KEY_LABELS = {
@@ -108,6 +111,8 @@ link.hidden = true;
 document.body.append(link);
 
 const panels = [new Panel(), new Panel()];
+/** A két oldal fülei; amelyik látszik (panels[i]), mindig köztük van. */
+const tabs = [[panels[0]], [panels[1]]];
 const keys = new KeyMap();
 const state = loadState();
 const screen = new Screen(canvas, {
@@ -361,6 +366,136 @@ async function listFolders(base, folders) {
   return found;
 }
 
+// ------------------------------------------------------------------ Fülek
+
+/** A panel oldala, akkor is, ha épp egy másik fül van előtte. @param {Panel} panel */
+const sideOf = (panel) => tabs.findIndex((list) => list.includes(panel));
+
+/** @param {number} side @param {Panel} panel az oldal egyik füle */
+function showTab(side, panel) {
+  if (panels[side] === panel) return;
+  panel.visible = panels[side].visible;
+  panels[side] = panel;
+  speed = null;
+  quick.file = "";
+  refreshInfo();
+  saveState();
+  screen.invalidate();
+  void renew(panel);
+}
+
+/** Az elővett fülön a régi lista azonnal látszik, közben újraolvassuk; a kurzor, a kijelölés és a megszámolt méretek maradnak. @param {Panel} panel */
+async function renew(panel) {
+  if (panel.path === TEMP) return void showTemporary(panel, panel.currentItem?.fullName);
+  if (panel.results) return;
+  const { path, previousSelection } = panel;
+  const request = ++panel.request;
+  let items;
+  try {
+    items = await listDirectory(path);
+  } catch (error) {
+    if (request !== panel.request) return;
+    // Amit még nem láttunk, abból ki lehessen lépni; a fül helye megmarad, Ctrl+R újra próbálja.
+    if (!panel.items.length) panel.show(path, [makeItem({ name: "..", dir: true, size: 0, time: 0, mode: 0 }, 0)]);
+    return void showError("Can't open the directory", path, messageOf(error));
+  }
+  if (request !== panel.request) return;
+  const before = panel.allItems;
+  const marks = new Set(before.filter((item) => item.selected).map((item) => item.fullName));
+  const sizes = new Map(before.filter((item) => item.dir && item.sized).map((item) => [item.fullName, item.size]));
+  panel.show(path, items, panel.items[panel.current]?.fullName);
+  if (sizes.size) panel.setSizes(sizes);
+  panel.restoreSelection(marks);
+  panel.previousSelection = previousSelection;
+  screen.invalidate();
+}
+
+/** Új fül: a kurzor alatti mappa, ha nem mappán áll, ugyanez a mappa még egyszer. @param {Panel} panel */
+async function newTab(panel) {
+  if (!state.tabs) return;
+  if (tabs[sideOf(panel)].length >= MAX_TABS) return void showError(`A panel can have ${MAX_TABS} tabs.`);
+  const item = panel.currentItem;
+  const inside = item?.dir && item.fullName !== "..";
+  const next = new Panel();
+  Object.assign(next, { brief: panel.brief, sort: panel.sort, showHidden: panel.showHidden, filter: { ...panel.filter } });
+  if (!(await open(next, inside ? joinPath(panel.path, item.fullName) : panel.path, inside ? undefined : item?.fullName))) return;
+  const side = sideOf(panel); // közben felcserélhették vagy be is zárhatták
+  if (side < 0 || tabs[side].length >= MAX_TABS) return;
+  tabs[side].splice(tabs[side].indexOf(panel) + 1, 0, next);
+  if (panels[side] === panel) showTab(side, next);
+}
+
+/** Az utolsó fül nem zárható be. @param {Panel} panel */
+function closeTab(panel) {
+  const side = sideOf(panel);
+  const list = tabs[side];
+  if (!state.tabs || list.length < 2) return;
+  const at = list.indexOf(panel);
+  panel.request++; // ami most töltődik bele, már ne érkezzen meg
+  list.splice(at, 1);
+  if (panels[side] === panel) showTab(side, list[Math.min(at, list.length - 1)]);
+  saveState();
+}
+
+/** @param {Panel} panel @param {-1 | 1} step */
+function stepTab(panel, step) {
+  const side = sideOf(panel);
+  const list = tabs[side];
+  if (state.tabs) showTab(side, list[(list.indexOf(panel) + step + list.length) % list.length]);
+}
+
+/** A fülek a panel keretén; egyetlen fülnél, vagy ha ki vannak kapcsolva, üres. @param {number} side @param {number} width */
+function tabsShown(side, width) {
+  const panel = panels[side];
+  if (!state.tabs || tabs[side].length < 2 || panel.kind !== "files") return [];
+  const clock = side === 1 && state.clock ? CLOCK_WIDTH : 0;
+  return tabStrip(width - 2 - clock, tabs[side].map(tabName), tabs[side].indexOf(panel), (room) => panel.title(room));
+}
+
+// ------------------------------------------------------------------ Kedvenc mappák
+
+/** Ctrl+D: a kedvenc mappák; az első kilencre egy számjegy is odavisz. */
+async function favorites() {
+  const { path } = activePanel();
+  const list = state.favorites;
+  let at = Math.max(0, list.findIndex((favorite) => favorite.path === path));
+  for (;;) {
+    const width = Math.min(24, Math.max(0, ...list.map(({ name }) => name.length)));
+    const room = Math.max(12, Math.min(48, screen.cols - 22 - width));
+    const result = await ask({
+      title: " Favorite directories ", text: ["Enter Go   Ins Add this one   Del Remove   F4 Rename   F6 Up"],
+      list: [...list.map(({ name, path }, i) => `${FAVORITE_KEYS[i] ?? " "}  ${shorten(name, width).padEnd(width)}  ${shorten(shownPath(path), room)}`), `+  Add ${shorten(shownPath(path), room)}`],
+      selected: Math.min(at, list.length), keys: ["Insert", "+", "Delete", "F4", "F6"],
+    });
+    if (!result) return;
+    at = result.button;
+    const chosen = list[at];
+    if (result.key === "Delete") {
+      if (!chosen) continue;
+      const answer = await ask({ title: " Favorite directories ", text: [`Remove "${shorten(chosen.name, 40)}" from the list?`, "The directory itself stays."], buttons: ["Remove", "Cancel"] });
+      if (answer?.button === 0) list.splice(at, 1);
+    } else if (result.key === "F4") {
+      if (chosen) chosen.name = (await favoriteName(chosen.name)) || chosen.name;
+    } else if (result.key === "F6") {
+      if (!chosen || !at) continue;
+      list.splice(at - 1, 2, chosen, list[at - 1]);
+      at--;
+    } else if (result.key || !chosen) {
+      const known = list.findIndex((favorite) => favorite.path === path);
+      if (known >= 0) {
+        at = known; // már benne van: arra áll
+        continue;
+      }
+      const name = await favoriteName(path === TEMP ? "Temporary panel" : baseName(path) || shownPath(path));
+      if (name) at = list.push({ name, path }) - 1;
+    } else return void (await goTo(activePanel(), chosen.path));
+    saveState();
+  }
+}
+
+/** @param {string} value */
+const favoriteName = async (value) => (await ask({ title: " Favorite directories ", text: ["Its name in the list".padEnd(40)], input: { value, width: 40 } }))?.value.trim() ?? "";
+
 /** Az Info panelek mindig a másik panel mappájáról szólnak. */
 function refreshInfo() {
   for (const panel of panels) {
@@ -434,7 +569,7 @@ function reread(panel, steps) {
 /** @param {Panel} panel */
 function showPanel(panel) {
   panel.visible = true;
-  if (!activePanel().visible) state.active = panels.indexOf(panel);
+  if (!activePanel().visible && panels.includes(panel)) state.active = panels.indexOf(panel);
 }
 
 /** @param {Panel} panel */
@@ -461,6 +596,7 @@ function toggleBoth() {
 function swapPanels() {
   if (!activePanel().visible) return;
   panels.reverse();
+  tabs.reverse();
   state.active = 1 - state.active;
 }
 
@@ -624,7 +760,7 @@ async function chooseDrive(side) {
       } catch (error) {
         return showError("Can't remove the local folder", messageOf(error));
       }
-      for (const other of panels) if (other.path.startsWith(`${chosenLocal.letter}:`)) await open(other, "/");
+      for (const other of tabs.flat()) if (other.path.startsWith(`${chosenLocal.letter}:`)) await open(other, "/");
     }
     return chooseDrive(side);
   }
@@ -745,7 +881,7 @@ async function chooseSite(side, chosen) {
     } catch (error) {
       await showError(`Can't ${removing ? "remove" : "disconnect"} ${site.name}`, messageOf(error));
     }
-    for (const other of panels) if (networkName(other.path) === site.name && isNetwork(other.path)) await open(other, "/");
+    for (const other of tabs.flat()) if (networkName(other.path) === site.name && isNetwork(other.path)) await open(other, "/");
     return chooseSite(side);
   }
   await enter(site.name);
@@ -2926,7 +3062,8 @@ async function configuration() {
       [{ type: "check", name: "pathPrompt", text: "Path prompt", value: state.pathPrompt },
         { type: "check", name: "fullScreen", text: "Full screen", value: state.fullScreen },
         { type: "check", name: "autoMenus", text: "Auto menus", value: state.autoMenus }],
-      [{ type: "check", name: "autoSave", text: "aUto save setup", value: state.autoSave }],
+      [{ type: "check", name: "autoSave", text: "aUto save setup", value: state.autoSave },
+        { type: "check", name: "tabs", text: "directory taBs", value: state.tabs }],
       [{ type: "check", name: "viewImages", text: "View images, videos and documents", value: state.viewImages }],
       [{ type: "label", text: "─" }],
       [{ type: "button", text: "[ Save ]", id: "save" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
@@ -2934,14 +3071,14 @@ async function configuration() {
   });
   if (!result || result.id === "cancel") return;
   const { values } = result;
-  for (const key of ["showHidden", "insertDown", "autoTree", "autoSizes", "keyBar", "miniStatus", "clock", "pathPrompt", "fullScreen", "autoMenus", "autoSave", "viewImages", "searchAnywhere", "searchFilters"]) {
+  for (const key of ["showHidden", "insertDown", "autoTree", "autoSizes", "keyBar", "miniStatus", "clock", "pathPrompt", "fullScreen", "autoMenus", "autoSave", "viewImages", "searchAnywhere", "searchFilters", "tabs"]) {
     /** @type {Record<string, unknown>} */ (state)[key] = values[key] === true;
   }
   state.blank = Number(values.blank ?? state.blank);
   applySettings();
 }
 
-/** @param {"autoMenus" | "pathPrompt" | "keyBar" | "fullScreen" | "autoSizes" | "viewImages" | "miniStatus" | "autoSave" | "clock" | "showHidden" | "searchAnywhere" | "searchFilters"} key */
+/** @param {"autoMenus" | "pathPrompt" | "keyBar" | "fullScreen" | "autoSizes" | "viewImages" | "miniStatus" | "autoSave" | "clock" | "showHidden" | "searchAnywhere" | "searchFilters" | "tabs"} key */
 const toggleSetting = (key) => () => {
   state[key] = !state[key];
   applySettings();
@@ -2987,7 +3124,7 @@ const keyFor = (id) => keyText(keys.keyOf("panel", id)) || "F9";
 function applySettings() {
   saver.minutes = state.blank;
   saver.activity();
-  for (const panel of panels) {
+  for (const panel of tabs.flat()) {
     if (panel.showHidden !== state.showHidden) {
       panel.showHidden = state.showHidden;
       panel.refilter();
@@ -3075,6 +3212,9 @@ function buildMenu() {
       { text: text(" Re-read", 14, "Ctrl+r"), action: () => rereadNow(panel) },
       { text: text(" fiLter...", 14, "Ctrl+f"), checked: panel.filter.mode !== "all", action: () => void chooseFilter(panel) },
       { text: text(" Drive...", 14, `Alt+F${n}`), action: () => void chooseDrive(n === 1 ? 0 : 1) },
+      null,
+      { text: text(" new tAb", 14, "Ctrl+ArrowUp"), action: state.tabs && files ? () => void newTab(panel) : undefined },
+      { text: text(" Close tab", 14, "Ctrl+ArrowDown"), action: state.tabs && files && tabs[n - 1].length > 1 ? () => closeTab(panel) : undefined },
     ];
   };
 
@@ -3119,6 +3259,7 @@ function buildMenu() {
         { text: text("Find file", 22, "Alt+F7"), action: () => void findFile() },
         { text: text("find dUplicates...", 22, "#duplicates"), action: onFiles(() => void findDuplicates()) },
         { text: text("all files Below", 22, "Ctrl+b"), checked: Boolean(activePanel().results?.reload), action: onFiles(() => void branchView(activePanel())) },
+        { text: text("favoRites...", 22, "Ctrl+d"), action: () => void favorites() },
         { text: text("History", 22, "Alt+F8"), action: () => void history() },
         { text: text("EGA lines", 22, "Alt+F9"), action: nextMode },
         null,
@@ -3152,7 +3293,7 @@ function buildMenu() {
         { text: " View images, videos...", checked: state.viewImages, action: toggleSetting("viewImages") },
         { text: " miNi status", checked: state.miniStatus, action: toggleSetting("miniStatus") },
         { text: " cLock", checked: state.clock, action: toggleSetting("clock") },
-        { text: " Memory allocation" },
+        { text: text(" directorY tabs", 20, "#tabs"), checked: state.tabs, action: toggleSetting("tabs") },
         null,
         { text: " read-only serveR", checked: server.readOnly, action: () => void toggleReadOnly() },
         { text: " auto save setUp", checked: state.autoSave, action: toggleSetting("autoSave") },
@@ -3234,11 +3375,12 @@ screen.onFrame = () => {
     return "";
   });
   updateQuickView();
+  const strips = panels.map((_, i) => tabsShown(i, width));
   panels.forEach((panel, i) => {
     if (!panel.visible) return;
     screen.zone(i * width, 0, width, height, (mouse) => panelMouse(panel, mouse));
     panel.draw(screen, i * width, width, height, {
-      active: i === state.active, miniStatus: state.miniStatus, other: panels[1 - i], quick,
+      active: i === state.active, miniStatus: state.miniStatus, other: panels[1 - i], quick, tabs: strips[i], current: tabs[i].indexOf(panel),
     });
   });
 
@@ -3253,6 +3395,9 @@ screen.onFrame = () => {
       menu.openAt(mouse.x, mouse.x < width ? 0 : 4);
     }
     return "";
+  });
+  strips.forEach((strip, i) => {
+    if (panels[i].visible) for (const { index, x, text } of strip) screen.zone(i * width + 1 + x, 0, text.length, 1, (mouse) => tabMouse(i, tabs[i][index], mouse));
   });
   if (menu.active) menu.draw(screen);
   drawModal(progress);
@@ -3371,6 +3516,10 @@ const actions = {
   "End": panelOr((panel) => panel.end(), () => commandLine.move(Infinity)),
   "Enter": () => (commandLine.text.trim() ? execute() : onPanel(() => void enter())()),
   "Ctrl+Enter": insertFileName,
+  "Ctrl+ArrowUp": onPanel((panel) => void newTab(panel)),
+  "Ctrl+ArrowDown": onPanel(closeTab),
+  "Ctrl+ArrowLeft": onPanel((panel) => stepTab(panel, -1)),
+  "Ctrl+ArrowRight": onPanel((panel) => stepTab(panel, 1)),
   "Ctrl+PageUp": onPanel(parent),
   "Ctrl+PageDown": onPanel(openArchive),
   "Backspace": () => commandLine.backspace(),
@@ -3381,7 +3530,7 @@ const actions = {
   },
   "Ctrl+y": () => { commandLine.text = ""; },
   "Ctrl+s": () => commandLine.move(-1),
-  "Ctrl+d": () => commandLine.move(1),
+  "Ctrl+d": () => (commandLine.text ? commandLine.move(1) : void favorites()),
   "Ctrl+e": () => commandLine.recall(-1),
   "Ctrl+x": () => commandLine.recall(1),
   "Insert": onPanel((panel) => {
@@ -3450,6 +3599,7 @@ const actions = {
   "#keyBar": toggleSetting("keyBar"),
   "#fullScreen": toggleSetting("fullScreen"),
   "#hidden": toggleSetting("showHidden"),
+  "#tabs": toggleSetting("tabs"),
 };
 
 /** @param {KeyboardEvent} event */
@@ -3618,7 +3768,7 @@ addEventListener("keydown", (event) => {
       const other = otherPanel(panel);
       if (other.kind === "tree") other.kind = "files";
       showPanel(other);
-      void open(other, panel.tree.path).then(() => { state.active = panels.indexOf(other); });
+      void open(other, panel.tree.path).then(() => { if (panels.includes(other)) state.active = panels.indexOf(other); });
       return;
     }
     if (!event.ctrlKey && !event.altKey && !functionKey && event.key !== "Tab" && event.key !== "Escape") {
@@ -3652,6 +3802,12 @@ addEventListener("keydown", (event) => {
   if (pressed === " " && filesPanel && !commandLine.text && under?.dir && under.fullName !== "..") {
     event.preventDefault();
     void measureItem(panel, under);
+    return;
+  }
+  const numbered = filesPanel && state.tabs && tabs[state.active].length > 1 ? tabs[state.active][Number(/^Ctrl\+([1-9])$/.exec(name)?.[1]) - 1] : undefined;
+  if (numbered) { // egyetlen fülnél a böngészőé marad
+    event.preventDefault();
+    showTab(state.active, numbered);
     return;
   }
   const action = actions[name];
@@ -3809,6 +3965,17 @@ function useMouse(kind, event, wheel = 0) {
   screen.invalidate();
 }
 
+/** Kattintás egy fülre: előveszi; a középső gomb bezárja. @param {number} side @param {Panel} panel @param {import("./screen.js").Mouse} mouse */
+function tabMouse(side, panel, mouse) {
+  if (mouse.kind !== "down" || mouse.button === 2) return "";
+  if (mouse.button === 1) closeTab(panel);
+  else {
+    state.active = side;
+    showTab(side, panel);
+  }
+  return "";
+}
+
 /** @param {Panel} panel @param {import("./screen.js").Mouse} mouse */
 function panelMouse(panel, mouse) {
   const { kind, x, y, button } = mouse;
@@ -3895,7 +4062,12 @@ function loadState() {
   /** @returns {Record<string, Record<string, any>>} */
   const presets = (/** @type {"find" | "rename"} */ kind) =>
     Object.fromEntries(Object.entries(saved.presets?.[kind] ?? {}).filter(([, values]) => values && typeof values === "object"));
+  /** @type {{ name: string, path: string }[]} */
+  const favorites = (Array.isArray(saved.favorites) ? saved.favorites : [])
+    .filter((/** @type {any} */ item) => typeof item?.name === "string" && typeof item.path === "string")
+    .map((/** @type {any} */ { name, path }) => ({ name, path }));
   const settings = {
+    favorites,
     presets: { find: presets("find"), rename: presets("rename") },
     active: saved.active === 1 ? 1 : 0,
     mode: MODES[saved.mode] ? Number(saved.mode) : 0,
@@ -3916,27 +4088,39 @@ function loadState() {
     colors: SCHEMES.some(({ id }) => id === saved.colors) ? String(saved.colors) : SCHEMES[0].id,
     searchAnywhere: saved.searchAnywhere !== false,
     searchFilters: saved.searchFilters !== false,
+    tabs: saved.tabs !== false,
   };
-  panels.forEach((panel, i) => {
-    const from = saved.panels?.[i] ?? { path: saved.paths?.[i] };
+  const load = (/** @type {Panel} */ panel, /** @type {any} */ from) => {
     if (typeof from.path === "string") panel.path = from.path;
     panel.brief = from.brief === true;
-    panel.kind = ["info", "view", "tree"].includes(from.kind) ? from.kind : "files";
-    panel.visible = from.visible !== false;
     if (SORTS.includes(from.sort)) panel.sort = from.sort;
     if (["all", "exec", "custom"].includes(from.filter?.mode) && typeof from.filter.mask === "string") panel.filter = from.filter;
     panel.showHidden = settings.showHidden;
+    return panel;
+  };
+  panels.forEach((panel, i) => {
+    const from = saved.panels?.[i] ?? { path: saved.paths?.[i] };
+    load(panel, from);
+    const others = (Array.isArray(from.tabs) ? from.tabs : []).filter((/** @type {any} */ tab) => typeof tab?.path === "string").slice(0, MAX_TABS);
+    // A többi fül csak akkor töltődik be, amikor előveszik.
+    if (others[from.tab]) tabs[i] = others.map((/** @type {any} */ tab, /** @type {number} */ at) => (at === from.tab ? panel : load(new Panel(), tab)));
+    panel.kind = ["info", "view", "tree"].includes(from.kind) ? from.kind : "files";
+    panel.visible = from.visible !== false;
   });
   return settings;
 }
 
 /** @param {boolean} [everything] kérésre akkor is, ha az automatikus mentés ki van kapcsolva */
 function saveState(everything = state.autoSave) {
-  const saved = panels.map(({ path, brief, kind, visible, sort, filter }) => ({ path, brief, kind, visible, sort, filter }));
+  const saved = panels.map((panel, i) => {
+    const { path, brief, kind, visible, sort, filter } = panel;
+    const others = tabs[i].length < 2 ? {} : { tab: tabs[i].indexOf(panel), tabs: tabs[i].map((tab) => ({ path: tab.path, brief: tab.brief, sort: tab.sort, filter: tab.filter })) };
+    return { path, brief, kind, visible, sort, filter, ...others };
+  });
   let setup = { ...state, panels: saved, keys: keys.save() };
-  if (!everything) { // a külön elmentett dolgok (sablonok, billentyűk) és maga a kapcsoló ilyenkor is megmaradnak
-    const { presets, autoSave } = state;
-    setup = { ...JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}"), presets, autoSave, keys: setup.keys };
+  if (!everything) { // a külön elmentett dolgok (kedvencek, sablonok, billentyűk) és maga a kapcsoló ilyenkor is megmaradnak
+    const { favorites, presets, autoSave } = state;
+    setup = { ...JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}"), favorites, presets, autoSave, keys: setup.keys };
   }
   const text = JSON.stringify(setup);
   if (text === localStorage.getItem(STORAGE_KEY)) return;

@@ -16,6 +16,8 @@ behind it) · **[Download](https://github.com/tszazados/web-volkov-commander/rel
   and rar with 7-Zip or WinRAR installed. No UDF images.
 - **Viewer** (F3, quick view Ctrl+Q): text, hex, pictures, PDF, the text of docx, xlsx, pptx, odt, ods, odp, videos and music.
 - **Find**: by name, content (in documents and archives too), size, date; the results are a panel to work with. Duplicates.
+- **Favorite directories** (Ctrl+D, then a digit) and **tabs** (Ctrl+Up, Ctrl+Left, Right), drawn into the top line of the panel;
+  the tabs can be turned off.
 - **Many files at once**: multi-rename with undo, synchronize directories, all files below in one panel, temporary panel.
 - **This computer**: a small helper program (Windows, Linux) shows the drives of the computer running the browser, and
   connects to **SFTP, FTPS and FTP** servers. Chrome and Edge can open single folders without it.

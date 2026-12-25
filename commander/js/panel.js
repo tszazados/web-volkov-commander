@@ -7,6 +7,7 @@ import { clamp, groupDigits, humanSize, printCentered, shorten } from "./text.js
  * @typedef {{ mode: "all" | "exec" | "custom", mask: string }} Filter
  * @typedef {{ text: string, anywhere: boolean }} Search a gyorskereső szövege; anywhere: a név belsejében is, nem csak az elején
  * @typedef {{ label: string, groups?: boolean, reload?: () => void }} Results
+ * @typedef {import("./tabs.js").Tab} Tab
  * @typedef {{ files: number, dirs: number, bytes: number, denied: number, done: boolean }} Summary
  * @typedef {{ viewer: import("./viewer.js").Viewer | null, error: string, summary: Summary | null, image: { width: number, height: number, pages?: number } | null }} Quick
  * @typedef {import("./screen.js").Screen} Screen
@@ -344,9 +345,9 @@ export class Panel {
 
   /**
    * @param {Screen} screen @param {number} x @param {number} width @param {number} height
-   * @param {{ active: boolean, miniStatus: boolean, other: Panel, quick: Quick }} options
+   * @param {{ active: boolean, miniStatus: boolean, other: Panel, quick: Quick, tabs?: Tab[], current?: number }} options tabs: ha több fül van, a cím helyén; a current van nyitva
    */
-  draw(screen, x, width, height, { active, miniStatus, other, quick }) {
+  draw(screen, x, width, height, { active, miniStatus, other, quick, tabs = [], current }) {
     screen.attr(NORMAL);
     screen.printAt(x, 0, `╔${"═".repeat(width - 2)}╗`);
     for (let y = 1; y < height - 1; y++) screen.printAt(x, y, `║${" ".repeat(width - 2)}║`);
@@ -357,15 +358,24 @@ export class Panel {
     else if (this.kind === "tree") this.tree?.draw(screen, x + 2, 1, width - 4, height - 2, { normal: NORMAL, cursor: CURSOR }, active);
     else this.#drawFiles(screen, x, width, height, active, miniStatus);
 
-    const masks = this.kind !== "files" ? [] : [
+    for (const { index, x: at, text } of tabs) {
+      screen.attr(index !== current ? NORMAL : active ? CURSOR : TITLE);
+      screen.printAt(x + 1 + at, 0, text);
+    }
+    if (tabs.length) return;
+    const title = this.kind === "info" ? " Info " : this.kind === "view" ? " Quick view " : this.kind === "tree" ? " Tree " : ` ${this.title(width - 4)} `;
+    screen.attr(active ? CURSOR : NORMAL);
+    printCentered(screen, x + width / 2, 0, title);
+  }
+
+  /** A szűrők és a mappa. @param {number} room ennyi hely van rá */
+  title(room) {
+    const masks = [
       ...(this.filter.mode !== "all" ? [this.filter.mode === "exec" ? "*" : this.filter.mask] : []),
       ...(this.narrow ? [`${this.narrow.anywhere ? "*" : ""}${shorten(this.narrow.text, 12)}*`] : []),
     ];
     const filtered = masks.map((mask) => `${mask}  `).join("");
-    const title = this.kind === "info" ? " Info " : this.kind === "view" ? " Quick view " : this.kind === "tree" ? " Tree "
-      : ` ${filtered}${shorten(this.results?.label ?? shownPath(this.path), width - 4 - filtered.length)} `;
-    screen.attr(active ? CURSOR : NORMAL);
-    printCentered(screen, x + width / 2, 0, title);
+    return shorten(filtered + shorten(this.results?.label ?? shownPath(this.path), Math.max(1, room - filtered.length)), room);
   }
 
   /** @param {Screen} screen @param {number} x @param {number} width @param {number} height @param {boolean} active @param {boolean} miniStatus */

@@ -6,6 +6,8 @@
  */
 
 const CLOCK = 0x30;
+/** Ennyi oszlop az óráé a felső sor végén, a kerettel együtt. */
+export const CLOCK_WIDTH = 7;
 const SKY = 0x0b; // az új csillag
 const LIGHT = 0x0f; // a felvillanó, robbanó csillag
 const STARS = ["·", "∙", "•", "♦", "☼"]; // StarTab: FA F9 07 04 0F a 866-os kódlapon

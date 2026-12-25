@@ -29,6 +29,7 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Ctrl+P         Other panel on/off          Ctrl+U        Swap panels
   Ctrl+L         Info panel                  Ctrl+Q        Quick view
   Ctrl+F         Filter (file mask)          Ctrl+B        All files below
+  Ctrl+D         Favorite directories        Ctrl+Up       New tab (see below)
   Alt+F1, F2     Drive (mounted filesystems) Alt+F9        Screen size
   Alt+F10        Directory tree              Alt+F6        Directory sizes
   Shift+F11      Twice as many characters on the screen, and back
@@ -42,6 +43,22 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   A click on them does the same, and both are remembered. Esc closes the search
   and shows every file again. Any other key works on the filtered list: Gray +
   selects, F5 copies from it. Then Esc brings the other files back.
+
+**Favorite directories** (Ctrl+D, when nothing is typed)
+  Enter goes to one, or press the number before it. Ins adds the directory of
+  the panel, Del removes one, F4 renames it, F6 moves it up. They can be on
+  any drive, network connection or in an archive.
+
+**Tabs**
+  A panel can have up to nine directories open. They are listed in its top
+  line as soon as there are two of them.
+    Ctrl+Up           New tab: the directory under the cursor, or on a file
+                      the same directory once more
+    Ctrl+Left, Right  Previous, next tab      Ctrl+1 ... 9  That tab
+    Ctrl+Down         Close the tab
+  A click opens a tab, the middle button closes it. Selected files stay
+  selected, and the tabs are there the next time too. If you don't need them:
+  F9, Options, directorY tabs.
 
 **Mouse**
   Click          Move the cursor there       Double click  Open, as Enter does

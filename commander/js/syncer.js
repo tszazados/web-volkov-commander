@@ -1,7 +1,7 @@
 // @ts-check
 import { hintZones, listZone } from "./mouse.js";
 import { allowed, visibleRows } from "./sync.js";
-import { clamp, humanSize, printCentered, shorten } from "./text.js";
+import { clamp, humanSize, printCentered, shorten, stamp } from "./text.js";
 /**
  * A szinkronizálás ablaka: soronként egy fájl, a két oldala, és hogy mi lesz vele.
  * @typedef {import("./screen.js").Screen} Screen
@@ -20,13 +20,6 @@ const MARK = 5;
 
 /** @type {Record<Action, string>} */
 const MARKS = { none: "", right: "──►", left: "◄──", deleteRight: " DEL", deleteLeft: "DEL " };
-
-/** @param {number} time */
-function stamp(time) {
-  const date = new Date(time * 1000);
-  const two = (/** @type {number} */ n) => String(n).padStart(2, "0");
-  return `${two(date.getFullYear() % 100)}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
-}
 
 /** @param {Side | undefined} side */
 const describe = (side) => (!side ? "" : side.dir ? "<DIR>".padStart(SIDE - 15) : side.other || side.unread ? "?".padStart(5)

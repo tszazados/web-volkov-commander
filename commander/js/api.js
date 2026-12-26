@@ -7,7 +7,7 @@ import { driveRoot, isHelper, isLocal, ownerOf, resolvePath } from "./paths.js";
 /**
  * @typedef {Record<string, string | number>} Params
  * @typedef {{ pid?: number, out?: string, cwd?: string }} RunMessage
- * @typedef {{ at?: number, bytes?: number, done?: boolean, stop?: number, exists?: boolean, error?: string, archive?: string, size?: number, failed?: string }} WorkMessage
+ * @typedef {{ at?: number, bytes?: number, done?: boolean, stop?: number, exists?: boolean, notrash?: boolean, error?: string, archive?: string, size?: number, failed?: string }} WorkMessage
  * @typedef {{ files: number, dirs: number, bytes: number, denied: number }} Counts
  * @typedef {Partial<Counts> & { sizes?: Counts[], found?: string, dir?: boolean, scan?: string, limit?: boolean, version?: number, time?: number, mode?: number, list?: FoundFile[], locked?: number, broken?: number, sum?: string }} ToolMessage
  * @typedef {{ found: string, dir?: boolean, size?: number, time?: number, mode?: number, group?: number, other?: boolean, unread?: boolean }} FoundFile

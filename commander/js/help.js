@@ -75,7 +75,7 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
 
 **Files**
   F3  View        F4  Edit         Shift+F4  Edit a new file   F5  Copy
-  F6  Rename or move   F8  Delete (permanently, there is no trash)
+  F6  Rename or move   F8  Delete (to the trash, or permanently)
   Ctrl+F5, Ctrl+F6, Ctrl+F8  Copy, rename, delete only the file under the
   cursor, even if others are selected
   Ctrl+M  Rename many files at once
@@ -84,6 +84,16 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   archive) and modification time. [?] differs on the files, and stays so.
   Enter on a file runs it if it is executable, or the command of its
   extension in the extension file (F9, Commands).
+
+**Trash** (Shift+F8)
+  F8 asks: "move to Trash" can be undone, "Delete permanently" can't. The
+  window lists what is in the trash of the server and of this computer: Enter
+  restores a file to its old place, Ins selects more of them, Del deletes them
+  for good, E empties the trash. On this computer it is the Recycle Bin of
+  Windows, or the trash of the Linux desktop. The trash takes up space until
+  it is emptied. Archives, local folders (L:), network connections and some
+  drives have none: there F8 deletes permanently, after asking. If you never
+  want the trash, turn it off in Configuration (F9, Options).
 
 **Multi-rename** (Ctrl+M, on the selected files)
   The new name is made of signs and your own text; the list shows the result.
@@ -235,7 +245,8 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
     To the right, left  Only that side changes; its newer files stay.
     Exact copy          Newer files are overwritten too, the rest is deleted.
   Nothing is deleted without the exact copy or your Del in the list, and the
-  list of deletions is shown first. What can't be read is never touched.
+  list of deletions is shown first; these files don't go to the trash. What
+  can't be read is never touched.
 
 **Keyboard** (F9, Options)
   Every key of the panels, the viewer and the editor can be changed; commands

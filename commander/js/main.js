@@ -15,7 +15,7 @@ import { DENSITIES } from "./grid.js";
 import { DirTree, TreeDialog } from "./tree.js";
 import { FindWindow } from "./finder.js";
 import { CLOCK_WIDTH, Saver, drawClock } from "./saver.js";
-import { copyOrMove, deleteItems, makeDirectory, packFiles, renameSteps, syncFiles, transferInto } from "./operations.js";
+import { copyOrMove, deleteItems, makeDirectory, packFiles, renameSteps, syncFiles, transferInto, trashWork } from "./operations.js";
 import { call, loadFile, loadImage, loadText, saveFile, server, stream } from "./api.js";
 import { canShareFiles, copiedAs, copiedFiles, copiedId, forgetCopied, onThisComputer, pastedFiles, pathList, rememberFiles, shareFiles, shareFolder } from "./clipboard.js";
 import { groupDigits, humanSize, shorten } from "./text.js";
@@ -30,6 +30,7 @@ import { NAME } from "./version.js";
 import { KeyboardWindow } from "./keyboard.js";
 import { decide, pairUp, plan } from "./sync.js";
 import { SyncWindow } from "./syncer.js";
+import { TrashWindow, newestFirst } from "./trash.js";
 import { MAX_TABS, tabName, tabStrip } from "./tabs.js";
 import { fileURL, isSingle } from "./address.js";
 import { passwordHooks } from "./passwords.js";
@@ -1581,8 +1582,83 @@ async function remove(one = false) {
   }
   const select = survivor(panel, names);
   const current = panel.currentItem;
-  const result = await deleteItems(ui, panel.path, items);
+  const result = await deleteItems(ui, panel.path, items, state.trash);
   if (result !== null) await refresh(panel, result ? select : current?.fullName, result && !one ? undefined : marks);
+}
+
+/** A szerver és a segédprogram gépének lomtára egyben. @returns {Promise<{ items: import("./trash.js").Trashed[], note: string }>} */
+async function readTrash() {
+  const places = ["/", ...(knowsHelper() && (await probeHelper())?.authorized ? ["pc:/"] : [])];
+  /** @type {string[]} */
+  const notes = [];
+  const lists = await Promise.all(places.map(async (path) => {
+    try {
+      return /** @type {import("./trash.js").Trashed[]} */ ((await call({ action: "trashlist", path })).items);
+    } catch (error) {
+      const problem = messageOf(error);
+      notes.push(path === "/" ? `The server: ${problem}` : problem === "Unknown action" ? "The helper program is too old for the trash" : `This computer: ${problem}`);
+      return [];
+    }
+  }));
+  return { items: newestFirst(lists.flat()), note: notes.join(". ") };
+}
+
+/** Shift+F8: a lomtár; innen lehet visszahozni, vagy végleg törölni, ami benne van. */
+async function trash() {
+  /** @type {Map<string, number>} */
+  const sizes = new Map();
+  const controller = new AbortController();
+  let current = 0;
+  let changed = false;
+  for (;;) {
+    const found = await withProgress(" Trash ", async (say) => {
+      say("Reading the trash");
+      return readTrash();
+    });
+    if (!found) break;
+    const { items, note } = found;
+    void measureTrash(items.filter((/** @type {import("./trash.js").Trashed} */ { id, dir }) => dir && !sizes.has(id)), sizes, controller.signal);
+    const choice = await new Promise((/** @type {(choice: import("./trash.js").Choice | null) => void} */ resolve) => {
+      const window = new TrashWindow(items, sizes, note, current, (chosen) => {
+        ({ current } = window);
+        resolve(chosen);
+      });
+      overlay = window;
+      screen.invalidate();
+    });
+    overlay = null;
+    screen.invalidate();
+    if (!choice) break;
+    if (choice.action === "trashpurge") {
+      const many = choice.items.length > 1;
+      const answer = await ask({
+        title: " Trash ", error: true, buttons: ["Cancel", "Delete permanently"],
+        text: choice.all ? ["Do you wish to empty the trash?", `${groupDigits(items.length)} ${many ? "items" : "item"} will be gone for good.`]
+          : ["This will be gone for good:", many ? `${choice.items.length} items` : shorten(choice.items[0].path, 64)],
+      });
+      if (answer?.button !== 1) continue;
+    }
+    changed = true;
+    await trashWork(ui, choice.action, choice.items.map(({ id, path, dir }) => ({ from: id, to: path, dir, size: 0 })));
+  }
+  controller.abort();
+  if (changed) await refresh(activePanel(), activePanel().currentItem?.fullName);
+}
+
+/** A lomtárba tett mappák mérete, a háttérben. @param {import("./trash.js").Trashed[]} folders @param {Map<string, number>} sizes @param {AbortSignal} signal */
+async function measureTrash(folders, sizes, signal) {
+  await Promise.all(["server", "helper"].map(async (owner) => {
+    const own = folders.filter(({ id }) => ownerOf(id) === owner).map(({ id }) => id);
+    if (!own.length) return;
+    try {
+      for await (const message of stream({ action: "sizes", data: JSON.stringify(own) }, signal)) {
+        message.sizes?.forEach(({ bytes }, i) => sizes.set(own[i], bytes));
+      }
+    } catch {
+      // a méret csak tájékoztató
+    }
+    screen.invalidate();
+  }));
 }
 
 async function createDirectory() {
@@ -3062,6 +3138,7 @@ async function configuration() {
         { type: "check", name: "autoMenus", text: "Auto menus", value: state.autoMenus }],
       [{ type: "check", name: "autoSave", text: "aUto save setup", value: state.autoSave },
         { type: "check", name: "tabs", text: "directory taBs", value: state.tabs }],
+      [{ type: "check", name: "trash", text: "F8 offers the trasH", value: state.trash }],
       [{ type: "check", name: "viewImages", text: "View images, videos and documents", value: state.viewImages }],
       [{ type: "label", text: "─" }],
       [{ type: "button", text: "[ Save ]", id: "save" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
@@ -3069,7 +3146,7 @@ async function configuration() {
   });
   if (!result || result.id === "cancel") return;
   const { values } = result;
-  for (const key of ["showHidden", "insertDown", "autoTree", "autoSizes", "keyBar", "miniStatus", "clock", "pathPrompt", "fullScreen", "autoMenus", "autoSave", "viewImages", "searchAnywhere", "searchFilters", "tabs"]) {
+  for (const key of ["showHidden", "insertDown", "autoTree", "autoSizes", "keyBar", "miniStatus", "clock", "pathPrompt", "fullScreen", "autoMenus", "autoSave", "viewImages", "searchAnywhere", "searchFilters", "tabs", "trash"]) {
     /** @type {Record<string, unknown>} */ (state)[key] = values[key] === true;
   }
   state.blank = Number(values.blank ?? state.blank);
@@ -3266,6 +3343,7 @@ function buildMenu() {
         { text: text("panels On/off", 22, "Ctrl+o"), action: toggleBoth },
         { text: text("Compare directories", 22, "#compare"), action: () => void compareDirectories() },
         { text: text("sYnchronize...", 22, "#sync"), action: () => void synchronize() },
+        { text: text("trAsh...", 22, "#trash"), action: () => void trash() },
         { text: text("temporary Panel", 22, "#temp"), checked: activePanel().path === TEMP, action: () => void goTo(activePanel(), TEMP) },
         { text: text("phone cLipboard...", 22, "#phone"), action: () => void phoneClipboard() },
         null,
@@ -3583,6 +3661,7 @@ const actions = {
   // Aminek alapból nincs billentyűje.
   "#compare": () => void compareDirectories(),
   "#sync": () => void synchronize(),
+  "#trash": () => void trash(),
   "#temp": () => void goTo(activePanel(), TEMP),
   "#toTemp": onPanel((panel) => void collect(panel, panel.operands)),
   "#duplicates": onPanel(() => void findDuplicates()),
@@ -4089,6 +4168,7 @@ function loadState() {
     searchAnywhere: saved.searchAnywhere !== false,
     searchFilters: saved.searchFilters !== false,
     tabs: saved.tabs !== false,
+    trash: saved.trash !== false,
   };
   const load = (/** @type {Panel} */ panel, /** @type {any} */ from) => {
     if (typeof from.path === "string") panel.path = from.path;

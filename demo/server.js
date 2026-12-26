@@ -21,7 +21,7 @@
 
   async function start() {
     const go = new Go();
-    go.env = { HOME: "/home/demo", TMPDIR: "/tmp" };
+    go.env = { HOME: "/home/demo", XDG_DATA_HOME: "/var/lib/commander", TMPDIR: "/tmp" }; // a lomtár ne a saját mappában jelenjen meg
     const [disk, program] = await Promise.all([
       unzipped("disk.tar.gz", "application/x-tar").then((response) => response.arrayBuffer()),
       unzipped("server.wasm.gz", "application/wasm").then((response) => WebAssembly.instantiateStreaming(response, go.importObject)),

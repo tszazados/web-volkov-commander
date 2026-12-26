@@ -16,6 +16,8 @@ var demoMount = mount{"memory", "/", "demo"}
 
 func mountOf(string) mount { return demoMount }
 
+func trashMounts() []string { return []string{"/"} }
+
 func pseudoFilesystem(string) bool { return false }
 
 func diskSpace(string) (uint64, uint64) {

@@ -51,6 +51,22 @@ func mountOf(path string) mount {
 	return found
 }
 
+// internalMount: a rendszer belső, fájlkezelésre nem való része-e.
+func internalMount(m mount) bool {
+	return (internalPath.MatchString(m.Path) && !strings.HasPrefix(m.Path, "/run/media/")) || m.Type == "squashfs" || m.Type == "overlay" || pseudoTypes[m.Type]
+}
+
+// trashMounts: amelyik fájlrendszer gyökerében lehet lomtár.
+func trashMounts() []string {
+	result := []string{}
+	for _, m := range mounts() {
+		if !internalMount(m) || m.Path == "/" {
+			result = append(result, m.Path)
+		}
+	}
+	return result
+}
+
 func pseudoFilesystem(path string) bool {
 	return pseudoTypes[mountOf(path).Type]
 }
@@ -67,8 +83,7 @@ func diskSpace(path string) (uint64, uint64) {
 func drives() []drive {
 	byPath := map[string]drive{}
 	for _, m := range mounts() {
-		internal := (internalPath.MatchString(m.Path) && !strings.HasPrefix(m.Path, "/run/media/")) || m.Type == "squashfs" || m.Type == "overlay" || pseudoTypes[m.Type]
-		if (internal && m.Path != "/") || !isDirectory(localFiles{}, m.Path) {
+		if (internalMount(m) && m.Path != "/") || !isDirectory(localFiles{}, m.Path) {
 			continue
 		}
 		if _, err := os.ReadDir(m.Path); err != nil {

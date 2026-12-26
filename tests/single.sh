@@ -3,8 +3,11 @@
 set -e
 cd "$(dirname "$0")/.."
 [ -f dist/commander.php ] || { echo "Run php tools/pack.php first" >&2; exit 1; }
-work=$(mktemp -d)
-trap 'chmod -R u+w "$work"; kill $server 2>/dev/null; rm -rf "$work"' EXIT
+top=$(mktemp -d) # a Commander saját mappája a weblap mellé kerül, tehát ide
+trap 'chmod -R u+w "$top"; kill $server 2>/dev/null; rm -rf "$top"' EXIT
+work=$top/site
+files=$top/files
+mkdir "$work" "$files"
 cp dist/commander.php "$work/"
 chmod 644 "$work/commander.php"
 size=$(wc -c < "$work/commander.php")
@@ -79,6 +82,31 @@ expect "the API without its header" 403 "$(code -b "$work/jar" -d 'action=list&p
 contains "the API" '"items"' "$(api -d 'action=list&path=/')"
 contains "it is not read-only" '"readonly":false,"fixed":false,"single":true' "$(api -d action=setup)"
 
+# ---------------- A lomtár
+odd='árvíz 100% #1.txt'
+mkdir "$files/dir"; echo one > "$files/$odd"; echo two > "$files/dir/two.txt"
+data() { php -r 'echo json_encode(array_map(fn($path) => ["from" => $path], array_slice($argv, 1)));' -- "$@"; }
+trashed() { api -d action=trashlist | php -r 'foreach (json_decode(stream_get_contents(STDIN), true)["items"] as $item) if ($item["path"] === $argv[1]) echo $item["id"];' -- "$1"; }
+contains "two items go to the trash" '"done":true' "$(api -d action=trash --data-urlencode "data=$(data "$files/$odd" "$files/dir")")"
+expect "they are not in their place" "" "$(ls "$files")"
+id=$(trashed "$files/$odd"); other=$(trashed "$files/dir")
+expect "the trash keeps the content" "one two" "$(cat "$id" "$other/two.txt" | tr '\n' ' ' | sed 's/ $//')"
+case "$id" in "$work"/*) echo "FAILED: the trash is inside the website: $id" >&2; exit 1 ;; esac
+echo three > "$files/$odd"
+contains "restoring asks before it overwrites" '"exists":true' "$(api -d action=trashrestore --data-urlencode "data=$(data "$id")")"
+contains "restoring" '"done":true' "$(api -d action=trashrestore -d mode=overwrite --data-urlencode "data=$(data "$id")")"
+expect "the file is back" one "$(cat "$files/$odd")"
+contains "only the trash can be emptied" 'not in the trash' "$(api -d action=trashpurge --data-urlencode "data=$(data "$files/$odd" "$other/two.txt")")"
+contains "deleting from the trash" '"done":true' "$(api -d action=trashpurge --data-urlencode "data=$(data "$other")")"
+expect "it is gone" "" "$(trashed "$files/dir")$(ls "$other" 2>/dev/null)"
+if [ -d /dev/shm ] && [ -w /dev/shm ] && [ "$(id -u)" != 0 ]; then
+  far=$(mktemp -d -p /dev/shm); echo far > "$far/x"
+  answer=$(api -d action=trash --data-urlencode "data=$(data "$far/x")")
+  left=$(ls "$far"); rm -rf "$far"
+  contains "no trash on the system's own drives" '"notrash":true' "$answer"
+  expect "and the file stays there" x "$left"
+fi
+
 # ---------------- Jelszócsere, új változat
 new='a completely new one'
 expect "changing the password needs the present one" 200 "$(code -b "$work/jar" -H "Origin: $url" -d password=wrong --data-urlencode "new=$new" --data-urlencode "again=$new" "$url/?f=password")"
@@ -103,7 +131,7 @@ echo "<?php const ALLOWED_HOSTS = ['127.0.0.1'];" > "$work/files/config.php"
 separate() { curl -s -H 'X-Commander: 1' "$url/api.php" "$@"; }
 contains "separate files: reading" '"items"' "$(separate -d 'action=list&path=/')"
 contains "separate files: always read-only" '"readonly":true,"fixed":true' "$(separate -d action=setup)"
-for action in run save delete upload readonly clipcreate; do
+for action in run save delete trash trashpurge upload readonly clipcreate; do
   contains "separate files: no $action" 'This copy is read-only' "$(separate -d "action=$action&path=/tmp&command=id&on=0")"
 done
 echo "<?php const ALLOWED_HOSTS = ['127.0.0.1']; const FULL_ACCESS = true;" > "$work/files/config.php"

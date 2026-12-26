@@ -148,7 +148,7 @@ function scanItems(string $base, array $names, string $target, bool $move): arra
 
 /**
  * Sorban elvégzi a munkát, és közben jelenti, hol tart: {"at":3,"bytes":1024}. Vége: {"done":true}, vagy
- * {"stop":3,"exists":true} illetve {"stop":3,"error":"…"}, ha a 3-as tételről dönteni kell.
+ * {"stop":3,"exists":true} illetve {"stop":3,"error":"…"}, ha a 3-as tételről dönteni kell; {"stop":3,"notrash":true,"error":"…"}: nem mehet a lomtárba.
  * @param list<array<string, string>> $items @param Closure(array<string, string>, int, Closure(int): void): void $work
  */
 function processItems(array $items, Closure $work): void
@@ -172,6 +172,9 @@ function processItems(array $items, Closure $work): void
                 $work($item, $index, $report);
             } catch (FileExists) {
                 send(['stop' => $index, 'exists' => true]);
+                return;
+            } catch (NoTrash $e) {
+                send(['stop' => $index, 'notrash' => true, 'error' => $e->getMessage()]);
                 return;
             } catch (ApiError $e) {
                 send(['stop' => $index, 'error' => $e->getMessage()]);

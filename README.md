@@ -18,6 +18,7 @@ behind it) · **[Download](https://github.com/tszazados/web-volkov-commander/rel
 - **Find**: by name, content (in documents and archives too), size, date; the results are a panel to work with. Duplicates.
 - **Favorite directories** (Ctrl+D, then a digit) and **tabs** (Ctrl+Up, Ctrl+Left, Right), drawn into the top line of the panel;
   the tabs can be turned off.
+- **Trash**: what F8 deletes can be restored (Shift+F8), on the server and on your own computer, where it is the Recycle Bin.
 - **Many files at once**: multi-rename with undo, synchronize directories, all files below in one panel, temporary panel.
 - **This computer**: a small helper program (Windows, Linux) shows the drives of the computer running the browser, and
   connects to **SFTP, FTPS and FTP** servers. Chrome and Edge can open single folders without it.
@@ -54,7 +55,8 @@ use it nowhere else.
 
 **Where things are kept.** Settings: in your browser, with a copy on the server, so another browser starts with the same. The copy, the
 user menu and the phone's mailbox are in `/var/lib/commander` if that exists and PHP can write it; otherwise the Commander makes a
-hidden folder, `.commander-…`, above the website or next to itself.
+hidden folder, `.commander-…`, above the website or next to itself. The trash is that of the user PHP runs as
+(`~/.local/share/Trash`), or it is in the Commander's folder, or for other disks `.Trash-…` at their top; never inside the website.
 
 **Password.** Change it: F9, Options. Forgot it: upload `commander.php` again. Log out: F10.
 

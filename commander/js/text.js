@@ -30,3 +30,10 @@ export function humanSize(bytes) {
 
 /** @param {number} value @param {number} min @param {number} max */
 export const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+
+/** "26-12-24 18:30" @param {number} time másodperc */
+export function stamp(time) {
+  const date = new Date(time * 1000);
+  const two = (/** @type {number} */ n) => String(n).padStart(2, "0");
+  return `${two(date.getFullYear() % 100)}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+}

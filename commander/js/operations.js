@@ -1,7 +1,7 @@
 // @ts-check
 import { call, stream } from "./api.js";
 import { Dialog } from "./dialog.js";
-import { TEMP, archiveOf, baseName, canLockArchive, dirName, isArchive, isLocal, joinPath, ownerOf, prefixOf, resolvePath } from "./paths.js";
+import { TEMP, archiveOf, baseName, canLockArchive, dirName, hasTrash, isArchive, isLocal, joinPath, outermost, ownerOf, prefixOf, resolvePath } from "./paths.js";
 import { sealWith } from "./passwords.js";
 import { isTemporary } from "./rename.js";
 import { humanSize, shorten } from "./text.js";
@@ -22,6 +22,10 @@ const RENAME_BATCH = 100;
 const SCANNERS = 6;
 const SHOW_MS = 150; // ennél rövidebb műveletnél nem villan fel az ablak
 const OK = [" Ok "];
+
+/** @typedef {"copy" | "move" | "delete" | "trash" | "trashrestore" | "trashpurge"} Action */
+/** A hibaüzenetekbe. @type {Partial<Record<Action, string>>} */
+const VERBS = { trash: "trash", trashrestore: "restore", trashpurge: "delete" };
 
 /** @param {number} count @param {string} one @param {string} many */
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
@@ -127,12 +131,14 @@ async function scan(ui, title, path, items, target = "", move = false) {
 
 /**
  * Végigviszi a tételeket a szerveren, és a kérdéses pontokon a felhasználót kérdezi.
- * @param {Ui} ui @param {"copy" | "move" | "delete"} action @param {string} title @param {Entry[]} entries
+ * @param {Ui} ui @param {Action} action @param {string} title @param {Entry[]} entries
  * @param {(entry: Entry, index: number, bytes: number) => string[]} describeProgress
  * @param {"ask" | "overwrite"} [mode] mi legyen a meglévő fájlokkal
+ * @param {(entry: Entry, reason: string) => void} [refused] ami nem mehet a lomtárba
  * @returns {Promise<boolean>} false, ha megszakították
  */
-async function processEntries(ui, action, title, entries, describeProgress, mode = "ask") {
+async function processEntries(ui, action, title, entries, describeProgress, mode = "ask", refused = () => {}) {
+  const verb = VERBS[action] ?? action;
   const progress = openProgress(ui, title, []);
   let first = "";
   let skipErrors = false;
@@ -147,12 +153,18 @@ async function processEntries(ui, action, title, entries, describeProgress, mode
       const data = JSON.stringify(batch.map(({ from, to, remove, dir }) => ({ from, to, remove, dir })));
       let stopped = null;
       let done = false;
-      for await (const message of stream({ action, data, mode, first }, progress.signal)) {
-        if (message.at !== undefined) progress.update(describeProgress(batch[message.at], index + message.at, message.bytes ?? 0));
-        if (message.archive) progress.update(["Updating the archive", message.archive, "", bar(message.size ? (message.bytes ?? 0) / message.size : 0)]);
-        if (message.failed) throw new Error(message.failed);
-        if (message.stop !== undefined) stopped = message;
-        if (message.done) done = true;
+      try {
+        for await (const message of stream({ action, data, mode, first }, progress.signal)) {
+          if (message.at !== undefined) progress.update(describeProgress(batch[message.at], index + message.at, message.bytes ?? 0));
+          if (message.archive) progress.update(["Updating the archive", message.archive, "", bar(message.size ? (message.bytes ?? 0) / message.size : 0)]);
+          if (message.failed) throw new Error(message.failed);
+          if (message.stop !== undefined) stopped = message;
+          if (message.done) done = true;
+        }
+      } catch (error) {
+        if (action !== "trash" || messageOf(error) !== "Unknown action") throw error;
+        for (const entry of batch) refused(entry, "The helper program is too old for the trash");
+        done = true;
       }
       first = "";
       if (!stopped) {
@@ -163,15 +175,21 @@ async function processEntries(ui, action, title, entries, describeProgress, mode
 
       index += stopped.stop ?? 0;
       const entry = entries[index];
+      if (stopped.notrash) {
+        refused(entry, stopped.error ?? "");
+        index++;
+        continue;
+      }
       if (stopped.exists) {
+        const append = action !== "trashrestore";
         const answer = await ui.ask({
-          title, error: true, buttons: ["Overwrite", "All", "aPpend", "Skip"],
+          title, error: true, buttons: ["Overwrite", "All", ...(append ? ["aPpend"] : []), "Skip"],
           text: ["The following file exists", shorten(entry.to ?? "", WIDTH), "Do you wish to write over the old file?"],
         });
         if (!answer) return false;
         if (answer.button === 0) first = "overwrite";
         else if (answer.button === 1) mode = "overwrite";
-        else if (answer.button === 2) first = "append";
+        else if (answer.button === 2 && append) first = "append";
         else index++;
         continue;
       }
@@ -179,7 +197,7 @@ async function processEntries(ui, action, title, entries, describeProgress, mode
       if (!skipErrors) {
         const answer = await ui.ask({
           title, error: true, buttons: ["Skip", "skip All", "Cancel"],
-          text: [`Can't ${action} the ${entry.dir ? "directory" : "file"}`, entry.from, stopped.error ?? ""].map((line) => shorten(line, WIDTH)),
+          text: [`Can't ${verb} the ${entry.dir ? "directory" : "file"}`, entry.to && action === "trashrestore" ? entry.to : entry.from, stopped.error ?? ""].map((line) => shorten(line, WIDTH)),
         });
         if (!answer || answer.button === 2) return false;
         skipErrors = answer.button === 1;
@@ -190,7 +208,7 @@ async function processEntries(ui, action, title, entries, describeProgress, mode
     }
     return true;
   } catch (error) {
-    if (!progress.signal.aborted) await fail(ui, title, `Can't ${action} the files`, messageOf(error));
+    if (!progress.signal.aborted) await fail(ui, title, `Can't ${verb} the files`, messageOf(error));
     // A szerver a következő jelentésnél veszi észre a bontást, és akkor takarít.
     else await new Promise((resolve) => setTimeout(resolve, 300));
     return false;
@@ -326,7 +344,7 @@ export async function syncFiles(ui, { right, left }) {
     const names = deletes.map(({ from, dir }) => from + (dir ? "/" : ""));
     const answer = await ui.ask({
       title, error: true, buttons: ["Cancel", "Delete them"],
-      text: [`${plural(deletes.length, "item", "items")} will be deleted from the ${sides}:`, "",
+      text: [`${plural(deletes.length, "item", "items")} will be permanently deleted from the ${sides}:`, "",
         ...names.slice(0, DELETE_LINES).map((name) => shorten(name, WIDTH)), ...(names.length > DELETE_LINES ? [`and ${names.length - DELETE_LINES} more`] : [])],
     });
     if (answer?.button !== 1) return null;
@@ -343,10 +361,14 @@ export async function syncFiles(ui, { right, left }) {
   return true;
 }
 
-/** F8, végleges törlés. @param {Ui} ui @param {string} path @param {Item[]} items @returns {Promise<boolean | null>} */
-export async function deleteItems(ui, path, items) {
+/**
+ * F8. @param {Ui} ui @param {string} path @param {Item[]} items @param {boolean} trash a lomtárba, ha ott, ahol a fájlok vannak, van ilyen
+ * @returns {Promise<boolean | null>} null, ha el sem kezdődött; false, ha megszakadt
+ */
+export async function deleteItems(ui, path, items, trash) {
   const title = " Delete ";
-  const buttons = [" Delete", "Cancel "];
+  const possible = trash && items.some((item) => hasTrash(joinPath(path, item.fullName)));
+  const buttons = possible ? ["move to Trash", "Delete permanently", "Cancel"] : [" Delete", "Cancel "];
   const [item] = items;
   const answer = await ui.ask({
     title, buttons,
@@ -354,7 +376,45 @@ export async function deleteItems(ui, path, items) {
       ? ["You have selected", describe(items)]
       : [`Do you wish to delete${item.dir ? " the directory" : ""}`, item.dir ? `"${shorten(item.fullName, WIDTH - 2)}"` : shorten(item.fullName, WIDTH)],
   });
-  if (!answer || answer.button === 1) return null;
+  if (!answer || answer.button === buttons.length - 1) return null;
+  return possible && answer.button === 0 ? trashItems(ui, title, path, items) : deleteForever(ui, title, path, items);
+}
+
+/** A lomtárba; ami oda nem mehet, arra a végén rákérdez. @param {Ui} ui @param {string} title @param {string} path @param {Item[]} items */
+async function trashItems(ui, title, path, items) {
+  const byPath = new Map(items.map((item) => [joinPath(path, item.fullName), item]));
+  const chosen = outermost([...byPath.keys()]);
+  /** @type {Item[]} */
+  const left = [];
+  let reason = "There is no trash in archives, local folders and network connections";
+  const refuse = (/** @type {string} */ from) => left.push(/** @type {Item} */ (byPath.get(from)));
+  const entries = chosen.filter(hasTrash).map((from) => ({ from, dir: byPath.get(from)?.dir === true, size: 0 }));
+  for (const from of chosen) if (!hasTrash(from)) refuse(from);
+  const done = await processEntries(ui, "trash", title, entries, (entry, index) => [
+    "Moving to the trash", entry.from, `Total: ${index + 1} of ${entries.length}`, bar(index / entries.length),
+  ], "ask", (entry, why) => {
+    refuse(entry.from);
+    reason = why;
+  });
+  if (!done || !left.length) return done;
+  const answer = await ui.ask({
+    title, error: true, buttons: ["Cancel", "Delete permanently"],
+    text: [left.length === 1 ? "This can't go to the trash:" : `${describe(left)} can't go to the trash:`, ...(left.length === 1 ? [shorten(left[0].fullName, WIDTH)] : []), shorten(reason, WIDTH)],
+  });
+  return answer?.button === 1 ? (await deleteForever(ui, title, path, left)) === true : false;
+}
+
+/**
+ * A lomtár tételei vissza a helyükre, vagy végleg törölve; az entries from-ja a mostani helyük, a to a régi.
+ * @param {Ui} ui @param {"trashrestore" | "trashpurge"} action @param {Entry[]} entries
+ */
+export const trashWork = (ui, action, entries) =>
+  processEntries(ui, action, " Trash ", entries, (entry, index) => [
+    action === "trashrestore" ? "Restoring" : "Deleting permanently", entry.to ?? entry.from, `Total: ${index + 1} of ${entries.length}`, bar(index / entries.length),
+  ]);
+
+/** @param {Ui} ui @param {string} title @param {string} path @param {Item[]} items @returns {Promise<boolean | null>} */
+async function deleteForever(ui, title, path, items) {
   let entries = await scan(ui, title, path, items);
   if (!entries) return null;
 

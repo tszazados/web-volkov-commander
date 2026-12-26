@@ -210,6 +210,10 @@ func dispatch(q request) (any, error) {
 		return scanAction(q)
 	case "copy", "move", "delete":
 		return nil, processAction(q)
+	case "trash", "trashrestore", "trashpurge":
+		return nil, trashAction(q)
+	case "trashlist":
+		return trashListAction()
 	case "sizes":
 		return nil, sizesAction(q)
 	case "tree":

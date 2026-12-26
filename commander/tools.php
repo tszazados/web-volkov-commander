@@ -20,7 +20,7 @@ const MEDIA_PIECE = 4 << 20;
 /** A Commander saját fájljai a configDir() mappában; ezek ilyenkor is menthetők. */
 const OWN_FILES = ['setup.json', 'vc.mnu', 'vc.ext'];
 /** Amelyik kérés a szerveren bármit megváltoztathat. A saját jelszó nélküli változatban a telefonok sem változhatnak. */
-const CHANGING_ACTIONS = ['run', 'copy', 'move', 'delete', 'mkdir', 'save', 'attributes', 'upload', 'mkdirs', 'remove', 'pack'];
+const CHANGING_ACTIONS = ['run', 'copy', 'move', 'delete', 'mkdir', 'save', 'attributes', 'upload', 'mkdirs', 'remove', 'pack', 'trash', 'trashrestore', 'trashpurge'];
 /** Ezekbe a fájlrendszerekbe a keresés nem megy bele: nem valódi fájlok, és némelyik olvasása örökre várna. */
 const PSEUDO_FILESYSTEMS = ['proc', 'sysfs', 'devtmpfs', 'devpts', 'cgroup', 'cgroup2', 'securityfs', 'debugfs',
     'tracefs', 'pstore', 'bpf', 'mqueue', 'hugetlbfs', 'configfs', 'fusectl', 'autofs', 'binfmt_misc', 'efivarfs'];

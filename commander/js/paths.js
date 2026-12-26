@@ -103,6 +103,18 @@ export const openedArchives = new Set();
 /** Az archívum, amelyikben az útvonal van, vagy "". @param {string} path */
 export const archiveOf = (path) => [...openedArchives].find((archive) => path === archive || path.startsWith(`${archive}/`)) ?? "";
 
+/** Van-e ott lomtár: a szerveren és a segédprogram gépén, de hálózaton, helyi mappában és archívumban nincs. @param {string} path */
+export const hasTrash = (path) => !isLocal(path) && !isNetwork(path) && !archiveOf(dirName(path));
+
+/** Amelyik nem egy másik kiválasztott mappa része: a mappával együtt az is megy. @param {string[]} chosen */
+export function outermost(chosen) {
+  const all = new Set(chosen);
+  return [...all].filter((path) => {
+    for (let at = path.lastIndexOf("/"); at > 0; at = path.lastIndexOf("/", at - 1)) if (all.has(path.slice(0, at))) return false;
+    return true;
+  });
+}
+
 /** A . és .. feloldása; a gyökérből nem lehet kilépni. @param {string} path */
 export function normalize(path) {
   const { drive, rest } = splitDrive(path);

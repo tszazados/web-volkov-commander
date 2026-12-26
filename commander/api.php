@@ -13,6 +13,9 @@ declare(strict_types=1);
  *   action=copy data mode first         másolás (data: [{from, to}], first: csak az első tétel módja)
  *   action=move data mode first         átnevezés vagy áthelyezés; {from, remove: true}: a kiürült mappa törlése
  *   action=delete data                  végleges törlés (data: [{from}])
+ *   action=trash data                   a lomtárba; ami oda nem mehet, annál notrash (trash.php)
+ *   action=trashlist                    a lomtár tartalma
+ *   action=trashrestore data mode first, action=trashpurge data   vissza a helyére, végleges törlés (data: [{from: id}])
  *   action=mkdir path name              mappakészítés
  *   action=read path offset length      egy fájl darabja
  *   action=find path offset text        keresés egy fájlban (text: base64)
@@ -120,6 +123,7 @@ function diskSpace(string $path): array
 }
 
 require __DIR__ . '/operations.php';
+require __DIR__ . '/trash.php';
 require __DIR__ . '/tools.php';
 require __DIR__ . '/transfer.php';
 require __DIR__ . '/archive.php';
@@ -191,6 +195,12 @@ function mountOf(string $path): array
     return $mount;
 }
 
+/** A rendszer belső, fájlkezelésre nem való része-e. @param array{path: string, type: string} $mount */
+function internalMount(array $mount): bool
+{
+    return preg_match('#^/(proc|sys|dev|run)(/|$)(?!media/)#', $mount['path']) || in_array($mount['type'], ['squashfs', 'overlay'], true);
+}
+
 /**
  * Amit a df is mutat, a rendszer belső, fájlkezelésre nem való részei és a nem olvasható helyek nélkül.
  * @return list<array{device: string, path: string, type: string, total: float, free: float}>
@@ -200,8 +210,7 @@ function drives(): array
     $drives = [];
     foreach (mounts() as $mount) {
         $path = $mount['path'];
-        $internal = preg_match('#^/(proc|sys|dev|run)(/|$)(?!media/)#', $path) || in_array($mount['type'], ['squashfs', 'overlay'], true);
-        if (($internal && $path !== '/') || !is_dir($path) || !is_readable($path)) {
+        if ((internalMount($mount) && $path !== '/') || !is_dir($path) || !is_readable($path)) {
             continue;
         }
         $space = diskSpace($path);
@@ -389,6 +398,10 @@ try {
             ? removeEmptied($item['from'])
             : moveItem($item['from'], $item['to'], $modeOf($index), $report)),
         'delete' => processItems(listParam(), fn(array $item) => deleteItem($item['from'])),
+        'trash' => processItems(listParam(), fn(array $item) => trashItem($item['from'])),
+        'trashlist' => trashList(),
+        'trashrestore' => processItems(listParam(), fn(array $item, int $index) => restoreItem($item['from'], $modeOf($index))),
+        'trashpurge' => processItems(listParam(), fn(array $item, int $index, Closure $report) => purgeItem($item['from'], $report)),
         'read' => readPart(param('path'), (int) param('offset'), (int) param('length')),
         'scan' => ['items' => scanItems(param('path'), listParam(), param('target'), param('move') === '1')],
         'mkdir' => makeDirectory(param('path'), param('name')),

@@ -248,6 +248,14 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   list of deletions is shown first; these files don't go to the trash. What
   can't be read is never touched.
 
+**Download link** (Ctrl+K)
+  An address from which anybody can download the file under the cursor, without
+  logging in, for an hour, a day, a week or 30 days. It goes to the clipboard.
+  Only for files on the server; pack a directory first. The Links button, or
+  Ctrl+K on the ".." line, shows the ones that still work and how many times
+  they were used; Del ends one. Choosing a new password ends them all.
+  Only commander.php can do this, the separate files can't.
+
 **Background jobs** (Shift+F2)
   Copying, moving, packing, deleting and synchronizing can go on in the
   background while you do something else.

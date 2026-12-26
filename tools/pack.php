@@ -124,7 +124,7 @@ $stub = (string) file_get_contents(__DIR__ . '/single-stub.php');
 preg_match_all('/^function (\w+)/m', $stub, $m);
 $names = array_map(strtolower(...), $m[1]);
 $code = '';
-foreach (['api.php' => 'api', 'operations.php' => '', 'trash.php' => '', 'tools.php' => '', 'transfer.php' => '', 'archive.php' => '', 'clip.php' => '', 'clip/box.php' => 'clipBox'] as $file => $main) {
+foreach (['api.php' => 'api', 'operations.php' => '', 'trash.php' => '', 'share.php' => '', 'tools.php' => '', 'transfer.php' => '', 'archive.php' => '', 'clip.php' => '', 'clip/box.php' => 'clipBox'] as $file => $main) {
     [$declared, $running, $functions] = splitProgram("$root/commander/$file");
     if ($main === '' && trim(preg_replace('#//.*|/\*.*?\*/#s', '', $running)) !== '') {
         fwrite(STDERR, "$file: statements outside the functions\n");

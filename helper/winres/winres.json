@@ -1,7 +1,7 @@
 {
   "RT_GROUP_ICON": { "#1": { "0000": "icon.png" } },
   "RT_MANIFEST": { "#1": { "0409": {
-    "identity": { "name": "tszazados.WebCommander", "version": "0.21.0.0" },
+    "identity": { "name": "tszazados.WebCommander", "version": "0.22.0.0" },
     "description": "tszazados' web commander",
     "minimum-os": "win10",
     "execution-level": "as invoker",
@@ -10,14 +10,14 @@
     "long-path-aware": true
   } } },
   "RT_VERSION": { "#1": { "0000": {
-    "fixed": { "file_version": "0.21.0.0", "product_version": "0.21.0.0" },
+    "fixed": { "file_version": "0.22.0.0", "product_version": "0.22.0.0" },
     "info": { "0409": {
       "CompanyName": "tszazados (Opus 5.6)",
       "LegalCopyright": "Free software, GNU AGPL 3.0, github.com/tszazados/web-volkov-commander",
       "FileDescription": "tszazados' web commander",
       "ProductName": "tszazados' web commander",
       "OriginalFilename": "web-volkov-commander-helper.exe",
-      "FileVersion": "0.21.0", "ProductVersion": "0.21.0"
+      "FileVersion": "0.22.0", "ProductVersion": "0.22.0"
     } }
   } } }
 }

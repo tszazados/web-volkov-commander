@@ -232,9 +232,6 @@ function loginCookie(string $value, int $expires, string $home): void
 /** @param array<string, string> $fields the password fields: name => label @param list<string> $notes under the form */
 function loginPage(string $message, int $status, array $fields = [], string $button = 'Login', string $error = '', array $notes = []): never
 {
-    http_response_code($status);
-    header('Content-Type: text/html; charset=utf-8');
-    header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
     $form = '';
     foreach ($fields as $name => $label) {
         $kind = $name === 'password' ? 'current-password' : 'new-password';
@@ -244,7 +241,15 @@ function loginPage(string $message, int $status, array $fields = [], string $but
     $form = $form === '' ? '' : "  <form method=\"post\">\n$form    <button>" . htmlspecialchars($button) . "</button>\n  </form>\n";
     $error = $error === '' ? '' : '  <p class="error">' . htmlspecialchars($error) . "</p>\n";
     $notes = implode('', array_map(fn(string $note) => '  <p>' . htmlspecialchars($note) . "</p>\n", $notes));
-    $message = htmlspecialchars($message);
+    simplePage("$error  <p>" . htmlspecialchars($message) . "</p>\n$form$notes", $status);
+}
+
+/** A page without the Commander: the login, and what a download link shows. @param string $content HTML */
+function simplePage(string $content, int $status): never
+{
+    http_response_code($status);
+    header('Content-Type: text/html; charset=utf-8');
+    header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
     echo <<<HTML
         <!DOCTYPE html>
         <html lang="en">
@@ -259,14 +264,13 @@ function loginPage(string $message, int $status, array $fields = [], string $but
             h1 { font-size: 1em; }
             label { display: block; margin-bottom: .6em; }
             input { display: block; background: #00a8a8; color: #000; border: 0; padding: .3em .5em; font: inherit; width: 22em; max-width: 90%; }
-            button { background: #000; color: #fff; border: 0; padding: .3em 1.2em; font: inherit; }
+            button, .button { background: #000; color: #fff; border: 0; padding: .3em 1.2em; font: inherit; text-decoration: none; display: inline-block; }
             .error { background: #a80000; color: #fff; padding: .3em .6em; }
           </style>
         </head>
         <body><main>
           <h1>tszazados' web commander</h1>
-        $error  <p>$message</p>
-        $form$notes</main></body></html>
+        $content</main></body></html>
 
         HTML;
     exit;
@@ -461,6 +465,36 @@ function setupProgram(array $arguments): never
     exit(0);
 }
 
+// ------------------------------------------------------------------ Download links
+
+/**
+ * A file its owner shared for a while: get/<id> is a page about it, get/<id>/file is the file. Nobody logs in here, so it gives
+ * only what the record of the link names. The page also keeps the chat programs' link previews from downloading the file.
+ */
+function sharedFile(string $path): never
+{
+    header('X-Robots-Tag: noindex');
+    [, $id, $what] = explode('/', $path, 3) + ['', '', ''];
+    $link = $what === '' || $what === 'file' ? sharedLink($id) : null;
+    try {
+        $file = $link ? openFile($link['path']) : null;
+    } catch (ApiError) {
+        $file = null;
+    }
+    if (!$file) {
+        simplePage("  <p>This download link has expired, or the file is not there any more.</p>\n", 404);
+    }
+    $name = basename($link['path']);
+    if ($what === 'file') {
+        sendShared($file, $id, $name);
+        exit;
+    }
+    $size = fstat($file)['size'];
+    $unit = $size > 0 ? min(4, (int) floor(log($size, 1024))) : 0;
+    $about = round($size / 1024 ** $unit, $unit ? 1 : 0) . ' ' . ['bytes', 'KB', 'MB', 'GB', 'TB'][$unit] . ', until ' . gmdate('Y-m-d H:i', $link['expires']) . ' UTC';
+    simplePage('  <p><b>' . htmlspecialchars($name, ENT_QUOTES | ENT_SUBSTITUTE) . "</b></p>\n  <p>$about</p>\n  <p><a class=\"button\" href=\"?f=get/$id/file\">Download</a></p>\n", 200);
+}
+
 // ------------------------------------------------------------------ The web page
 
 /** @param array<string, string> $changes in the text of the file */
@@ -579,6 +613,9 @@ function singleMain(): void
     if (str_starts_with($path, 'clip/')) {
         $relative = isset($_GET['f']) ? ['href="page.css"' => 'href="?f=clip/page.css"', 'src="page.js"' => 'src="?f=clip/page.js"', 'href="web-commander.apk"' => 'href="?f=clip/web-commander.apk"'] : [];
         $path === 'clip/' ? singleFile('clip/index.html', $relative) : singleFile($path);
+    }
+    if (str_starts_with($path, 'get/')) {
+        sharedFile($path);
     }
     if (!loggedIn()) {
         if ($path !== '') {

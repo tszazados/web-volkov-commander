@@ -107,11 +107,45 @@ if [ -d /dev/shm ] && [ -w /dev/shm ] && [ "$(id -u)" != 0 ]; then
   expect "and the file stays there" x "$left"
 fi
 
+# ---------------- Letöltési linkek
+shared='jelentés "2026" <b>.html'
+printf '<script>alert(1)</script> 0123456789' > "$files/$shared"
+expect "logged out nobody can make a link" 401 "$(code -H 'X-Commander: 1' -d "action=share&path=/etc/passwd&hours=1" "$url/?f=api.php")"
+share() { api -d action=share --data-urlencode "path=$1" -d "hours=$2" | sed -n 's/.*"id":"\([0-9a-f]*\)".*/\1/p'; }
+contains "a directory has no link" 'Not a regular file' "$(api -d action=share --data-urlencode "path=$files" -d hours=1)"
+contains "nor for more than a month" 'Invalid parameter' "$(api -d action=share --data-urlencode "path=$files/$shared" -d hours=9999)"
+link=$(share "$files/$shared" 24)
+expect "a link" 32 "$(printf %s "$link" | wc -c)"
+page=$(curl -s "$url/?f=get/$link")
+contains "its page, without a login" 'jelentés &quot;2026&quot; &lt;b&gt;.html' "$page"
+case "$page" in *"$files"*) echo "FAILED: the page shows where the file is" >&2; exit 1 ;; esac
+curl -s -D "$work/head" "$url/?f=get/$link/file" | cmp - "$files/$shared" && echo "ok the file, without a login"
+contains "only as a download" 'attachment; filename="jelent__s _2026_ _b_.html"' "$(cat "$work/head")"
+contains "never as a page" 'application/octet-stream' "$(cat "$work/head")"
+tag=$(sed -n 's/^ETag: \(.*\)\r$/\1/p' "$work/head")
+expect "a broken download goes on" 0123456789 "$(curl -s -H 'Range: bytes=26-' -H "If-Range: $tag" "$url/?f=get/$link/file")"
+expect "but starts again if the file changed" 200 "$(code -H 'Range: bytes=26-' -H 'If-Range: "1-1"' "$url/?f=get/$link/file")"
+expect "a range outside" 416 "$(code -H 'Range: bytes=999-' "$url/?f=get/$link/file")"
+contains "the downloads are counted" '"count":2,"missing":false' "$(api -d action=sharelist)"
+for path in "get/" "get/$(printf %032d 0)" "get/$link/other" "get/../api.php" "get/$link/file/x" "get/$link%00"; do
+  expect "nothing else: $path" 404 "$(code "$url/?f=$path")"
+done
+expect "the link gives no other rights" 401 "$(code -H 'X-Commander: 1' -d 'action=list&path=/' "$url/?f=api.php")"
+second=$(share "$files/$shared" 1)
+record=$(find "$top" -path "*/links/$second"); sed -i 's/"expires":[0-9]*/"expires":1000/' "$record"
+expect "an expired link" 404 "$(code "$url/?f=get/$second/file")"
+[ ! -e "$record" ] && echo "ok is deleted"
+contains "ending a link" '"removed":true' "$(api -d "action=shareend&id=$link")"
+expect "it doesn't work any more" 404 "$(code "$url/?f=get/$link/file")"
+last=$(share "$files/$shared" 1)
+expect "the last one works" 200 "$(code "$url/?f=get/$last")"
+
 # ---------------- Jelszócsere, új változat
 new='a completely new one'
 expect "changing the password needs the present one" 200 "$(code -b "$work/jar" -H "Origin: $url" -d password=wrong --data-urlencode "new=$new" --data-urlencode "again=$new" "$url/?f=password")"
 expect "changing the password" 303 "$(code -b "$work/jar" -c "$work/jar2" -H "Origin: $url" --data-urlencode "password=$password" --data-urlencode "new=$new" --data-urlencode "again=$new" "$url/?f=password")"
 expect "the other browsers are logged out" 401 "$(code -b "$work/jar" "$url/?f=js/main.js")"
+expect "the download links ended too" 404 "$(code "$url/?f=get/$last")"
 expect "this one is not" 200 "$(code -b "$work/jar2" "$url/?f=js/main.js")"
 php dist/commander.php upgrade "$work/commander.php" > /dev/null
 expect "an upgrade from the command line keeps the password" 200 "$(code -b "$work/jar2" "$url/?f=js/main.js")"
@@ -130,6 +164,7 @@ expect "separate files: without config.php nothing" 500 "$(code -H 'X-Commander:
 echo "<?php const ALLOWED_HOSTS = ['127.0.0.1'];" > "$work/files/config.php"
 separate() { curl -s -H 'X-Commander: 1' "$url/api.php" "$@"; }
 contains "separate files: reading" '"items"' "$(separate -d 'action=list&path=/')"
+contains "separate files: no download links" "Only commander.php" "$(separate -d 'action=share&path=/etc/hostname&hours=1')"
 contains "separate files: always read-only" '"readonly":true,"fixed":true' "$(separate -d action=setup)"
 for action in run save delete trash trashpurge upload readonly clipcreate; do
   contains "separate files: no $action" 'This copy is read-only' "$(separate -d "action=$action&path=/tmp&command=id&on=0")"

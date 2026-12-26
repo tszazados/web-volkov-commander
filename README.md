@@ -19,6 +19,7 @@ behind it) · **[Download](https://github.com/tszazados/web-volkov-commander/rel
 - **Favorite directories** (Ctrl+D, then a digit) and **tabs** (Ctrl+Up, Ctrl+Left, Right), drawn into the top line of the panel;
   the tabs can be turned off.
 - **Trash**: what F8 deletes can be restored (Shift+F8), on the server and on your own computer, where it is the Recycle Bin.
+- **Download links** for a file on the server (Ctrl+K): whoever has the link needs no login, until it expires or you end it.
 - **Background jobs**: copying, moving, packing and deleting can go on in the background, one after the other in a queue, while you work (Shift+F2 shows them).
 - **Compare two files** side by side (Shift+F3), with the differing words marked; from any two places.
 - **Many files at once**: multi-rename with undo, synchronize directories, all files below in one panel, temporary panel.
@@ -137,6 +138,8 @@ in `helper/update.pub`, then `UPDATE_KEY=key.pem tools/sign-update.sh` after bui
   `SameSite=Strict` cookie for 24 hours, and it refuses plain HTTP. It never runs without a password. The separate files rely on the web
   server's password, answer only to the host names in `config.php`, and are read-only by default. Other web pages can't send requests in
   either case. Read-only mode for `commander.php`: F9, Options; the red lock on the panels shows it.
+- **Download links** (only in `commander.php`): a link is 128 random bits, gives one file, only as a download, and ends in at most 31
+  days, or when the password changes. The records are in the Commander's own private folder.
 - **The helper** listens only on 127.0.0.1, and a page gets in only with the code the helper shows. Running commands is off, and can
   be allowed only in the helper's own menu, never by a page. It downloads nothing, and accepts only upgrades signed with the
   release key.

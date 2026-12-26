@@ -43,6 +43,8 @@ declare(strict_types=1);
  *   action=bulk data                    több fájl egy válaszban (data: útvonalak)
  *   action=unstage staged               az átmeneti mappa törlése
  *   action=clipcreate, clipoffer, clipremove   a telefonos vágólap csatornái (clip.php)
+ *   action=share path hours             ideiglenes letöltési link egy fájlhoz (share.php)
+ *   action=sharelist, action=shareend id   az érvényes linkek; egy link megszüntetése
  *
  * Ha egy útvonal tömörített fájl belsejébe vezet, a kérést a helper/ mappa programja végzi el (archive.php).
  *
@@ -124,6 +126,7 @@ function diskSpace(string $path): array
 
 require __DIR__ . '/operations.php';
 require __DIR__ . '/trash.php';
+require __DIR__ . '/share.php';
 require __DIR__ . '/tools.php';
 require __DIR__ . '/transfer.php';
 require __DIR__ . '/archive.php';
@@ -429,6 +432,9 @@ try {
         'clipcreate' => clipCreate(),
         'clipoffer' => clipOffer(),
         'clipremove' => clipRemove(),
+        'share' => shareCreate(param('path'), (int) param('hours')),
+        'sharelist' => shareList(),
+        'shareend' => shareRemove(param('id')),
         'stop' => stopCommand((int) param('pid'), param('force') === '1'),
         default => throw new ApiError('Unknown action'),
     };

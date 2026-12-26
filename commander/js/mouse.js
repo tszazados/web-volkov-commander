@@ -7,7 +7,7 @@ import { isClick } from "./screen.js";
  */
 
 /** A feliratokban szereplő billentyűk. @type {Record<string, string>} */
-const KEYS = { Enter: "Enter", Esc: "Escape", Space: " ", Del: "Delete", Backspace: "Backspace", Tab: "Tab", F8: "F8", "=": "=", O: "o", Ins: "Insert", E: "e" };
+const KEYS = { Enter: "Enter", Esc: "Escape", Space: " ", Del: "Delete", Backspace: "Backspace", Tab: "Tab", F3: "F3", F8: "F8", "=": "=", O: "o", Ins: "Insert", E: "e" };
 
 /**
  * Egy ablak: mellé kattintva bezárul, a belsejében az üres hely nem csinál semmit.

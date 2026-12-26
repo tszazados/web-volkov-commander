@@ -144,6 +144,7 @@ export async function mediaAddress(path, type, signal) {
 
 /** Az egész fájl bájtjai, méretkorlát nélkül. @param {string} path @param {AbortSignal} signal */
 export async function wholeFile(path, signal) {
+  if (isLocal(path)) return new Uint8Array(await (await local_.wholeFile(path)).arrayBuffer());
   return new Uint8Array(await (await remoteRequest(path, { action: "download", path }, signal)).arrayBuffer());
 }
 

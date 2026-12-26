@@ -248,6 +248,18 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   list of deletions is shown first; these files don't go to the trash. What
   can't be read is never touched.
 
+**Compare two files** (Shift+F3)
+  Shows the two files side by side, from any two places. Select them in one
+  panel, or put the cursor on one of them: the other panel gives the file with
+  the same name, or if it has none, the one under its cursor. In the window of
+  Synchronize directories F3 compares the two files of the line.
+    F8, Enter, Space  Next difference     F7, Backspace  The previous one
+    F2                Spaces don't count  Left, Right    Scroll long lines
+  Yellow lines have changed, their differing parts are marked; red ones are
+  only on the left, green ones only on the right. The right edge shows where
+  the differences are, click on it to go there. Of files that are not text the
+  bytes are compared.
+
 **Keyboard** (F9, Options)
   Every key of the panels, the viewer and the editor can be changed; commands
   that have no key can get one. The keys of the windows, the arrows, Enter and

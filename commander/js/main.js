@@ -11,12 +11,13 @@ import { MediaView, isMedia } from "./media.js";
 import { Editor } from "./editor.js";
 import { Help } from "./help.js";
 import { SCHEMES } from "./colors.js";
+import { DiffView, sameBytes } from "./differ.js";
 import { DENSITIES } from "./grid.js";
 import { DirTree, TreeDialog } from "./tree.js";
 import { FindWindow } from "./finder.js";
 import { CLOCK_WIDTH, Saver, drawClock } from "./saver.js";
 import { copyOrMove, deleteItems, makeDirectory, packFiles, renameSteps, syncFiles, transferInto, trashWork } from "./operations.js";
-import { call, loadFile, loadImage, loadText, saveFile, server, stream } from "./api.js";
+import { call, loadFile, loadImage, loadText, readPart, saveFile, server, stream, wholeFile } from "./api.js";
 import { canShareFiles, copiedAs, copiedFiles, copiedId, forgetCopied, onThisComputer, pastedFiles, pathList, rememberFiles, shareFiles, shareFolder } from "./clipboard.js";
 import { groupDigits, humanSize, shorten } from "./text.js";
 import { ARCHIVE, HIDDEN, READONLY, SYSTEM, TEMP, archiveOf, baseName, canCreateArchive, dirName, folderOf, isWindows, nativePath, quote, isArchive, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, listDirectory, maybeInArchive, loadDrives, loadInfo, makeItem, maskToRegExp, networkName, opensOnEnter, prefixOf, resolvePath } from "./files.js";
@@ -75,6 +76,7 @@ const KEY_LABELS = {
   modal: ["Help", "", "", "", "", "", "", "", "", "Quit"],
   image: ["", "", "Quit", "Text", "", "", "", "", "", "Quit"],
   pdf: ["Help", "Width", "Quit", "Text", "Page", "", "Search", "", "", "Quit"],
+  diff: ["Help", "Spaces", "Quit", "", "", "", "Prev", "Next", "", "Quit"],
   media: ["Help", "Pause", "Quit", "Text", "", "", "", "", "", "Quit"],
 };
 
@@ -153,6 +155,8 @@ let shownImage = null;
 let shownPdf = null;
 /** F3 egy videón vagy hangfájlon: a lejátszó; közben ez az overlay. @type {MediaView | null} */
 let shownMedia = null;
+/** Két fájl egymás mellett; közben ez az overlay. @type {{ view: DiffView, close: () => void } | null} */
+let shownDiff = null;
 /** Alt+betű: gyorskeresés a panelen. */
 let speed = /** @type {{ text: string } | null} */ (null);
 /** F10 után: a képernyő a parancsok kimenetét mutatja, és egy billentyűre újraindul. */
@@ -1919,6 +1923,81 @@ async function compareContents(rows, roots, signal, say) {
   });
 }
 
+// ------------------------------------------------------------------ Két fájl összehasonlítása
+
+const COMPARE_LIMIT = 32 << 20;
+
+/** @type {Overlay} */
+const diffOverlay = {
+  hasCursor: false, draw: () => {}, key: (key) => {
+    if (["Escape", "F3", "F10"].includes(key)) shownDiff?.close();
+    else if (key === "F1") void showHelp();
+    else shownDiff?.view.key(key);
+  },
+};
+
+/** A két kiválasztott fájl, a bal oldali elöl; ha nem egyértelmű, a kurzor alatti és a párja a másik panelen. @returns {[string, string] | null} */
+function twoFiles() {
+  const panel = activePanel();
+  if (!panel.visible || panel.kind !== "files") return null;
+  const full = (/** @type {Panel} */ from, /** @type {Item} */ item) => joinPath(from.path, item.fullName);
+  const selected = panel.operands.filter((item) => item.selected);
+  if (selected.length > 1) return selected.length === 2 && !selected.some((item) => item.dir) ? [full(panel, selected[0]), full(panel, selected[1])] : null;
+  const item = selected[0] ?? panel.currentItem;
+  const other = otherPanel();
+  if (!item || item.dir || !other.visible || other.kind !== "files") return null;
+  const own = full(panel, item);
+  const name = baseName(item.fullName).toLowerCase();
+  const twins = other.items.filter((candidate) => !candidate.dir && full(other, candidate) !== own);
+  const twin = twins.find((candidate) => baseName(candidate.fullName) === baseName(item.fullName)) ?? twins.find((candidate) => baseName(candidate.fullName).toLowerCase() === name)
+    ?? twins.find((candidate) => candidate === other.currentItem);
+  if (!twin) return null;
+  return panel === panels[0] ? [own, full(other, twin)] : [full(other, twin), own];
+}
+
+/** Shift+F3. */
+async function compareTwo() {
+  const files = twoFiles();
+  if (!files) {
+    return showError("Select two files in this panel, or put the cursor on one, when the other", "panel shows a file with the same name, or its cursor is on the other file.");
+  }
+  await compareFiles(...files);
+}
+
+/** Akkor tér vissza, amikor bezárták. @param {string} left @param {string} right */
+async function compareFiles(left, right) {
+  const title = " Compare files ";
+  let files;
+  try {
+    files = await withProgress(title, async (say, signal) => {
+      say("Reading the files", left);
+      return Promise.all([left, right].map(async (path) => {
+        const { size } = await readPart(path, 0, 1);
+        if (size > COMPARE_LIMIT) throw new Error(`${baseName(path)} is larger than ${humanSize(COMPARE_LIMIT)}`);
+        return { path, data: await wholeFile(path, signal) };
+      }));
+    });
+  } catch (error) {
+    return showError("Can't compare the files", messageOf(error));
+  }
+  if (!files) return;
+  const names = [left, right].map((path) => shorten(path, 64));
+  if (sameBytes(files[0].data, files[1].data)) return void (await ask({ title, text: ["The two files are the same:", ...names], buttons: [" Ok "] }));
+  const view = new DiffView(files[0], files[1]);
+  if (view.isText && !view.count) {
+    return void (await ask({ title, text: ["Every line is the same, only the line ends or the encoding differ:", ...names.map((name, i) => `${shorten(name, 40)}${view.tags[i]}`)], buttons: [" Ok "] }));
+  }
+  view.first();
+  await new Promise((resolve) => {
+    shownDiff = { view, close: () => resolve(null) };
+    overlay = diffOverlay;
+    screen.invalidate();
+  });
+  shownDiff = null;
+  overlay = null;
+  screen.invalidate();
+}
+
 /** A két panel mappájának szinkronizálása. */
 async function synchronize() {
   const [left, right] = panels;
@@ -1982,15 +2061,22 @@ async function synchronize() {
   }
   if (!rows) return;
   decide(rows, rules);
+  let finish = (/** @type {"start" | "options" | "compare" | null} */ _) => {};
+  const window = new SyncWindow(rows, ...roots, (choice) => finish(choice));
   for (;;) {
-    const list = rows;
-    const choice = await new Promise((/** @type {(choice: "start" | "options" | null) => void} */ resolve) => {
-      overlay = new SyncWindow(list, ...roots, resolve);
+    const choice = await new Promise((/** @type {typeof finish} */ resolve) => {
+      finish = resolve;
+      overlay = window;
       screen.invalidate();
     });
     overlay = null;
     screen.invalidate();
     if (choice === "options") return synchronize();
+    if (choice === "compare") {
+      const { left: one, right: two } = window.current ?? {};
+      if (one && two) await compareFiles(joinPath(roots[0], one.name), joinPath(roots[1], two.name));
+      continue;
+    }
     if (!choice) return;
     const done = await syncFiles(ui, plan(rows, ...roots, rules));
     if (done === null) continue; // még lehet rajta változtatni
@@ -3247,7 +3333,7 @@ function placeLink(url, x, y, width) {
 
 async function showHelp() {
   await new Promise((resolve) => {
-    const under = overlay === pdfOverlay || overlay === mediaOverlay ? overlay : null;
+    const under = overlay === pdfOverlay || overlay === mediaOverlay || overlay === diffOverlay ? overlay : null;
     overlay = new Help(() => {
       overlay = under;
       resolve(null);
@@ -3342,6 +3428,7 @@ function buildMenu() {
         { text: text("Swap panels", 22, "Ctrl+u"), action: activePanel().visible ? swapPanels : undefined },
         { text: text("panels On/off", 22, "Ctrl+o"), action: toggleBoth },
         { text: text("Compare directories", 22, "#compare"), action: () => void compareDirectories() },
+        { text: text("compare tWo files", 22, "#diff"), action: () => void compareTwo() },
         { text: text("sYnchronize...", 22, "#sync"), action: () => void synchronize() },
         { text: text("trAsh...", 22, "#trash"), action: () => void trash() },
         { text: text("temporary Panel", 22, "#temp"), checked: activePanel().path === TEMP, action: () => void goTo(activePanel(), TEMP) },
@@ -3412,6 +3499,15 @@ screen.onFrame = () => {
     screen.zone(0, 0, screen.cols, screen.rows, () => "");
     shownMedia.draw(screen);
     drawKeyBar(shownMedia.element.paused ? KEY_LABELS.media.with(1, "Play") : KEY_LABELS.media);
+    if (overlay instanceof Help) drawModal(overlay);
+    drawModal(dialog);
+    screen.cursor(Boolean(dialog?.hasCursor));
+    return;
+  }
+  if (shownDiff) {
+    screen.zone(0, 0, screen.cols, screen.rows, () => "");
+    shownDiff.view.draw(screen);
+    drawKeyBar(shownDiff.view.ignoreSpace ? KEY_LABELS.diff.with(1, "ShowSp") : shownDiff.view.isText ? KEY_LABELS.diff : KEY_LABELS.diff.with(1, ""));
     if (overlay instanceof Help) drawModal(overlay);
     drawModal(dialog);
     screen.cursor(Boolean(dialog?.hasCursor));
@@ -3662,6 +3758,7 @@ const actions = {
   "#compare": () => void compareDirectories(),
   "#sync": () => void synchronize(),
   "#trash": () => void trash(),
+  "#diff": () => void compareTwo(),
   "#temp": () => void goTo(activePanel(), TEMP),
   "#toTemp": onPanel((panel) => void collect(panel, panel.operands)),
   "#duplicates": onPanel(() => void findDuplicates()),

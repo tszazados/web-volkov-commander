@@ -19,6 +19,7 @@ behind it) · **[Download](https://github.com/tszazados/web-volkov-commander/rel
 - **Favorite directories** (Ctrl+D, then a digit) and **tabs** (Ctrl+Up, Ctrl+Left, Right), drawn into the top line of the panel;
   the tabs can be turned off.
 - **Trash**: what F8 deletes can be restored (Shift+F8), on the server and on your own computer, where it is the Recycle Bin.
+- **Compare two files** side by side (Shift+F3), with the differing words marked; from any two places.
 - **Many files at once**: multi-rename with undo, synchronize directories, all files below in one panel, temporary panel.
 - **This computer**: a small helper program (Windows, Linux) shows the drives of the computer running the browser, and
   connects to **SFTP, FTPS and FTP** servers. Chrome and Edge can open single folders without it.

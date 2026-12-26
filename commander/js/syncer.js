@@ -34,7 +34,7 @@ export class SyncWindow {
 
   /**
    * @param {Row[]} rows már eldöntve @param {string} left @param {string} right a két mappa
-   * @param {(choice: "start" | "options" | null) => void} finish
+   * @param {(choice: "start" | "options" | "compare" | null) => void} finish
    */
   constructor(rows, left, right, finish) {
     this.#rows = visibleRows(rows);
@@ -46,6 +46,11 @@ export class SyncWindow {
 
   get hasCursor() {
     return false;
+  }
+
+  /** Amelyik soron a kurzor áll. @returns {Row | undefined} */
+  get current() {
+    return this.#shown[this.#current];
   }
 
   #filter() {
@@ -83,6 +88,7 @@ export class SyncWindow {
       this.#equal = !this.#equal;
       this.#filter();
     } else if (key === "Enter") this.#finish("start");
+    else if (key === "F3" && row?.left && row.right && !row.left.dir && !row.right.dir) this.#finish("compare");
     else if (key === "o" || key === "O") this.#finish("options");
     else if (key === "Escape" || key === "F10") this.#finish(null);
   }
@@ -152,7 +158,7 @@ export class SyncWindow {
     screen.attr(NORMAL);
     const lines = [
       `Copy ►: ${total("right", "left")}   Copy ◄: ${total("left", "right")}   Delete: ${deletes}   Undecided: ${count(({ action, state }) => action === "none" && state !== "equal")}   Equal: ${count(({ state }) => state === "equal")}`,
-      "◄ ►: copy that way   Space: nothing   Del: delete   Backspace: original",
+      "◄ ►: copy that way   Space: nothing   Del: delete   Backspace: original   F3: compare the two files",
       `Enter: synchronize   =: ${this.#equal ? "hide" : "show"} the equal ones   O: options   Esc: close`,
     ];
     lines.forEach((line, i) => screen.printAt(x + 3, y + height - 4 + i, shorten(line, inner).padEnd(inner)));

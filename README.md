@@ -61,6 +61,11 @@ hidden folder, `.commander-…`, above the website or next to itself.
 **New version.** Upload it over the old one, and choose the password again (with a `commander-login.php` that isn't needed). With a
 command line the password stays: `php new/commander.php upgrade /path/of/the/old/commander.php`.
 
+**Removing it.** On the server delete `commander.php`, `commander-login.php` if there is one, and the hidden `.commander-…` folder (or
+what is in `/var/lib/commander`). The helper: right click its icon, turn off "Start with Windows" (on Linux "Start at sign-in"), Exit,
+then delete the program and its settings, the folder `%AppData%\web-volkov-commander` (on Linux `~/.config/web-volkov-commander`). It
+has no installer and leaves nothing else, only temporary files. The phone's app is uninstalled like any other.
+
 ### With a command line
 
 ```sh
@@ -136,10 +141,40 @@ in `helper/update.pub`, then `UPDATE_KEY=key.pem tools/sign-update.sh` after bui
 - **The phone clipboard** is encrypted between your devices; the server forgets it after ten minutes.
 - **The demo** has no server: the helper's code runs in the page, on a disk in its memory, and the page is not allowed to connect
   anywhere.
-- The Windows programs are not code-signed, so Windows warns at the first start, and some virus scanners guess wrong. Every release links the
-  scan results; or build it yourself.
+- The Windows programs are not code-signed yet, so Windows warns at the first start, and some virus scanners guess wrong. Every release
+  links the scan results; or build it yourself. See the [code signing policy](#code-signing-policy).
 
 Found a hole? Please report it privately: Security, Report a vulnerability.
+
+## Privacy
+
+This program will not transfer any information to other networked systems unless specifically requested by the user or the person
+installing or operating it. There is no telemetry, no advertisement and no registration, and nothing is sent to the author.
+
+- **The page** talks only to the server you put it on, and to the helper on your own computer (127.0.0.1). New versions of the helper come
+  from your server too.
+- **What it keeps**: the settings, with the open and the favorite directories, in your browser, and a copy on your server; the command
+  history, the last multi-rename and the temporary panel only in the browser. The helper keeps the paired browsers, the list of servers,
+  the phone's connection, and the passwords you asked it to save, on your computer.
+- **The helper** connects only to the SFTP, FTPS and FTP servers you open, and, if you have connected a phone, to your own server: from
+  then on the texts and pictures you copy on the computer (on Windows) go there, encrypted, until you pause or disconnect it (F9, Commands).
+- **The demo** is on GitHub Pages, so [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement)
+  applies to the visit. What you do in the demo stays in your browser.
+
+## Code signing policy
+
+The Windows programs are **not signed yet**. We plan to ask the [SignPath Foundation](https://signpath.org/), which signs open source
+programs for free. Once there is a signature, this is what it will mean:
+
+- **What is signed**: only the two Windows programs of the helper, `web-volkov-commander-helper-windows-*.exe`, and only those that
+  [GitHub Actions](.github/workflows/release.yml) built from the source code here, from a version tag. Never one built on somebody's
+  own computer.
+- **Who decides**: author, reviewer and approver is [tszazados](https://github.com/tszazados). Changes sent by others get in only after a
+  review, and the signing of every release is approved by hand.
+- **What it does with your data**: see [Privacy](#privacy).
+
+Until then compare the SHA-256 of the file with the one in the notes of the release. A program that carries our name but isn't from here?
+Please report it: Security, Report a vulnerability.
 
 ## What is where
 
@@ -157,7 +192,8 @@ Volkov Commander was written by Vsevolod V. Volkov in the 1990s. It was tiny and
 computer. This is an independent program, not affiliated with or endorsed by its author, and contains no code from it.
 
 Fonts: [Victor Mono](https://github.com/rubjo/victor-mono-font) (SIL OFL 1.1). PDF: [pdf.js](https://mozilla.github.io/pdf.js/)
-6.5.438 by Mozilla (Apache 2.0), in `commander/pdf/`. The libraries of the helper: `helper/licenses.txt`.
+6.5.438 by Mozilla (Apache 2.0), in `commander/pdf/`. The libraries of the helper: `helper/licenses.txt`. The sunset of the demo:
+[Lake Ondozero](https://commons.wikimedia.org/wiki/File:Sunset_over_Lake_Ondozero_from_Laidashari_Island.jpg) by Vsatinet (CC0), cropped.
 
 ## License
 

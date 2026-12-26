@@ -67,6 +67,7 @@ jobs:
             esac
             echo "| $(basename "$file") | \`$hash\` | $link |" >> notes.md
           done
+          { echo; echo "[Code signing policy](https://github.com/$GITHUB_REPOSITORY#code-signing-policy)"; } >> notes.md
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}

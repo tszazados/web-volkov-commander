@@ -22,7 +22,7 @@ behind it) · **[Download](https://github.com/tszazados/web-volkov-commander/rel
 - **This computer**: a small helper program (Windows, Linux) shows the drives of the computer running the browser, and
   connects to **SFTP, FTPS and FTP** servers. Chrome and Edge can open single folders without it.
 - **Phone clipboard** (Android): copy on the phone, paste on the computer, and back.
-- Quick search and filter while typing, drag and drop, ten color schemes, 80×25 to 226 columns.
+- Quick search and filter while typing, drag and drop, ten color schemes, 80×25 to 240 columns and more.
 
 ## Install
 

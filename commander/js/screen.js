@@ -1,5 +1,6 @@
 // @ts-check
 import { drawGlyph } from "./glyphs.js";
+import { gridFor } from "./grid.js";
 
 const FLASH = 1;
 const FLASH_MS = 320; // Spectrum: 16 képkocka 50 Hz-en
@@ -55,7 +56,8 @@ export class Screen {
   #fontSize = 0; #baseline = 0;
   #originX = 0; #originY = 0;
   #pixelW = 0; #pixelH = 0;
-  #requestedRows = /** @type {number | "auto"} */ (25);
+  #requestedCols = 80; #requestedRows = /** @type {number | "auto"} */ (25);
+  #step = 0;
 
   // Hátsó puffer (amit írunk) és elülső puffer (ami a képernyőn van).
   #chars = new Uint32Array(0); #inks = new Uint16Array(0); #papers = new Uint16Array(0); #attrs = new Uint8Array(0);
@@ -85,9 +87,9 @@ export class Screen {
 
   /**
    * @param {HTMLCanvasElement} canvas
-   * @param {{ cols: number, rows: number | "auto", fontFamily: string, fontWeight?: number }} options
+   * @param {{ cols: number, rows: number | "auto", step?: number, fontFamily: string, fontWeight?: number }} options
    */
-  constructor(canvas, { cols, rows, fontFamily, fontWeight = 400 }) {
+  constructor(canvas, { cols, rows, step = 0, fontFamily, fontWeight = 400 }) {
     this.#canvas = canvas;
     this.#ctx = context2d(canvas);
     this.#atlasCtx = context2d(this.#atlas);
@@ -98,7 +100,7 @@ export class Screen {
     const rect = canvas.getBoundingClientRect();
     this.#pixelW = Math.round(rect.width * devicePixelRatio);
     this.#pixelH = Math.round(rect.height * devicePixelRatio);
-    this.setMode(cols, rows);
+    this.setMode(cols, rows, step);
     this.#watchSize();
 
     this.#restartBlink();
@@ -111,10 +113,14 @@ export class Screen {
 
   // ---------------------------------------------------------------- BASIC
 
-  /** Képernyőmód. A rows: "auto" annyi sort ad, amennyi kifér. @param {number} cols @param {number | "auto"} rows */
-  setMode(cols, rows) {
-    this.cols = cols;
+  /**
+   * Képernyőmód. A rows: "auto" annyi sort ad, amennyi kifér.
+   * @param {number} cols @param {number | "auto"} rows @param {number} [step] ennyi fokozattal kisebb betűk, és ezért több karakter
+   */
+  setMode(cols, rows, step = 0) {
+    this.#requestedCols = cols;
     this.#requestedRows = rows;
+    this.#step = step;
     this.#layout();
   }
 
@@ -347,16 +353,13 @@ export class Screen {
     const ascent = metrics.fontBoundingBoxAscent / probe;
     const height = ascent + metrics.fontBoundingBoxDescent / probe;
 
-    let cellW = Math.floor(this.#pixelW / this.cols);
-    if (this.#requestedRows !== "auto") {
-      const maxH = Math.floor(this.#pixelH / this.#requestedRows);
-      cellW = Math.min(cellW, Math.floor((maxH / height) * advance));
-    }
-    this.cellW = Math.max(4, cellW);
-    this.#fontSize = this.cellW / advance;
-    this.cellH = Math.ceil(this.#fontSize * height);
+    const heightOf = (/** @type {number} */ cellW) => Math.ceil((cellW / advance) * height);
+    const { cellW, cols, rows } = gridFor(this.#pixelW, this.#pixelH, this.#requestedCols, this.#requestedRows, this.#step, heightOf);
+    this.cols = cols;
+    this.cellW = cellW;
+    this.cellH = heightOf(cellW);
+    this.#fontSize = cellW / advance;
     this.#baseline = Math.round(this.#fontSize * ascent);
-    const rows = this.#requestedRows === "auto" ? Math.max(10, Math.floor(this.#pixelH / this.cellH)) : this.#requestedRows;
 
     this.#originX = Math.max(0, Math.floor((this.#pixelW - this.cols * this.cellW) / 2));
     this.#originY = Math.max(0, Math.floor((this.#pixelH - rows * this.cellH) / 2));

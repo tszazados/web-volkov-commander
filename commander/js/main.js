@@ -11,6 +11,7 @@ import { MediaView, isMedia } from "./media.js";
 import { Editor } from "./editor.js";
 import { Help } from "./help.js";
 import { SCHEMES } from "./colors.js";
+import { DENSITIES } from "./grid.js";
 import { DirTree, TreeDialog } from "./tree.js";
 import { FindWindow } from "./finder.js";
 import { CLOCK_WIDTH, Saver, drawClock } from "./saver.js";
@@ -51,8 +52,6 @@ const DOCUMENT = /\.(docx|docm|dotx|xlsx|xlsm|xltx|pptx|pptm|ppsx|odt|ott|ods|od
 const IMAGE = /\.(png|jpe?g|gif|webp|bmp|ico|svg|avif)$/i;
 /** @type {[number, number | "auto"][]} */
 const MODES = [[160, "auto"], [80, 25], [160, 25]];
-/** Shift+F11: hányszor annyi karakter legyen a képernyőn. */
-const DENSITIES = [1, 1.5, 2];
 /** @type {Sort[]} */
 const SORTS = ["name", "ext", "time", "size", "unsorted"];
 const BLANK_DELAYS = [0, 1, 5, 10, 30];
@@ -119,7 +118,7 @@ const tabs = [[panels[0]], [panels[1]]];
 const keys = new KeyMap();
 const state = loadState();
 const screen = new Screen(canvas, {
-  cols: modeSize()[0], rows: modeSize()[1], fontFamily: `${FONT}, monospace`, fontWeight: 100,
+  cols: MODES[state.mode][0], rows: MODES[state.mode][1], step: state.dense, fontFamily: `${FONT}, monospace`, fontWeight: 100,
 });
 screen.setColors(colorsOf(state.colors));
 const menu = new Menu(buildMenu);
@@ -2665,22 +2664,15 @@ function fitPicture(image, box) {
   picture.hidden = false;
 }
 
-/** A képernyő mérete karakterben; a sűrítés a két irány között oszlik meg. @returns {[number, number | "auto"]} */
-function modeSize() {
-  const [cols, rows] = MODES[state.mode];
-  const ratio = Math.sqrt(DENSITIES[state.dense]);
-  return [2 * Math.round(cols * ratio / 2), rows === "auto" ? rows : Math.round(rows * ratio)];
-}
-
 function nextMode() {
   state.mode = (state.mode + 1) % MODES.length;
-  screen.setMode(...modeSize());
+  screen.setMode(...MODES[state.mode], state.dense);
 }
 
 /** Shift+F11: egyszeres, másfélszeres, kétszeres, és elölről. */
 function nextDensity() {
   state.dense = (state.dense + 1) % DENSITIES.length;
-  screen.setMode(...modeSize());
+  screen.setMode(...MODES[state.mode], state.dense);
   saveState();
 }
 

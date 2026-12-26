@@ -248,6 +248,19 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   list of deletions is shown first; these files don't go to the trash. What
   can't be read is never touched.
 
+**Background jobs** (Shift+F2)
+  Copying, moving, packing, deleting and synchronizing can go on in the
+  background while you do something else.
+    [ in Background ]  In the window of F5, F6 and Shift+F5 (F2 does the same)
+                       it puts the work at the end of the queue. What is in the
+                       queue goes one after the other.
+    in Background      In the window of a running one: it goes on there.
+  The end of the command line shows how far it is. When it has a question (a
+  file exists, there was an error, a password is needed), it doesn't pop up: it
+  turns red there and waits, and so does the queue. Click on it or press
+  Shift+F2, then Enter to answer. Del stops a job. The page must stay open
+  until they are ready.
+
 **Compare two files** (Shift+F3)
   Shows the two files side by side, from any two places. Select them in one
   panel, or put the cursor on one of them: the other panel gives the file with

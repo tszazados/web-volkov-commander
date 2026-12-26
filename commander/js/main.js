@@ -22,7 +22,7 @@ import { canShareFiles, copiedAs, copiedFiles, copiedId, forgetCopied, onThisCom
 import { groupDigits, humanSize, shorten } from "./text.js";
 import { ARCHIVE, HIDDEN, READONLY, SYSTEM, TEMP, archiveOf, baseName, canCreateArchive, dirName, folderOf, isWindows, nativePath, quote, isArchive, isHelper, isInside, isLocal, isNetwork, isRoot, joinPath, listDirectory, maybeInArchive, loadDrives, loadInfo, makeItem, maskToRegExp, networkName, opensOnEnter, prefixOf, resolvePath } from "./files.js";
 import { ownerOf, shownPath } from "./paths.js";
-import { DROP_DRIVE, addLocalDrive, hooks as localHooks, localDrives, removeLocalDrive, setDropped } from "./local.js";
+import { addLocalDrive, forgetDropped, hooks as localHooks, localDrives, removeLocalDrive, setDropped } from "./local.js";
 import { CodeWindow, boxReachable, forgetPhone, offerPhone, offerWaiting, pausePhone, phoneState } from "./phone.js";
 import { PLAIN, follow, isTemporary, planSteps, reversed, sourceOf } from "./rename.js";
 import { RenameWindow } from "./renamer.js";
@@ -31,6 +31,7 @@ import { NAME } from "./version.js";
 import { KeyboardWindow } from "./keyboard.js";
 import { decide, pairUp, plan } from "./sync.js";
 import { SyncWindow } from "./syncer.js";
+import { Tasks, TasksWindow } from "./tasks.js";
 import { TrashWindow, newestFirst } from "./trash.js";
 import { MAX_TABS, tabName, tabStrip } from "./tabs.js";
 import { fileURL, isSingle } from "./address.js";
@@ -188,13 +189,21 @@ const otherPanel = (panel = activePanel()) => panels[0] === panel ? panels[1] : 
 /** @param {import("./dialog.js").Options} options @returns {Promise<import("./dialog.js").Result | null>} */
 function ask(options) {
   return new Promise((resolve) => {
-    dialog = new Dialog(options, (result) => {
-      dialog = null;
-      resolve(result);
-    });
-    screen.invalidate();
+    const show = () => {
+      dialog = new Dialog(options, (result) => {
+        dialog = null;
+        waitingDialogs.shift()?.();
+        resolve(result);
+      });
+      screen.invalidate();
+    };
+    if (dialog) waitingDialogs.push(show); // egy háttérben futó művelet hibája ne tüntesse el, amire épp válaszolnak
+    else show();
   });
 }
+
+/** @type {(() => void)[]} */
+const waitingDialogs = [];
 
 /** @param {string[]} text */
 const showError = (...text) => ask({ title: " Error ", text: text.map((line) => shorten(line, 70)), buttons: [" Ok "], error: true });
@@ -228,6 +237,9 @@ const ui = {
     screen.invalidate();
   },
 };
+
+/** A háttérbe küldött műveletek. */
+const tasks = new Tasks(ui, () => screen.invalidate());
 
 // ------------------------------------------------------------------ Panelek
 
@@ -1290,6 +1302,80 @@ async function refresh(panel, select, marks, otherPath, steps) {
   screen.invalidate();
 }
 
+/**
+ * Egy művelet, amit a felhasználó a háttérbe is küldhet. Ott a panelek a végén maguktól frissülnek.
+ * @template {boolean | import("./operations.js").Transferred | null} T
+ * @param {Panel} panel @param {boolean} unmark a háttérbe kerülve a fájlok már ne maradjanak kijelölve
+ * @param {(ui: import("./operations.js").Ui) => Promise<T>} run
+ * @returns {Promise<T | null>} null, ha el sem kezdődött, vagy ha a háttérben fejeződött be
+ */
+async function perform(panel, unmark, run) {
+  const task = tasks.begin(() => {
+    if (unmark) panel.clearSelection();
+  });
+  try {
+    const result = await run(task.ui);
+    const { done, moved } = typeof result === "boolean" || !result ? { done: result === true, moved: [] } : result;
+    task.finish(done);
+    if (!task.background) return result;
+    await refreshQuietly(moved, done);
+  } catch (error) {
+    task.finish(false, messageOf(error));
+    if (!task.background) throw error;
+    await refreshQuietly();
+  }
+  return null;
+}
+
+/**
+ * Mindkét panel újraolvasása úgy, hogy a kurzor és a kijelölés marad, ahova közben került.
+ * @param {import("./rename.js").Step[]} [moved] @param {boolean} [followed] a panel is menjen az áthelyezett mappával
+ */
+async function refreshQuietly(moved = [], followed = false) {
+  quick.file = "";
+  await Promise.all(panels.map(async (panel) => {
+    const now = followed ? follow(panel.path, moved) : panel.path;
+    if (now !== panel.path && !panel.results) return void (await open(panel, now));
+    const selected = () => new Set(panel.items.filter((item) => item.selected).map((item) => item.fullName));
+    if (panel.results) {
+      const marks = selected();
+      await rereadResults(panel, panel.currentItem?.fullName, moved);
+      return panel.restoreSelection(marks);
+    }
+    const { path, request } = panel;
+    const items = await listDirectory(path).catch(() => null);
+    if (!items || panel.path !== path || panel.request !== request) return; // közben úgyis újraolvasták, vagy máshol jár
+    const marks = selected();
+    panel.show(path, items, panel.currentItem?.fullName);
+    panel.restoreSelection(marks);
+    if (state.autoSizes) void measureDirectories(panel, panel.items.filter((item) => item.dir && item.fullName !== ".."), false);
+  }));
+  refreshInfo();
+  screen.invalidate();
+}
+
+/** Shift+F2: a háttérben futó műveletek; itt lehet a kérdéseikre válaszolni, és leállítani őket. */
+async function backgroundJobs() {
+  /** @type {import("./tasks.js").Task | null} */
+  let current = null;
+  for (;;) {
+    const choice = await new Promise((/** @type {ConstructorParameters<typeof TasksWindow>[2]} */ resolve) => {
+      overlay = new TasksWindow(tasks, current, resolve);
+      screen.invalidate();
+    });
+    overlay = null;
+    screen.invalidate();
+    if (!choice) return tasks.tidy();
+    current = choice.task;
+    if (choice.action === "answer") await current.answer();
+    else {
+      const answer = await ask({ title: " Background jobs ", error: true, buttons: ["Stop it", "Cancel"], text: ["Do you wish to stop this?", shorten(current.label, 64)] });
+      if (answer?.button === 0 && !current.finished) current.stop();
+      await new Promise((resolve) => setTimeout(resolve)); // hogy a lista már az új állapotot mutassa
+    }
+  }
+}
+
 /** A kurzor új helye, ha ezek eltűnnek: a következő megmaradó fájl, ha nincs, az előző. @param {Panel} panel @param {Set<string>} names */
 function survivor(panel, names) {
   const stays = (/** @type {Item} */ item) => !names.has(item.fullName);
@@ -1300,7 +1386,7 @@ async function copy(one = false) {
   const { panel, items, marks } = operation(one);
   if (!items.length) return;
   if (otherPanel(panel).path === TEMP && panel.path !== TEMP) return collect(panel, items);
-  const result = await copyOrMove(ui, "copy", panel.path, items, realPath(otherPanel(panel)));
+  const result = await perform(panel, !one, (hooks) => copyOrMove(hooks, "copy", panel.path, items, realPath(otherPanel(panel))));
   if (result) await refresh(panel, panel.currentItem?.fullName, result.done && !one ? undefined : marks);
 }
 
@@ -1311,7 +1397,7 @@ async function pack() {
   const other = otherPanel(panel);
   const folder = other.visible && other.path !== TEMP && !isLocal(other.path) && !archiveOf(other.path) ? other.path : realPath(panel);
   const name = items.length === 1 ? baseName(items[0].dir ? items[0].fullName : items[0].name) : (panel.path !== TEMP && baseName(panel.path)) || "files";
-  const result = await packFiles(ui, panel.path, items, joinPath(folder, `${name}.zip`), canCreateArchive);
+  const result = await perform(panel, true, (hooks) => packFiles(hooks, panel.path, items, joinPath(folder, `${name}.zip`), canCreateArchive));
   if (result) await refresh(panel, panel.currentItem?.fullName, result.done ? undefined : marks);
 }
 
@@ -1400,16 +1486,20 @@ async function pasteFiles(panel, id, files, text) {
       select = baseName(items[0].fullName);
       if (record.path === panel.path && !items.some((item) => item.fullName.includes("/"))) { // ugyanoda: másolatot csak új néven lehet
         if (record.cut || items.length > 1) return void showError("The files are already in this directory.");
-        result = await copyOrMove(ui, "copy", panel.path, items, copyName(select, items[0].dir));
-        if (result?.entries[0].to) select = baseName(result.entries[0].to);
+        result = await perform(panel, false, (hooks) => copyOrMove(hooks, "copy", panel.path, items, copyName(select, items[0].dir)));
+        if (result?.entries[0]?.to) select = baseName(result.entries[0].to);
       } else {
-        result = await transferInto(ui, action, record.cut ? " Move " : " Copy ", record.path, items, panel.path);
-        if (record.cut && result?.done) forgetCopied();
+        result = await perform(panel, false, async (hooks) => {
+          const moved = await transferInto(hooks, action, record.cut ? " Move " : " Copy ", record.path, items, panel.path);
+          if (record.cut && moved?.done) forgetCopied();
+          return moved;
+        });
       }
     } else {
-      const items = droppedItems(await setDropped(files));
+      const { path, found } = await setDropped(files);
+      const items = droppedItems(found);
       select = items[0].fullName;
-      result = await transferInto(ui, "copy", " Copy ", DROP_DRIVE, items, panel.path);
+      result = await perform(panel, false, (hooks) => transferInto(hooks, "copy", " Copy ", path, items, panel.path).finally(() => forgetDropped(path)));
     }
     if (result) await refresh(panel, result.done ? select : panel.currentItem?.fullName);
   } catch (error) {
@@ -1436,7 +1526,7 @@ async function move(rename = false) {
   const other = otherPanel(panel);
   if (!rename && other.path === TEMP && panel.path !== TEMP) return collect(panel, items);
   if (server.readOnly && items.some((item) => ownerOf(joinPath(panel.path, item.fullName)) === "server")) return void showReadOnly(); // a másolás után derülne ki
-  const result = await copyOrMove(ui, "move", panel.path, items, rename ? items[0].fullName : realPath(other));
+  const result = await perform(panel, !rename, (hooks) => copyOrMove(hooks, "move", panel.path, items, rename ? items[0].fullName : realPath(other)));
   if (!result) return;
 
   // Ha helyben kapott új nevet, a kurzor vele megy.
@@ -1445,8 +1535,7 @@ async function move(rename = false) {
   const select = !done || panel.results ? current?.fullName : renamed ? baseName(first.to ?? "") : survivor(panel, rename ? new Set([items[0].fullName]) : names);
   // Ha a másik panel az áthelyezett mappában állt, kövesse.
   const around = done ? result.entries.find((entry) => entry.dir && entry.to && isInside(other.path, entry.from)) : undefined;
-  await refresh(panel, select, done ? undefined : marks, around && around.to + other.path.slice(around.from.length),
-    result.entries.flatMap(({ from, to, dir, remove }) => (to === undefined || remove ? [] : [{ from, to, dir }])));
+  await refresh(panel, select, done ? undefined : marks, around && around.to + other.path.slice(around.from.length), result.moved);
 }
 
 /** A keresés találatai közé nem lehet tenni semmit. */
@@ -1586,7 +1675,7 @@ async function remove(one = false) {
   }
   const select = survivor(panel, names);
   const current = panel.currentItem;
-  const result = await deleteItems(ui, panel.path, items, state.trash);
+  const result = await perform(panel, !one, (hooks) => deleteItems(hooks, panel.path, items, state.trash));
   if (result !== null) await refresh(panel, result ? select : current?.fullName, result && !one ? undefined : marks);
 }
 
@@ -2078,8 +2167,14 @@ async function synchronize() {
       continue;
     }
     if (!choice) return;
-    const done = await syncFiles(ui, plan(rows, ...roots, rules));
-    if (done === null) continue; // még lehet rajta változtatni
+    let asked = false; // a háttérben is null jön vissza
+    const done = await perform(activePanel(), false, async (hooks) => {
+      const finished = await syncFiles(hooks, plan(rows, ...roots, rules));
+      asked = finished === null;
+      return finished;
+    });
+    if (asked) continue; // még lehet rajta változtatni
+    if (done === null) return;
     await refresh(activePanel(), activePanel().currentItem?.fullName);
     if (done) await ask({ title: " Synchronize ", text: ["Done."], buttons: [" Ok "] });
     return;
@@ -3431,6 +3526,7 @@ function buildMenu() {
         { text: text("compare tWo files", 22, "#diff"), action: () => void compareTwo() },
         { text: text("sYnchronize...", 22, "#sync"), action: () => void synchronize() },
         { text: text("trAsh...", 22, "#trash"), action: () => void trash() },
+        { text: text("background Jobs...", 22, "#jobs"), checked: tasks.active, action: () => void backgroundJobs() },
         { text: text("temporary Panel", 22, "#temp"), checked: activePanel().path === TEMP, action: () => void goTo(activePanel(), TEMP) },
         { text: text("phone cLipboard...", 22, "#phone"), action: () => void phoneClipboard() },
         null,
@@ -3560,6 +3656,7 @@ screen.onFrame = () => {
 
   commandLine.draw(screen, promptY, state.pathPrompt ? shownPath(activePanel().path) : "");
   if (state.keyBar) drawKeyBar(dialog || overlay || progress || menu.active ? KEY_LABELS.modal : barLabels("panel", KEY_LABELS));
+  drawTasks(promptY);
   if (speed) drawSpeedSearch(width, height);
   if (state.clock) drawClock(screen);
 
@@ -3579,6 +3676,19 @@ screen.onFrame = () => {
   drawModal(dialog);
   screen.cursor(dialog ? dialog.hasCursor : overlay ? overlay.hasCursor : speed ? true : !progress && !menu.active);
 };
+
+/** A parancssor végén, hol tart, ami a háttérben fut. @param {number} y */
+function drawTasks(y) {
+  const { status } = tasks;
+  if (!status) return;
+  const text = ` ${status.text} `;
+  screen.attr(status.alert ? 0x4f : 0x30);
+  screen.printAt(screen.cols - text.length, y, text);
+  screen.zone(screen.cols - text.length, y, text.length, 1, (mouse) => {
+    if (isClick(mouse)) void backgroundJobs();
+    return "";
+  });
+}
 
 /** A VC gyorskeresője: kis ablak az aktív panel alján, két kapcsolóval. @param {number} width @param {number} height */
 function drawSpeedSearch(width, height) {
@@ -3759,6 +3869,7 @@ const actions = {
   "#sync": () => void synchronize(),
   "#trash": () => void trash(),
   "#diff": () => void compareTwo(),
+  "#jobs": () => void backgroundJobs(),
   "#temp": () => void goTo(activePanel(), TEMP),
   "#toTemp": onPanel((panel) => void collect(panel, panel.operands)),
   "#duplicates": onPanel(() => void findDuplicates()),
@@ -4072,12 +4183,12 @@ addEventListener("drop", (event) => {
 async function dropFiles(panel, handles) {
   if (panel.path === TEMP) return void showResultsOnly();
   try {
-    const found = await setDropped(/** @type {FileSystemHandle[]} */ ((await handles).filter(Boolean)));
+    const { path, found } = await setDropped(/** @type {FileSystemHandle[]} */ ((await handles).filter(Boolean)));
     if (!found.length) return;
     const items = droppedItems(found);
     state.active = panels.indexOf(panel);
     screen.invalidate();
-    const result = await copyOrMove(ui, "copy", DROP_DRIVE, items, panel.path);
+    const result = await perform(panel, false, (hooks) => copyOrMove(hooks, "copy", path, items, panel.path).finally(() => forgetDropped(path)));
     if (result) await refresh(panel, result.done ? baseName(items[0].fullName) : panel.currentItem?.fullName);
   } catch (error) {
     await showError("Can't copy the dropped files", messageOf(error));
@@ -4086,7 +4197,7 @@ async function dropFiles(panel, handles) {
 
 addEventListener("beforeunload", (event) => {
   // Az oldal bezárása a futó parancsot és másolást is leállítja, a szerkesztett szöveg pedig elveszne.
-  if (running || progress || editor?.modified) event.preventDefault();
+  if (running || progress || tasks.active || editor?.modified) event.preventDefault();
 });
 addEventListener("keyup", updateModifier);
 
@@ -4336,8 +4447,15 @@ networkHooks.login = async (site) => {
   return (await connectSite(site)) !== null;
 };
 // Jelszavas archívum; másolás közben is jöhet, akkor a folyamatjelző fölé kerül.
-passwordHooks.ask = async (archive, wrong) => {
-  if (dialog || overlay || menu.active) return null;
+passwordHooks.apart = (signal) => Boolean(tasks.of(signal)?.background);
+passwordHooks.ask = async (archive, wrong, signal) => {
+  const task = tasks.of(signal);
+  if (task?.background) return task.hold([wrong ? "Wrong password, try again." : "This archive has a password:", archive], () => askPassword(archive, wrong));
+  return dialog || overlay || menu.active ? null : askPassword(archive, wrong);
+};
+
+/** @param {string} archive @param {boolean} wrong @returns {Promise<string | null>} */
+async function askPassword(archive, wrong) {
   const form = await askForm({
     title: " Password ",
     rows: [
@@ -4350,7 +4468,7 @@ passwordHooks.ask = async (archive, wrong) => {
     ],
   });
   return form && form.id !== "cancel" ? String(form.values.password ?? "") || null : null;
-};
+}
 await Promise.all(panels.map(async (panel) => {
   const { path } = panel;
   if (!(await open(panel, path)) && path !== server.start) await open(panel, server.start); // a mentett mappa azóta eltűnt

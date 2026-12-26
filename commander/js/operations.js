@@ -1,7 +1,7 @@
 // @ts-check
 import { call, stream } from "./api.js";
 import { Dialog } from "./dialog.js";
-import { TEMP, archiveOf, baseName, canLockArchive, dirName, hasTrash, isArchive, isLocal, joinPath, outermost, ownerOf, prefixOf, resolvePath } from "./paths.js";
+import { TEMP, archiveOf, baseName, canLockArchive, dirName, hasTrash, isArchive, isLocal, joinPath, outerArchive, outermost, ownerOf, prefixOf, resolvePath } from "./paths.js";
 import { sealWith } from "./passwords.js";
 import { isTemporary } from "./rename.js";
 import { humanSize, shorten } from "./text.js";
@@ -9,10 +9,12 @@ import { humanSize, shorten } from "./text.js";
  * F5, F6, F7, F8: az eredeti ablakaival (VCCOPY.INC, VCF1.INC), kiegészítve az összesítő csíkkal.
  * @typedef {import("./files.js").Item} Item
  * @typedef {{ from: string, to?: string, dir: boolean, size: number, remove?: boolean }} Entry
+ * @typedef {{ done: boolean, entries: Entry[], moved: import("./rename.js").Step[] }} Transferred moved: ami új helyre került
  * @typedef {object} Ui
  * @property {(options: import("./dialog.js").Options) => Promise<import("./dialog.js").Result | null>} ask
  * @property {(options: import("./form.js").FormOptions) => Promise<import("./form.js").FormResult | null>} askForm
- * @property {(dialog: Dialog | null) => void} progress a háttérben futó művelet ablaka
+ * @property {(dialog: Dialog | null, text?: string[], ratio?: number) => void} progress a futó művelet ablaka, és külön is, hogy hol tart
+ * @property {import("./tasks.js").Task} [task] ha a háttérbe is küldhető
  */
 
 const WIDTH = 64;
@@ -50,27 +52,29 @@ const messageOf = (error) => /** @type {Error} */ (error).message;
 const fail = (ui, title, ...text) => ui.ask({ title, text: text.map((line) => shorten(line, WIDTH)), buttons: OK, error: true });
 
 /**
- * A hosszú művelet ablaka; Esc-re megszakad.
+ * A hosszú művelet ablaka; Esc-re megszakad, a gombjával a háttérbe megy.
  * @param {Ui} ui @param {string} title @param {string[]} text
  */
 function openProgress(ui, title, text) {
-  const controller = new AbortController();
-  const dialog = new Dialog({ title, text, minWidth: WIDTH }, () => controller.abort());
-  let last = text;
+  const { task } = ui;
+  const controller = task?.controller ?? new AbortController();
+  const dialog = new Dialog({ title, text, minWidth: WIDTH, buttons: task && ["in Background", "Cancel"] }, (answer) => {
+    if (task && answer?.button === 0) task.detach();
+    else controller.abort();
+  });
   // Amíg az ablak nem látszik, csak a billentyűket fogja el.
   dialog.hidden = true;
-  ui.progress(dialog);
+  ui.progress(dialog, text, 0);
   const timer = setTimeout(() => {
     dialog.hidden = false;
     ui.progress(dialog);
   }, SHOW_MS);
   return {
     signal: controller.signal,
-    /** @param {string[]} lines */
-    update(lines) {
-      last = lines;
-      dialog.text = last.map((line) => shorten(line, WIDTH));
-      ui.progress(dialog);
+    /** @param {string[]} lines @param {number} ratio az egésznek ekkora része van kész */
+    update(lines, ratio) {
+      dialog.text = lines.map((line) => shorten(line, WIDTH));
+      ui.progress(dialog, lines, ratio);
     },
     close() {
       clearTimeout(timer);
@@ -129,17 +133,41 @@ async function scan(ui, title, path, items, target = "", move = false) {
   }
 }
 
+/** Amelyik archívumon épp dolgozik egy művelet. Kettő egyszerre nem írhatja: a később végző munkája elveszne. @type {Map<string, Promise<void>>} */
+const archivesInUse = new Map();
+
+/** Megvárja, amíg az útvonalakban szereplő archívumok felszabadulnak. @param {Entry[]} entries @param {ReturnType<typeof openProgress>} progress @returns {Promise<() => void>} ezzel kell elengedni őket */
+async function holdArchives(entries, progress) {
+  const archives = new Set(entries.flatMap(({ from, to }) => [outerArchive(from), outerArchive(to ?? "")]).filter(Boolean));
+  const aborted = new Promise((resolve) => progress.signal.addEventListener("abort", () => resolve(null)));
+  for (;;) {
+    const used = [...archives].find((archive) => archivesInUse.has(archive));
+    if (!used || progress.signal.aborted) break;
+    progress.update(["Waiting for another operation on the archive", used], 0);
+    await Promise.race([archivesInUse.get(used), aborted]);
+  }
+  if (progress.signal.aborted) return () => {};
+  let free = () => {};
+  const held = new Promise((/** @type {(value: void) => void} */ resolve) => { free = resolve; });
+  for (const archive of archives) archivesInUse.set(archive, held);
+  return () => {
+    for (const archive of archives) archivesInUse.delete(archive);
+    free();
+  };
+}
+
 /**
  * Végigviszi a tételeket a szerveren, és a kérdéses pontokon a felhasználót kérdezi.
  * @param {Ui} ui @param {Action} action @param {string} title @param {Entry[]} entries
- * @param {(entry: Entry, index: number, bytes: number) => string[]} describeProgress
+ * @param {(entry: Entry, index: number, bytes: number) => [text: string[], ratio: number]} describeProgress
  * @param {"ask" | "overwrite"} [mode] mi legyen a meglévő fájlokkal
  * @param {(entry: Entry, reason: string) => void} [refused] ami nem mehet a lomtárba
  * @returns {Promise<boolean>} false, ha megszakították
  */
 async function processEntries(ui, action, title, entries, describeProgress, mode = "ask", refused = () => {}) {
   const verb = VERBS[action] ?? action;
-  const progress = openProgress(ui, title, []);
+  const progress = openProgress(ui, title, entries.slice(0, 1).map(({ from }) => from));
+  const release = await holdArchives(entries, progress);
   let first = "";
   let skipErrors = false;
   let index = 0;
@@ -155,8 +183,8 @@ async function processEntries(ui, action, title, entries, describeProgress, mode
       let done = false;
       try {
         for await (const message of stream({ action, data, mode, first }, progress.signal)) {
-          if (message.at !== undefined) progress.update(describeProgress(batch[message.at], index + message.at, message.bytes ?? 0));
-          if (message.archive) progress.update(["Updating the archive", message.archive, "", bar(message.size ? (message.bytes ?? 0) / message.size : 0)]);
+          if (message.at !== undefined) progress.update(...describeProgress(batch[message.at], index + message.at, message.bytes ?? 0));
+          if (message.archive) progress.update(...archiveProgress(message));
           if (message.failed) throw new Error(message.failed);
           if (message.stop !== undefined) stopped = message;
           if (message.done) done = true;
@@ -213,14 +241,21 @@ async function processEntries(ui, action, title, entries, describeProgress, mode
     else await new Promise((resolve) => setTimeout(resolve, 300));
     return false;
   } finally {
+    release();
     progress.close();
   }
+}
+
+/** @param {import("./api.js").WorkMessage} message @returns {[text: string[], ratio: number]} */
+function archiveProgress({ archive = "", bytes = 0, size = 0 }) {
+  const ratio = size ? bytes / size : 0;
+  return [["Updating the archive", archive, "", bar(ratio)], ratio];
 }
 
 /**
  * F5 és F6. @param {Ui} ui @param {"copy" | "move"} action @param {string} path @param {Item[]} items
  * @param {string} target a felkínált cél
- * @returns {Promise<{ done: boolean, entries: Entry[] } | null>} null, ha el sem kezdődött
+ * @returns {Promise<Transferred | null>} null, ha el sem kezdődött
  */
 export async function copyOrMove(ui, action, path, items, target) {
   const move = action === "move";
@@ -228,9 +263,11 @@ export async function copyOrMove(ui, action, path, items, target) {
   const title = ` ${name} `;
   const what = items.length === 1 ? `"${shorten(items[0].fullName, WIDTH - 12)}"` : describe(items);
   if (target && archiveOf(target) === target) target += "/"; // az archívumba, ne a helyére
-  const answer = await ui.ask({ title, text: [`${move ? "Rename or move" : "Copy"} ${what} to`], input: { value: target, width: WIDTH }, buttons: [`[ ${name} ]`, "[ Cancel ]"] });
-  if (!answer?.value || answer.button === 1) return null;
-  return transfer(ui, action, title, path, items, answer.value, move ? "Renaming or moving" : "Copying");
+  const answer = await ui.ask({
+    title, text: [`${move ? "Rename or move" : "Copy"} ${what} to`], input: { value: target, width: WIDTH }, buttons: [`[ ${name} ]`, "[ in Background ]", "[ Cancel ]"], keys: ["F2"],
+  });
+  if (!answer?.value || answer.button === 2) return null;
+  return transfer(ui, action, title, path, items, answer.value, move ? "Renaming or moving" : "Copying", answer.button === 1 || answer.key === "F2");
 }
 
 /**
@@ -249,7 +286,7 @@ export async function packFiles(ui, path, items, target, possible) {
       [{ type: "label", text: "(.zip, .tar, .tar.gz, .tar.xz, .tar.zst; with 7-Zip or WinRAR .7z, .rar)" }],
       [{ type: "label", text: "Password (optional; zip, 7z, rar)" }, { type: "input", name: "password", value: "", width: 28, secret: true }],
       [{ type: "label", text: "─" }],
-      [{ type: "button", text: "[ Pack ]", id: "pack" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
+      [{ type: "button", text: "[ Pack ]", id: "pack" }, { type: "button", text: "[ in Background ]", id: "background" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
     ],
   });
   const wanted = String(answer?.values.archive ?? "").trim();
@@ -269,7 +306,7 @@ export async function packFiles(ui, path, items, target, possible) {
   }
   const finish = sealWith(archive, password);
   try {
-    return await transfer(ui, "copy", title, path, items, `${archive}/`, "Packing");
+    return await transfer(ui, "copy", title, path, items, `${archive}/`, "Packing", answer?.id === "background");
   } finally {
     finish();
   }
@@ -282,37 +319,50 @@ export async function packFiles(ui, path, items, target, possible) {
 export const transferInto = (ui, action, title, path, items, folder) =>
   transfer(ui, action, title, path, items, prefixOf(folder), action === "move" ? "Moving" : "Copying");
 
-/** @param {Ui} ui @param {"copy" | "move"} action @param {string} title @param {string} path @param {Item[]} items @param {string} target @param {string} doing */
-async function transfer(ui, action, title, path, items, target, doing) {
-  const entries = await scan(ui, title, path, items, target, action === "move");
+/** @param {Ui} ui @param {"copy" | "move"} action @param {string} title @param {string} path @param {Item[]} items @param {string} target @param {string} doing @param {boolean} [later] a háttérben, amikor sorra kerül */
+async function transfer(ui, action, title, path, items, target, doing, later = false) {
+  announce(ui, title, `${title.trim()} ${nameOf(path, items)} to ${target}`);
+  if (later && !(await ui.task?.queue())) return null;
+  const move = action === "move";
+  const entries = await scan(ui, title, path, items, target, move);
   if (!entries) return null;
 
-  return { done: await processEntries(ui, action, title, entries, transferProgress(entries, doing)), entries };
+  const done = await processEntries(ui, action, title, entries, transferProgress(entries, doing));
+  return { done, entries, moved: move ? entries.flatMap(({ from, to, dir, remove }) => (to === undefined || remove ? [] : [{ from, to, dir }])) : [] };
 }
 
-/** @param {Entry[]} entries @param {string} doing @returns {(entry: Entry, index: number, bytes: number) => string[]} */
+/** @param {string} path @param {Item[]} items */
+const nameOf = (path, items) => (items.length === 1 ? joinPath(path, items[0].fullName) : `${describe(items)} from ${path}`);
+
+/** Ahogy a háttérben futók között szerepel. @param {Ui} ui @param {string} title @param {string} label */
+function announce({ task }, title, label) {
+  if (task) Object.assign(task, { title: title.trim(), label });
+}
+
+/** @param {Entry[]} entries @param {string} doing @returns {(entry: Entry, index: number, bytes: number) => [text: string[], ratio: number]} */
 function transferProgress(entries, doing) {
   const before = [0]; // before[i]: ennyi bájt van az i. tétel előtt
   for (const entry of entries) before.push(before[before.length - 1] + entry.size);
   const total = before[entries.length];
-  return (entry, index, bytes) => [
-    entry.dir ? `${doing} the directory` : `${doing} the file`,
-    entry.from,
-    "to",
-    entry.to ?? "",
-    bar(entry.size ? bytes / entry.size : 0),
-    `Total: ${index + 1} of ${entries.length}, ${humanSize(before[index] + bytes)} of ${humanSize(total)}`,
-    bar(total ? (before[index] + bytes) / total : index / entries.length),
-  ];
+  return (entry, index, bytes) => {
+    const ratio = total ? (before[index] + bytes) / total : index / entries.length;
+    return [[
+      entry.dir ? `${doing} the directory` : `${doing} the file`,
+      entry.from,
+      "to",
+      entry.to ?? "",
+      bar(entry.size ? bytes / entry.size : 0),
+      `Total: ${index + 1} of ${entries.length}, ${humanSize(before[index] + bytes)} of ${humanSize(total)}`,
+      bar(ratio),
+    ], ratio];
+  };
 }
 
-/** @param {Entry[]} entries @returns {(entry: Entry, index: number) => string[]} */
-const deleteProgress = (entries) => (entry, index) => [
-  entry.dir ? "Deleting the subdirectory" : "Deleting the file",
-  entry.from,
-  `Total: ${index + 1} of ${entries.length}`,
-  bar(index / entries.length),
-];
+/** @param {number} count @param {(entry: Entry) => string[]} say @returns {(entry: Entry, index: number) => [text: string[], ratio: number]} */
+const countProgress = (count, say) => (entry, index) => [[...say(entry), `Total: ${index + 1} of ${count}`, bar(index / count)], index / count];
+
+/** @param {Entry[]} entries */
+const deleteProgress = (entries) => countProgress(entries.length, ({ from, dir }) => [dir ? "Deleting the subdirectory" : "Deleting the file", from]);
 
 const DELETE_LINES = 12;
 
@@ -349,6 +399,7 @@ export async function syncFiles(ui, { right, left }) {
     });
     if (answer?.button !== 1) return null;
   }
+  announce(ui, title, text.join("; ") || "Synchronize");
   for (const { copies, replaces } of [right, left]) {
     // Új helyre másolva, ha ott mégis van valami (közben került oda, vagy rejtve maradt), a program kérdez.
     for (const [list, mode] of /** @type {const} */ ([[copies, "ask"], [replaces, "overwrite"]])) {
@@ -377,6 +428,7 @@ export async function deleteItems(ui, path, items, trash) {
       : [`Do you wish to delete${item.dir ? " the directory" : ""}`, item.dir ? `"${shorten(item.fullName, WIDTH - 2)}"` : shorten(item.fullName, WIDTH)],
   });
   if (!answer || answer.button === buttons.length - 1) return null;
+  announce(ui, title, `Delete ${nameOf(path, items)}`);
   return possible && answer.button === 0 ? trashItems(ui, title, path, items) : deleteForever(ui, title, path, items);
 }
 
@@ -390,9 +442,7 @@ async function trashItems(ui, title, path, items) {
   const refuse = (/** @type {string} */ from) => left.push(/** @type {Item} */ (byPath.get(from)));
   const entries = chosen.filter(hasTrash).map((from) => ({ from, dir: byPath.get(from)?.dir === true, size: 0 }));
   for (const from of chosen) if (!hasTrash(from)) refuse(from);
-  const done = await processEntries(ui, "trash", title, entries, (entry, index) => [
-    "Moving to the trash", entry.from, `Total: ${index + 1} of ${entries.length}`, bar(index / entries.length),
-  ], "ask", (entry, why) => {
+  const done = await processEntries(ui, "trash", title, entries, countProgress(entries.length, ({ from }) => ["Moving to the trash", from]), "ask", (entry, why) => {
     refuse(entry.from);
     reason = why;
   });
@@ -409,9 +459,7 @@ async function trashItems(ui, title, path, items) {
  * @param {Ui} ui @param {"trashrestore" | "trashpurge"} action @param {Entry[]} entries
  */
 export const trashWork = (ui, action, entries) =>
-  processEntries(ui, action, " Trash ", entries, (entry, index) => [
-    action === "trashrestore" ? "Restoring" : "Deleting permanently", entry.to ?? entry.from, `Total: ${index + 1} of ${entries.length}`, bar(index / entries.length),
-  ]);
+  processEntries(ui, action, " Trash ", entries, countProgress(entries.length, ({ from, to }) => [action === "trashrestore" ? "Restoring" : "Deleting permanently", to ?? from]));
 
 /** @param {Ui} ui @param {string} title @param {string} path @param {Item[]} items @returns {Promise<boolean | null>} */
 async function deleteForever(ui, title, path, items) {
@@ -465,9 +513,10 @@ export async function renameSteps(ui, title, steps) {
         if (message.at !== undefined) {
           at = message.at;
           const step = whole ? first : batch[at];
-          progress.update(["Renaming", step.from, "to", baseName(step.to), bar((index + (whole ? 0 : at)) / steps.length)]);
+          const ratio = (index + (whole ? 0 : at)) / steps.length;
+          progress.update(["Renaming", step.from, "to", baseName(step.to), bar(ratio)], ratio);
         }
-        if (message.archive) progress.update(["Updating the archive", message.archive, "", bar(message.size ? (message.bytes ?? 0) / message.size : 0)]);
+        if (message.archive) progress.update(...archiveProgress(message));
         if (message.failed) return message.failed;
         if (message.stop !== undefined) {
           at = message.stop;

@@ -158,59 +158,63 @@ async function ensurePermission(drive) {
 
 // ------------------------------------------------------------------ Behúzott fájlok
 
-/** A behúzott fájlok és mappák egy rejtett meghajtó gyökerében; innen a szokásos másolás viszi őket tovább. */
-export const DROP_DRIVE = "Z:/";
-let dropped = /** @type {Map<string, FileSystemHandle>} */ (new Map());
+/** A behúzott fájlok és mappák egy rejtett meghajtó számozott mappáiban; innen a szokásos másolás viszi őket tovább. */
+const DROP_DRIVE = "Z:/";
+const dropped = /** @type {Map<string, FileSystemHandle>} */ (new Map());
+let drops = 0;
 
 const missing = (/** @type {string} */ name) => new DOMException(name, "NotFoundError");
 const mismatch = (/** @type {string} */ name) => new DOMException(name, "TypeMismatchError");
 
-/** Egy mappának látszó lista a behúzott elemekből: a bejáráshoz és a másoláshoz ennyi kell. */
-const dropRoot = /** @type {FileSystemDirectoryHandle} */ (/** @type {unknown} */ ({
-  kind: "directory",
-  name: "",
-  async getDirectoryHandle(/** @type {string} */ name) {
-    const found = dropped.get(name);
-    if (!found) throw missing(name);
-    if (found.kind !== "directory") throw mismatch(name);
+/** Egy mappának látszó lista: a bejáráshoz és a másoláshoz ennyi kell. @param {string} name @param {Map<string, FileSystemHandle>} content */
+function virtualFolder(name, content) {
+  const get = (/** @type {string} */ wanted, /** @type {"file" | "directory"} */ kind) => {
+    const found = content.get(wanted);
+    if (!found) throw missing(wanted);
+    if (found.kind !== kind) throw mismatch(wanted);
     return found;
-  },
-  async getFileHandle(/** @type {string} */ name) {
-    const found = dropped.get(name);
-    if (!found) throw missing(name);
-    if (found.kind !== "file") throw mismatch(name);
-    return found;
-  },
-  async* entries() {
-    yield* dropped.entries();
-  },
-  async* keys() {
-    yield* dropped.keys();
-  },
-  async isSameEntry(/** @type {unknown} */ other) {
-    return other === dropRoot;
-  },
-  async resolve() {
-    return null;
-  },
-  async removeEntry() {
-    throw new DOMException("Dropped items are only copied", "NotAllowedError");
-  },
-}));
+  };
+  const folder = /** @type {FileSystemDirectoryHandle} */ (/** @type {unknown} */ ({
+    kind: "directory",
+    name,
+    getDirectoryHandle: async (/** @type {string} */ wanted) => get(wanted, "directory"),
+    getFileHandle: async (/** @type {string} */ wanted) => get(wanted, "file"),
+    async* entries() {
+      yield* content.entries();
+    },
+    async* keys() {
+      yield* content.keys();
+    },
+    isSameEntry: async (/** @type {unknown} */ other) => other === folder,
+    resolve: async () => null,
+    async removeEntry() {
+      throw new DOMException("Dropped items are only copied", "NotAllowedError");
+    },
+  }));
+  return folder;
+}
+
+const dropRoot = virtualFolder("", dropped);
 
 /**
- * A behúzott elemek a rejtett meghajtón; az azonos nevűek közül az első marad.
- * @param {FileSystemHandle[]} handles @returns {Promise<{ name: string, dir: boolean, size: number }[]>}
+ * A behúzott elemek egy új rejtett mappában; az azonos nevűek közül az első marad. A végén a forgetDropped törli.
+ * @param {FileSystemHandle[]} handles @returns {Promise<{ path: string, found: { name: string, dir: boolean, size: number }[] }>}
  */
 export async function setDropped(handles) {
-  dropped = new Map();
-  for (const handle of handles) if (!dropped.has(handle.name)) dropped.set(handle.name, handle);
-  return Promise.all([...dropped.values()].map(async (handle) => ({
+  const content = /** @type {Map<string, FileSystemHandle>} */ (new Map());
+  for (const handle of handles) if (!content.has(handle.name)) content.set(handle.name, handle);
+  const name = String(++drops);
+  dropped.set(name, virtualFolder(name, content));
+  const found = await Promise.all([...content.values()].map(async (handle) => ({
     name: handle.name,
     dir: handle.kind === "directory",
     size: handle.kind === "file" ? (await /** @type {FileSystemFileHandle} */ (handle).getFile()).size : 0,
   })));
+  return { path: DROP_DRIVE + name, found };
 }
+
+/** @param {string} path */
+export const forgetDropped = (path) => dropped.delete(path.slice(DROP_DRIVE.length));
 
 /** @param {string} path @returns {Promise<LocalDrive>} */
 async function driveOf(path) {

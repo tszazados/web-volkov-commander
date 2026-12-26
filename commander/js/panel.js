@@ -274,6 +274,14 @@ export class Panel {
     this.#selectionChanged();
   }
 
+  /** Semmi sem marad kijelölve; a visszaállítás visszahozza. */
+  clearSelection() {
+    const marks = this.items.filter((item) => item.selected);
+    if (marks.length) this.previousSelection = new Set(marks.map((item) => item.fullName));
+    for (const item of marks) item.selected = false;
+    this.#selectionChanged();
+  }
+
   #selectionChanged() {
     this.#selected = sum(this.items.filter((item) => item.selected && (!item.dir || item.sized)));
   }

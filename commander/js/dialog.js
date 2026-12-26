@@ -57,6 +57,7 @@ export class Dialog {
   key(key) {
     const { list } = this.#options;
     const buttons = list ?? this.#options.buttons ?? [];
+    if (this.hidden && key !== "Escape") return;
     if (key === "Escape" || key === "F10") return this.#done(null);
     if (!buttons.length && !this.#options.input) return; // csak megszakítani lehet
     const before = this.#button;

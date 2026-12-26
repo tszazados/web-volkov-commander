@@ -11,8 +11,14 @@ const known = new Map();
 /** Ezzel kezdődik annak a kulcsa, amelyikkel új archívumot kell készíteni. */
 const NEW = "new:";
 
-/** Megkérdezi a jelszót; null, ha elvetette. Amíg nincs beállítva (induláskor), nem kérdezünk. */
-export const passwordHooks = { ask: /** @type {((archive: string, wrong: boolean) => Promise<string | null>) | null} */ (null) };
+/**
+ * ask: megkérdezi a jelszót; null, ha elvetette. Amíg nincs beállítva (induláskor), nem kérdezünk.
+ * apart: a kérés a háttérben fut, a kérdése sokáig várhat a válaszra.
+ */
+export const passwordHooks = {
+  ask: /** @type {((archive: string, wrong: boolean, signal?: AbortSignal) => Promise<string | null>) | null} */ (null),
+  apart: (/** @type {AbortSignal | undefined} */ _) => false,
+};
 
 class PasswordNeeded extends Error {
   /** @param {string} message @param {string} archive @param {boolean} wrong */
@@ -36,20 +42,21 @@ export function passwordHeaders(helper) {
   return { "X-Commander-Passwords": btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join("")) };
 }
 
-/** Egyszerre egy kérdés: a két panel is kérheti. @type {Promise<unknown>} */
-let queue = Promise.resolve();
+/** Egyszerre egy kérdés: a két panel is kérheti. Ami a háttérben vár, az a többit nem tartja fel. @type {WeakMap<object, Promise<unknown>>} */
+const queues = new WeakMap();
 
-/** @param {PasswordNeeded} problem @param {string | undefined} tried ezzel a jelszóval nem ment */
-function obtain(problem, tried) {
-  const asked = queue.then(async () => {
+/** @param {PasswordNeeded} problem @param {string | undefined} tried ezzel a jelszóval nem ment @param {AbortSignal} [signal] */
+function obtain(problem, tried, signal) {
+  const queue = signal && passwordHooks.apart(signal) ? signal : known;
+  const asked = (queues.get(queue) ?? Promise.resolve()).then(async () => {
     const now = known.get(problem.archive);
     if (now !== undefined && now !== tried) return true; // közben egy másik kérés már megtudta
-    const answer = await passwordHooks.ask?.(problem.archive, problem.wrong);
+    const answer = await passwordHooks.ask?.(problem.archive, problem.wrong, signal);
     if (!answer) return false;
     known.set(problem.archive, answer);
     return true;
   });
-  queue = asked.catch(() => {});
+  queues.set(queue, asked.catch(() => {}));
   return asked;
 }
 
@@ -60,7 +67,7 @@ export async function withPasswords(send, signal) {
     try {
       return await send();
     } catch (error) {
-      if (!(error instanceof PasswordNeeded) || signal?.aborted || !(await obtain(error, before.get(error.archive)))) throw error;
+      if (!(error instanceof PasswordNeeded) || signal?.aborted || !(await obtain(error, before.get(error.archive), signal))) throw error;
     }
   }
 }

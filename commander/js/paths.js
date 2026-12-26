@@ -103,6 +103,13 @@ export const openedArchives = new Set();
 /** Az archívum, amelyikben az útvonal van, vagy "". @param {string} path */
 export const archiveOf = (path) => [...openedArchives].find((archive) => path === archive || path.startsWith(`${archive}/`)) ?? "";
 
+/** A legkülső tömörített fájl az útvonalban, a neve alapján, vagy "". @param {string} path */
+export function outerArchive(path) {
+  const parts = path.split("/");
+  const at = parts.findIndex(isArchive);
+  return at < 0 ? "" : parts.slice(0, at + 1).join("/");
+}
+
 /** Van-e ott lomtár: a szerveren és a segédprogram gépén, de hálózaton, helyi mappában és archívumban nincs. @param {string} path */
 export const hasTrash = (path) => !isLocal(path) && !isNetwork(path) && !archiveOf(dirName(path));
 

@@ -1,4 +1,4 @@
-# The single file on the oldest PHP it promises to work with, and behind an nginx with the usual, unchanged settings.
+# The single file on the oldest PHP it promises to work with, behind an nginx with the usual, unchanged settings, and in a browser.
 name: Server
 on:
   push:
@@ -39,3 +39,13 @@ jobs:
           curl -s "$page?f=clip/box.php?a=hello" | grep -q '"clip":1'
           test "$(curl -s -o /dev/null -w '%{redirect_url}' -c jar2 -H "Origin: $origin" --data-urlencode "password=$password" $origin/)" = $origin/
           curl -s -b jar2 $origin/ | grep -q 'data-files='
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          node --test tests/*.test.mjs
+          php tools/pack.php
+          CHROME=google-chrome node --test tests/browser/*.test.mjs

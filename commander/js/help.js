@@ -112,6 +112,9 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   "to Panel" puts the files found into the panel, where they can be selected,
   viewed, copied, deleted and renamed together. There Ctrl+PgUp goes to the
   directory of the file, Enter on .. back to where the search started.
+  "Background" lets it go on while you work, or search for something else. What
+  it has found gets a tab of its own at the end; until then Shift+F2, Enter
+  shows it again. "new Tab" does the same with a search that is ready.
   "search in Archives too" looks into zip, 7z, rar, tar and similar files, also
   into those inside them, but not into documents (docx) and programs (apk).
   Locked ones are skipped, unless you have already given their password.
@@ -274,6 +277,8 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   turns red there and waits, and so does the queue. Click on it or press
   Shift+F2, then Enter to answer. Del stops a job. The page must stay open
   until they are ready.
+  Searches (Alt+F7, Find duplicates) don't stand in the queue: three of them can
+  go on beside the other jobs. Enter shows what they have found so far.
 
 **Lost connection**
   When the connection breaks during a copy between this computer and the

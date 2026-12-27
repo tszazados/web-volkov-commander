@@ -189,6 +189,11 @@ export class Screen {
     this.invalidate();
   }
 
+  /** Ami a képernyőn áll, soronként; a böngészős próbák ezt olvassák. */
+  get text() {
+    return Array.from({ length: this.rows }, (_, y) => String.fromCodePoint(...this.#chars.subarray(y * this.cols, (y + 1) * this.cols)));
+  }
+
   /** @param {number} x @param {number} y @param {number} w @param {number} h @param {string} char */
   fill(x, y, w, h, char) {
     for (let row = y; row < y + h; row++) for (let col = x; col < x + w; col++) this.#put(col, row, char);

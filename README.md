@@ -15,7 +15,7 @@ behind it) · **[Download](https://github.com/tszazados/web-volkov-commander/rel
 - **Archives as folders**: zip, 7z, rar, iso, tar, gz, bz2, xz, zst, with passwords. zip and tar can be changed in place, 7z
   and rar with 7-Zip or WinRAR installed. No UDF images.
 - **Viewer** (F3, quick view Ctrl+Q): text, hex, pictures, PDF, the text of docx, xlsx, pptx, odt, ods, odp, videos and music.
-- **Find**: by name, content (in documents and archives too), size, date; the results are a panel to work with. Duplicates.
+- **Find**: by name, content (in documents and archives too), size, date; the results are a panel to work with. Duplicates. Several searches can go on in the background, each opens a tab when it is ready.
 - **Favorite directories** (Ctrl+D, then a digit) and **tabs** (Ctrl+Up, Ctrl+Left, Right), drawn into the top line of the panel;
   the tabs can be turned off.
 - **Trash**: what F8 deletes can be restored (Shift+F8), on the server and on your own computer, where it is the Recycle Bin.
@@ -129,7 +129,8 @@ tools/build-demo.sh                    # dist/demo/: the demo, static files for 
 Without the first of these the pack has no helper, and archives and documents can't be opened on the server. Only the helper, on
 Windows: `cd helper`, then `go build -ldflags "-H windowsgui"`.
 
-Tests: `node --test tests/*.test.mjs`, `tests/single.sh`, and `go test ./...` in `helper/`.
+Tests: `node --test tests/*.test.mjs`, `tests/single.sh`, and `go test ./...` in `helper/`. `node --test tests/browser/*.test.mjs` presses the
+keys in a real Chrome (Node 22 or newer, nothing to install); this and `single.sh` try the packed file, so run `php tools/pack.php` first.
 
 Your own builds of the helper can upgrade themselves with your own key: `openssl genpkey -algorithm ed25519`, its public half
 in `helper/update.pub`, then `UPDATE_KEY=key.pem tools/sign-update.sh` after building.

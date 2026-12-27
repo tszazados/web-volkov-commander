@@ -87,3 +87,31 @@ test("a running one goes to the background, and can be stopped at its question",
   assert.equal(tasks.of(task.controller.signal), undefined);
   tasks.tidy();
 });
+
+test("a search goes on beside the queue, and waits until somebody looks at it", async () => {
+  const tasks = new Tasks(front(), () => {});
+  const search = tasks.begin();
+  Object.assign(search, { title: "Find File", aside: true, note: "3 found" });
+  search.detach();
+  assert.deepEqual(tasks.status, { text: "Find File: 3 found", alert: false });
+  const copy = tasks.begin();
+  copy.title = "Copy";
+  assert.equal(await copy.queue(), true); // a keresés nem tartja fel
+  assert.equal(tasks.status.text, "Copy 0% +1");
+  const second = tasks.begin();
+  const waits = second.queue();
+  assert.equal(second.state, "queued"); // a másolás viszont igen
+  copy.finish(true);
+  assert.equal(await waits, true);
+  second.finish(true);
+  search.note = "5 found";
+  search.keep = true;
+  search.finish(true);
+  assert.deepEqual(tasks.status, { text: "Find File: 5 found", alert: false });
+  tasks.tidy();
+  assert.deepEqual(tasks.list, [search]);
+  assert.equal(tasks.status.text, "Find File: 5 found");
+  search.keep = false;
+  tasks.tidy();
+  assert.deepEqual(tasks.list, []);
+});

@@ -12,8 +12,8 @@ const LONGEST_NAME = 14;
 /** Ennyi hely mindig jusson a nyitott fülnek, ha kell neki, inkább a többi neve legyen rövidebb. */
 const CURRENT_WIDTH = 20;
 
-/** A fül felirata, amíg nem az van nyitva. @param {{ path: string, results: object | null }} panel */
-export const tabName = ({ path, results }) => (path === TEMP ? "temporary" : (baseName(path) || shownPath(path)) + (results ? "*" : ""));
+/** A fül felirata, amíg nem az van nyitva. @param {{ path: string, results: { tab?: string } | null }} panel */
+export const tabName = ({ path, results }) => (path === TEMP ? "temporary" : results?.tab ?? (baseName(path) || shownPath(path)) + (results ? "*" : ""));
 
 /**
  * @param {number} width ennyi oszlop van @param {string[]} names @param {number} current

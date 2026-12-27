@@ -1,15 +1,19 @@
 // @ts-check
-import { activePanel, app, ask, askForm, keyFor, messageOf, saveState, screen, showError, state } from "./app.js";
+import { activePanel, app, ask, askForm, keyFor, messageOf, saveState, screen, showError, state, tasks } from "./app.js";
 import { open, rereadResults, showPanel, showResults, showResultsOnly } from "./browsing.js";
 import { baseName, dirName, isLocal, isNetwork, makeItem, prefixOf, TEMP } from "./files.js";
 import { FindWindow } from "./finder.js";
+import { resultsTab, showTab, sideOf } from "./places.js";
 import { shorten } from "./text.js";
 /*
  * Alt+F7: keresés, és az azonos fájlok.
  */
+/** @typedef {import("./panel.js").Panel} Panel */
 /** @typedef {import("./files.js").Item} Item */
 
 let findQuery = { mask: "*.*", text: "", more: false, exclude: "", depth: "", minSize: "", maxSize: "", after: "", before: "", case: false, word: false, regex: false, without: false, selected: false, archives: false };
+/** Ennyi keresés futhat egyszerre a háttérben: mindegyik lefoglal egy kapcsolatot, és azokból a böngésző keveset ad. */
+const SEARCHES = 3;
 /** A legutóbbi duplikátumkeresés. */
 let duplicateQuery = { mask: "*.*", exclude: "", minSize: "", maxSize: "", depth: "", selected: false };
 
@@ -165,30 +169,91 @@ export async function findFile() {
   }
   const { mask, text } = findQuery;
   const path = panel.path;
-  const { choice, found, all } = await showFound({ action: "findfiles", title: " Find File ", path, mask, text, options });
-  if (choice === "new") return findFile();
-  if (choice === "quit" || !found) return;
-  panel.kind = "files";
-  showPanel(panel);
-  if (choice === "goto") return void (await open(panel, dirName(found.path), baseName(found.path)));
-  const select = found.path.slice(prefixOf(path).length);
-  showResults(panel, path, foundItems(path, all), { label: `Found: ${mask}${text ? ` "${shorten(text, 20)}"` : ""} in ${path}` }, select);
-  if (all.some((item) => item.time === undefined)) await rereadResults(panel, select); // régi segédprogram: a többi adat a mappákból
+  const what = `${mask}${text ? ` "${shorten(text, 20)}"` : ""} in ${path}`;
+  startSearch(panel, { action: "findfiles", title: " Find File ", path, mask, text, options }, what, findFile, async (target, all, select) => {
+    showResults(target, path, foundItems(path, all), { label: `Found: ${what}`, tab: text ? `"${text}"` : mask }, select);
+    if (all.some((item) => item.time === undefined)) await rereadResults(target, select ?? ""); // régi segédprogram: a többi adat a mappákból
+  });
 }
 
 /**
- * A találatok ablaka, amíg a felhasználó nem választ.
- * @param {import("./finder.js").Query} query
- * @returns {Promise<{ choice: import("./finder.js").Choice, found: import("./finder.js").Found | undefined, all: import("./finder.js").Found[] }>}
+ * Egy keresés, az elejétől a végéig. Az ablakából a háttérbe küldhető: akkor a találatai a végén maguktól egy új fülre
+ * kerülnek, addig pedig az ablak a háttérben futók közül (Shift+F2) hívható vissza. Ha nincs hely új fülnek, ott várnak meg.
+ * @param {Panel} panel ahonnan indult @param {import("./finder.js").Query} query @param {string} label
+ * @param {() => Promise<void>} again @param {(panel: Panel, found: import("./finder.js").Found[], select?: string) => void | Promise<void>} show
  */
-const showFound = (query) => new Promise((resolve) => {
-  const window = new FindWindow(query, () => screen.invalidate(), (choice, found) => {
-    app.overlay = null;
-    resolve({ choice, found, all: window.found });
+function startSearch(panel, query, label, again, show) {
+  const task = tasks.begin();
+  const title = query.title.trim();
+  Object.assign(task, { aside: true, title, label: `${title}: ${label}`, note: "searching" });
+  const side = () => (sideOf(panel) >= 0 ? sideOf(panel) : state.active); // a fülét azóta be is zárhatták
+  let ended = false;
+  let chosen = false;
+
+  const window = new FindWindow(query, task.controller, () => {
+    task.note = window.found.length ? `${window.found.length} found` : window.done ? "nothing found" : task.note;
+    task.text = window.done ? [window.status] : [window.summary, window.status];
+    if (window.done && !ended) {
+      ended = true;
+      task.finish(!window.error, window.error);
+      if (task.background && !chosen && app.overlay !== window && !task.controller.signal.aborted) void arrive();
+    }
     screen.invalidate();
-  });
+  }, (choice, found) => void choose(choice, found));
+
+  const reveal = () => {
+    task.keep = false;
+    app.overlay = window;
+    screen.invalidate();
+  };
+
+  const hide = () => {
+    app.overlay = null;
+    screen.invalidate();
+  };
+
+  /** A háttérben lett kész: a találatok új fülre kerülnek, de nem lép oda. */
+  const arrive = async () => {
+    const target = window.found.length && !window.error ? resultsTab(side()) : null;
+    if (target) await show(target, window.found);
+    else task.keep = window.found.length > 0 || window.error !== "";
+  };
+
+  /** @param {import("./finder.js").Choice} choice @param {import("./finder.js").Found} [found] */
+  const choose = async (choice, found) => {
+    if (choice === "tab" && !window.done) {
+      if (!task.background) {
+        if (tasks.list.filter(({ aside, finished }) => aside && !finished).length >= SEARCHES) return void showError(`${SEARCHES} searches are running in the background already.`);
+        task.show = reveal;
+        window.background = true;
+        task.detach();
+      }
+      return hide();
+    }
+    const select = found?.path.slice(prefixOf(query.path).length);
+    if (choice === "tab") {
+      const at = side();
+      const target = resultsTab(at);
+      if (!target) return void showError("There is no room for another tab, or they are turned off.");
+      chosen = true;
+      hide();
+      await show(target, window.found, select);
+      return showTab(at, target);
+    }
+    chosen = true;
+    hide();
+    if (choice === "new") return again();
+    if (choice === "quit" || !found) return;
+    const target = task.background ? activePanel() : panel;
+    target.kind = "files";
+    showPanel(target);
+    if (choice === "goto") return void (await open(target, dirName(found.path), baseName(found.path)));
+    await show(target, window.found, select);
+    if (query.action === "duplicates") await markCopies();
+  };
+
   app.overlay = window;
-});
+}
 
 /** @param {string} path a keresés mappája @param {import("./finder.js").Found[]} found */
 export const foundItems = (path, found) => found.map((item, order) => makeItem({
@@ -230,14 +295,8 @@ export async function findDuplicates() {
     await showError(messageOf(error));
     return findDuplicates();
   }
-  const { choice, found, all } = await showFound({ action: "duplicates", title: " Find duplicates ", path, mask: duplicateQuery.mask, text: "", options });
-  if (choice === "new") return findDuplicates();
-  if (choice === "quit" || !found) return;
-  panel.kind = "files";
-  showPanel(panel);
-  if (choice === "goto") return void (await open(panel, dirName(found.path), baseName(found.path)));
-  showResults(panel, path, foundItems(path, all), { label: `Duplicates in ${path}`, groups: true }, found.path.slice(prefixOf(path).length));
-  await markCopies();
+  startSearch(panel, { action: "duplicates", title: " Find duplicates ", path, mask: duplicateQuery.mask, text: "", options }, path, findDuplicates, (target, all, select) =>
+    showResults(target, path, foundItems(path, all), { label: `Duplicates in ${path}`, tab: "duplicates", groups: true }, select));
 }
 
 /** Az azonos fájlok közül csoportonként egy kivételével mindet kijelöli. */

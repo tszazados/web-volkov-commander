@@ -7,7 +7,7 @@ import { clamp, groupDigits, humanSize, printCentered, shorten } from "./text.js
 /**
  * @typedef {{ mode: "all" | "exec" | "custom", mask: string }} Filter
  * @typedef {{ text: string, anywhere: boolean }} Search a gyorskereső szövege; anywhere: a név belsejében is, nem csak az elején
- * @typedef {{ label: string, groups?: boolean, reload?: () => void }} Results
+ * @typedef {{ label: string, tab?: string, groups?: boolean, reload?: () => void }} Results tab: a fül neve
  * @typedef {import("./tabs.js").Tab} Tab
  * @typedef {{ files: number, dirs: number, bytes: number, denied: number, done: boolean }} Summary
  * @typedef {{ viewer: import("./viewer.js").Viewer | null, error: string, summary: Summary | null, image: { width: number, height: number, pages?: number } | null }} Quick

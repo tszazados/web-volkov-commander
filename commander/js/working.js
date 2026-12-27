@@ -57,6 +57,7 @@ export async function backgroundJobs() {
     screen.invalidate();
     if (!choice) return tasks.tidy();
     current = choice.task;
+    if (choice.action === "show") return void current.show?.();
     if (choice.action === "answer") await current.answer();
     else {
       const answer = await ask({ title: " Background jobs ", error: true, buttons: ["Stop it", "Cancel"], text: ["Do you wish to stop this?", shorten(current.label, 64)] });

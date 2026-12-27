@@ -18,7 +18,7 @@ const FAVORITE_KEYS = "123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 // ------------------------------------------------------------------ Fülek
 
 /** A panel oldala, akkor is, ha épp egy másik fül van előtte. @param {Panel} panel */
-const sideOf = (panel) => tabs.findIndex((list) => list.includes(panel));
+export const sideOf = (panel) => tabs.findIndex((list) => list.includes(panel));
 
 /** @param {number} side @param {Panel} panel az oldal egyik füle */
 export function showTab(side, panel) {
@@ -57,6 +57,15 @@ async function renew(panel) {
   panel.restoreSelection(marks);
   panel.previousSelection = previousSelection;
   screen.invalidate();
+}
+
+/** Üres fül az oldal végére, keresés találatainak; null, ha nincs neki hely. @param {number} side */
+export function resultsTab(side) {
+  if (!state.tabs || tabs[side].length >= MAX_TABS) return null;
+  const next = new Panel();
+  Object.assign(next, { brief: panels[side].brief, sort: panels[side].sort, showHidden: panels[side].showHidden });
+  tabs[side].push(next);
+  return next;
 }
 
 /** Új fül: a kurzor alatti mappa, ha nem mappán áll, ugyanez a mappa még egyszer. @param {Panel} panel */

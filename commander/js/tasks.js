@@ -19,6 +19,13 @@ export class Task {
   label = ""; // mit és hová
   text = /** @type {string[]} */ ([]); // ami a folyamat ablakában állna
   ratio = 0;
+  /** A sor mellett fut, mint a keresések: nem vár a többire, és azok sem rá. Százaléka nincs, helyette a note áll. */
+  aside = false;
+  note = "";
+  /** Enterre ez hozza elő az ablakát. @type {(() => void) | null} */
+  show = null;
+  /** A végén is a listában marad, amíg meg nem nézik. */
+  keep = false;
   controller = new AbortController();
   /** @type {{ text: string[], show: () => Promise<any>, resolve: (answer: any) => void } | null} */
   question = null;
@@ -158,7 +165,7 @@ export class Tasks {
   /** Ha nem fut semmi, jöhet a sorban a következő. */
   next() {
     const first = this.list.find(({ start }) => start);
-    if (first?.start && !this.list.some(({ state }) => state === "running" || state === "question")) {
+    if (first?.start && !this.list.some(({ state, aside }) => !aside && (state === "running" || state === "question"))) {
       const { start } = first;
       first.start = null;
       first.state = "running";
@@ -180,9 +187,9 @@ export class Tasks {
     this.next();
   }
 
-  /** A befejezettek nélkül. */
+  /** A befejezettek nélkül; ami még megnézésre vár, az marad. */
   tidy() {
-    this.list = this.list.filter((task) => !task.finished);
+    this.list = this.list.filter((task) => !task.finished || task.keep);
     this.#last = null;
     this.changed();
   }
@@ -191,10 +198,13 @@ export class Tasks {
   get status() {
     const asking = this.list.find(({ state }) => state === "question");
     if (asking) return { text: `${asking.title} is waiting for your answer`, alert: true };
-    const running = this.list.find(({ state }) => state === "running");
+    const all = this.list.filter(({ state }) => state === "running");
+    const running = all.find(({ aside }) => !aside) ?? all[0];
     const others = this.list.filter((task) => task !== running && !task.finished).length;
-    if (running) return { text: `${running.title} ${percent(running)}${others ? ` +${others}` : ""}`, alert: false };
-    return this.#last ? { text: `${this.#last.title} ${STATES[this.#last.state]}`, alert: this.#last.state === "failed" } : null;
+    if (running) return { text: `${running.title}${running.aside ? `: ${running.note}` : ` ${percent(running)}`}${others ? ` +${others}` : ""}`, alert: false };
+    const last = this.#last ?? this.list.find(({ keep }) => keep);
+    if (!last) return null;
+    return { text: last.aside && last.state === "done" ? `${last.title}: ${last.note}` : `${last.title} ${STATES[last.state]}`, alert: last.state === "failed" };
   }
 }
 
@@ -217,7 +227,7 @@ export class TasksWindow {
   #current;
   #top = 0; #height = 10;
 
-  /** @param {Tasks} tasks @param {Task | null} current @param {(choice: { action: "answer" | "stop", task: Task } | null) => void} finish */
+  /** @param {Tasks} tasks @param {Task | null} current @param {(choice: { action: "answer" | "show" | "stop", task: Task } | null) => void} finish */
   constructor(tasks, current, finish) {
     this.#tasks = tasks;
     this.#current = current ?? tasks.list.find(({ state }) => state === "question") ?? tasks.list.find((task) => !task.finished);
@@ -241,7 +251,7 @@ export class TasksWindow {
     const moves = { ArrowUp: -1, ArrowDown: 1, PageUp: -page, PageDown: page, Home: -Infinity, End: Infinity };
     if (key in moves) this.#current = list[clamp(this.#index + moves[key], 0, Math.max(0, list.length - 1))];
     else if (key === "Escape" || key === "F10") this.#finish(null);
-    else if (key === "Enter") this.#finish(task?.question ? { action: "answer", task } : null);
+    else if (key === "Enter") this.#finish(task?.question ? { action: "answer", task } : task?.show ? { action: "show", task } : null);
     else if ((key === "Delete" || key === "F8") && task && !task.finished) this.#finish({ action: "stop", task });
   }
 
@@ -276,17 +286,17 @@ export class TasksWindow {
     listZone(screen, x + 3, y + 1, inner, this.#height, { top: this.#top, count: list.length, current: index, set: (at) => { this.#current = list[at]; } });
     list.slice(this.#top, this.#top + this.#height).forEach((task, i) => {
       screen.attr(this.#top + i === index ? CURSOR : task.state === "question" || task.state === "failed" ? ALERT : task.finished ? NORMAL : BRIGHT);
-      const state = task.state !== "running" ? STATES[task.state] : task.controller.signal.aborted ? "stopping" : percent(task);
+      const state = task.state !== "running" ? STATES[task.state] : task.controller.signal.aborted ? "stopping" : task.aside ? "running" : percent(task);
       screen.printAt(x + 3, y + 1 + i, `${state.padEnd(STATE)}${shorten(task.label || task.title, inner - STATE)}`.padEnd(inner));
     });
     const task = list[index];
     screen.attr(NORMAL);
     if (!task) printCentered(screen, x + width / 2, y + 3, "Nothing is running in the background");
-    else if (task.state !== "done" && task.state !== "stopped") {
+    else if (task.aside || (task.state !== "done" && task.state !== "stopped")) {
       const lines = task.question ? task.question.text : task.state === "queued" ? ["It starts when the ones before it are ready."] : task.text;
       lines.slice(0, DETAILS).forEach((line, i) => printCentered(screen, x + width / 2, middle + 1 + i, shorten(line, inner)));
     }
-    const hints = [...(task?.question ? ["Enter: answer the question"] : []), ...(task && !task.finished ? ["Del: stop it"] : []), "Esc: close"].join("   ");
+    const hints = [...(task?.question ? ["Enter: answer the question"] : task?.show ? ["Enter: show it"] : []), ...(task && !task.finished ? ["Del: stop it"] : []), "Esc: close"].join("   ");
     screen.printAt(x + 3, y + height - 2, hints);
     hintZones(screen, x + 3, y + height - 2, hints);
   }

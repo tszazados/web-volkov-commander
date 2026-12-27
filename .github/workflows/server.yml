@@ -45,7 +45,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      - uses: actions/setup-go@v5
+        with: { go-version: stable, cache: false }
       - run: |
           node --test tests/*.test.mjs
+          (cd helper && CGO_ENABLED=0 go build -buildvcs=false -o dist/server-linux-amd64 .) # it opens the archives on the server
           php tools/pack.php
           CHROME=google-chrome node --test tests/browser/*.test.mjs

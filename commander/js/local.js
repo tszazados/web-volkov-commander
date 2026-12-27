@@ -132,7 +132,7 @@ export async function removeLocalDrive(letter) {
 }
 
 /**
- * A main.js állítja be. Ha a böngésző újra engedélyt kér (pl. újratöltés után), ez kérdezi meg a felhasználót;
+ * A drives.js állítja be. Ha a böngésző újra engedélyt kér (pl. újratöltés után), ez kérdezi meg a felhasználót;
  * a válaszát jelentő billentyű után már megnyílhat a böngésző engedélyablaka.
  * @type {{ askPermission: (drive: LocalDrive) => Promise<boolean> }}
  */

@@ -547,6 +547,12 @@ function receivePage(string $path): never
 
 // ------------------------------------------------------------------ The web page
 
+/** What is in the file: with this in its address the browser may keep it, since a new version has another address. */
+function fileVersion(string $path): string
+{
+    return substr(singleIndex()[$path][3] ?? '', 0, 12);
+}
+
 /** @param array<string, string> $changes in the text of the file */
 function singleFile(string $path, array $changes = []): never
 {
@@ -562,7 +568,7 @@ function singleFile(string $path, array $changes = []): never
         header('Content-Disposition: attachment; filename="' . basename($path) . '"');
     }
     header('Content-Type: ' . ($types[strtolower(pathinfo($path, PATHINFO_EXTENSION))] ?? 'application/octet-stream'));
-    header('Cache-Control: no-cache');
+    header('Cache-Control: ' . (($_GET['v'] ?? '') === fileVersion($path) ? 'private, max-age=31536000, immutable' : 'no-cache'));
     header("ETag: $tag");
     header('Vary: Accept-Encoding');
     if (str_contains($_SERVER['HTTP_IF_NONE_MATCH'] ?? '', trim($tag, '"'))) {
@@ -585,16 +591,22 @@ function singleFile(string $path, array $changes = []): never
 
 /**
  * The page. Its files are reached as commander.php?f=js/main.js, because every web server can pass that to PHP without being set up for it.
- * The modules import each other by their names; the import map says where those are.
+ * The modules import each other by their names; the import map says where those are. They are also listed one by one, so that
+ * the browser asks for all of them at once, and not only when it finds their names in each other.
  */
 function singlePage(string $address): never
 {
     header('Content-Type: text/html; charset=utf-8');
     header("Content-Security-Policy: frame-ancestors 'none'; base-uri 'none'");
     $modules = [];
+    $preload = '';
     foreach (array_keys(singleIndex()) as $path) {
         if (str_starts_with($path, 'js/') && str_ends_with($path, '.js')) {
-            $modules['./' . substr($path, 3)] = "$address?f=$path";
+            $query = "?f=$path&v=" . fileVersion($path);
+            $modules['./' . substr($path, 3)] = $address . $query;
+            if ($path !== 'js/pdf.js') { // that one is only needed for a PDF
+                $preload .= '  <link rel="modulepreload" href="' . htmlspecialchars($query) . "\">\n";
+            }
         }
     }
     $map = json_encode(['imports' => $modules], JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES);
@@ -602,8 +614,8 @@ function singlePage(string $address): never
     echo strtr((string) gzdecode(singleRead(singleIndex()['index.html'])), [
         '<html lang="hu">' => '<html lang="hu" data-files="?f=">',
         'href="style.css"' => 'href="?f=style.css"',
-        '<script type="module" src="js/main.js"' => "<script type=\"importmap\">$map</script>\n"
-            . "  <script type=\"module\" src=\"?f=js/main.js\" onerror=\"document.body.style.color = '#fff'; document.body.textContent = this.dataset.broken\" data-broken=\"$broken\"",
+        '<script type="module" src="js/main.js"' => "<script type=\"importmap\">$map</script>\n$preload"
+            . '  <script type="module" src="?f=js/main.js&amp;v=' . fileVersion('js/main.js') . "\" onerror=\"document.body.style.color = '#fff'; document.body.textContent = this.dataset.broken\" data-broken=\"$broken\"",
     ]);
     exit;
 }

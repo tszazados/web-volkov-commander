@@ -17,7 +17,7 @@ test("ugyanazok a fájlok dokumentumok mindenhol", () => {
   const go = list("helper/document.go", /textDocument = .*?\\\.\(([\w|]+)\)\$/);
   assert.ok(go?.includes("docx"));
   assert.deepEqual(list("commander/tools.php", /TEXT_DOCUMENT = .*?\\\.\(([\w|]+)\)\$/), go);
-  assert.deepEqual(list("commander/js/main.js", /const DOCUMENT = .*?\\\.\(([\w|]+)\)\$/), go);
+  assert.deepEqual(list("commander/js/viewing.js", /const DOCUMENT = .*?\\\.\(([\w|]+)\)\$/), go);
 });
 
 test("a lejátszó", () => {

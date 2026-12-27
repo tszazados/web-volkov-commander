@@ -4,7 +4,7 @@
  * Más címre innen semmi sem megy: a többi kérést itt, és a lap Content-Security-Policy-ja is elutasítja.
  */
 {
-  const STORAGE_KEY = "commander"; // ugyanez a js/main.js-ben
+  const STORAGE_KEY = "commander"; // ugyanez a js/app.js-ben
   if (!localStorage.getItem(STORAGE_KEY)) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ panels: [{ path: "/home/demo" }, { path: "/home/demo/archives" }] }));
   }

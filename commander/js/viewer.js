@@ -1,11 +1,17 @@
 // @ts-check
 import { call, readPart } from "./api.js";
+import { languageOf, scan, syntax, TEXT as PLAIN, TONES } from "./syntax.js";
 import { groupDigits, shorten } from "./text.js";
 /**
  * F3: fájlnézőke a Volkov Commander mintájára (VCVIEW.INC). Bájtpozíciókkal dolgozik, és a fájlnak csak azokat
  * a darabjait tölti le, amelyek kellenek, ezért a mérete nem számít.
  * @typedef {import("./screen.js").Screen} Screen
  * @typedef {{ start: number, next: number, chars: string[], offsets: number[] }} Row egy képernyősor; offsets: a betűk helye a fájlban
+ * @typedef {object} Colors a forráskód színei a fájl elejétől az upTo helyig
+ * @property {Uint8Array} kinds a betűk első bájtjának helyén a fajtájuk (syntax.js)
+ * @property {number} upTo
+ * @property {import("./syntax.js").State} state
+ * @property {boolean} busy
  */
 
 const TEXT = 0x1b;
@@ -17,6 +23,7 @@ const BLOCK = 65536;
 const MAX_BLOCKS = 64;
 const MAX_LINE = 16384; // az ennél hosszabb sort mindenképp eltörjük
 const HEX_BYTES = 16;
+const MAX_COLORED = 1 << 20; // a színezéshez a fájl elejétől kell olvasni, ezért a nagyobb fájl sima marad
 
 /** Egy szerveroldali fájl bájtjai, darabokban gyorsítótárazva. */
 class FileBytes {
@@ -26,6 +33,12 @@ class FileBytes {
   /** @param {string} path */
   constructor(path) {
     this.path = path;
+  }
+
+  /** Le vannak-e már töltve a megadott tartomány bájtjai. @param {number} from @param {number} to */
+  has(from, to) {
+    for (let block = Math.floor(from / BLOCK); block * BLOCK < to; block++) if (!this.#blocks.has(block)) return false;
+    return true;
   }
 
   /** Utána a megadott tartomány bájtjai azonnal olvashatók. @param {number} from @param {number} to */
@@ -72,6 +85,10 @@ class TextBytes extends FileBytes {
     this.size = bytes.length;
   }
 
+  has() {
+    return true;
+  }
+
   async load() {}
 
   /** @param {number} offset */
@@ -107,6 +124,7 @@ export class Viewer {
   #decoder = new TextDecoder("utf-8");
   #utf8 = true;
   #found = { from: -1, to: -1 };
+  #colors = /** @type {Colors | null} */ (null);
   #queue = Promise.resolve();
 
   /**
@@ -131,6 +149,10 @@ export class Viewer {
       this.#decoder = new TextDecoder("windows-1250");
     }
     await this.#layout();
+    const { size } = this.#file;
+    if (this.document || size > MAX_COLORED) return;
+    const state = languageOf(this.path, this.#rows[0]?.chars.join("") ?? "");
+    if (state) this.#colors = { kinds: new Uint8Array(size), upTo: 0, state, busy: false };
   }
 
   get continued() {
@@ -298,6 +320,55 @@ export class Viewer {
     return length;
   }
 
+  // -------------------------------------------------------------- Színek
+
+  /** A látható sorok aljáig kiszínezi a szöveget. Ami már le van töltve, azzal rögtön kész; különben a letöltés után újrarajzol. */
+  async #paint() {
+    const [colors, file] = [this.#colors, this.#file];
+    if (!colors || colors.busy || !syntax.on || this.hex) return;
+    colors.busy = true;
+    let waited = false;
+    try {
+      while (colors.upTo < Math.min(this.#rows[this.#rows.length - 1]?.next ?? 0, colors.kinds.length)) {
+        const to = Math.min(colors.upTo + BLOCK, colors.kinds.length);
+        if (!file.has(colors.upTo, to)) {
+          waited = true;
+          await file.load(colors.upTo, to);
+        }
+        this.#paintPart(colors, to);
+      }
+    } catch {
+      this.#colors = null; // a szöveg színek nélkül is olvasható
+    }
+    colors.busy = false;
+    if (waited) this.#onChange();
+  }
+
+  /** A letöltött rész egész sorai. @param {Colors} colors @param {number} to */
+  #paintPart(colors, to) {
+    const { kinds } = colors;
+    const bytes = this.#file.slice(colors.upTo, to);
+    const base = colors.upTo;
+    for (let start = 0; start < bytes.length;) {
+      const found = bytes.indexOf(10, start);
+      if (found < 0 && start > 0 && to < kinds.length) return; // a sor vége a következő részben van
+      const end = found < 0 ? bytes.length : found;
+      const line = this.#decoder.decode(bytes.subarray(start, end));
+      const plain = !this.#utf8 || line.length === end - start; // egy betű egy bájt
+      let [index, at] = [0, base + start];
+      colors.state = scan(line, colors.state, (from, until, kind) => {
+        if (plain) return void kinds.fill(kind, base + start + from, base + start + until);
+        for (; index < until; index++) {
+          if (index >= from) kinds[at] = kind;
+          const code = line.charCodeAt(index);
+          at += code < 0x80 ? 1 : code < 0x800 ? 2 : code >= 0xd800 && code < 0xdc00 ? 4 : code >= 0xdc00 && code < 0xe000 ? 0 : 3;
+        }
+      });
+      start = found < 0 ? end : end + 1;
+      colors.upTo = base + start;
+    }
+  }
+
   // ------------------------------------------------------------- Rajzolás
 
   /** @param {Screen} screen @param {number} x @param {number} y @param {number} width @param {number} height */
@@ -314,6 +385,7 @@ export class Viewer {
         this.#top = await this.#align(this.#top);
       });
     }
+    void this.#paint();
     screen.attr(TEXT);
     screen.fill(x, y, width, height, " ");
     this.#rows.slice(0, height).forEach((row, i) => {
@@ -326,9 +398,15 @@ export class Viewer {
   #drawText(screen, x, y, width, { chars, offsets }) {
     const from = this.#column;
     const { from: found, to: foundEnd } = this.#found;
+    const kinds = syntax.on ? this.#colors?.kinds : undefined;
+    let last = PLAIN;
     screen.attr(TEXT);
     // Betűnként, hogy egy összetett karakter se tolja el a többit.
-    for (let i = from; i < Math.min(chars.length, from + width); i++) screen.printAt(x + i - from, y, chars[i]);
+    for (let i = from; i < Math.min(chars.length, from + width); i++) {
+      const kind = kinds?.[offsets[i]] ?? PLAIN;
+      if (kind !== last) screen.attr(TONES[(last = kind)]);
+      screen.printAt(x + i - from, y, chars[i]);
+    }
     screen.attr(FOUND);
     for (let i = from; i < Math.min(chars.length, from + width); i++) {
       if (offsets[i] >= found && offsets[i] < foundEnd) screen.colorize(x + i - from, y, 1);

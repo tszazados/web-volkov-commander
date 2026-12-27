@@ -279,7 +279,9 @@ func TestLogin(t *testing.T) {
 
 	// Szakadás után a megadott jelszóval újracsatlakozik.
 	server.cut()
-	time.Sleep(100 * time.Millisecond)
+	for s, until := sessions["work"], time.Now().Add(10*time.Second); s.alive() && time.Now().Before(until); { // terhelt gépen lassabban veszi észre
+		time.Sleep(10 * time.Millisecond)
+	}
 	call(t, map[string]string{"action": "list", "path": "net:work/"})
 
 	// Mentett jelszóval a program újraindítása után is.

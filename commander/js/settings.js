@@ -9,6 +9,7 @@ import { Help } from "./help.js";
 import { KeyboardWindow } from "./keyboard.js";
 import { keyText } from "./keys.js";
 import { pdfOverlay } from "./paging.js";
+import { syntax } from "./syntax.js";
 import { NAME } from "./version.js";
 import { mediaOverlay } from "./viewing.js";
 /*
@@ -76,7 +77,8 @@ export async function configuration() {
         { type: "check", name: "autoMenus", text: "Auto menus", value: state.autoMenus }],
       [{ type: "check", name: "autoSave", text: "aUto save setup", value: state.autoSave },
         { type: "check", name: "tabs", text: "directory taBs", value: state.tabs }],
-      [{ type: "check", name: "trash", text: "F8 offers the trasH", value: state.trash }],
+      [{ type: "check", name: "trash", text: "F8 offers the trasH", value: state.trash },
+        { type: "check", name: "syntax", text: "hiGhlight syntax", value: state.syntax }],
       [{ type: "check", name: "viewImages", text: "View images, videos and documents", value: state.viewImages }],
       [{ type: "label", text: "─" }],
       [{ type: "button", text: "[ Save ]", id: "save" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
@@ -84,7 +86,7 @@ export async function configuration() {
   });
   if (!result || result.id === "cancel") return;
   const { values } = result;
-  for (const key of ["showHidden", "insertDown", "autoTree", "autoSizes", "keyBar", "miniStatus", "clock", "pathPrompt", "fullScreen", "autoMenus", "autoSave", "viewImages", "searchAnywhere", "searchFilters", "tabs", "trash"]) {
+  for (const key of ["showHidden", "insertDown", "autoTree", "autoSizes", "keyBar", "miniStatus", "clock", "pathPrompt", "fullScreen", "autoMenus", "autoSave", "viewImages", "searchAnywhere", "searchFilters", "tabs", "trash", "syntax"]) {
     /** @type {Record<string, unknown>} */ (state)[key] = values[key] === true;
   }
   state.blank = Number(values.blank ?? state.blank);
@@ -135,6 +137,7 @@ export async function keyboard() {
 
 function applySettings() {
   saver.minutes = state.blank;
+  syntax.on = state.syntax;
   saver.activity();
   for (const panel of tabs.flat()) {
     if (panel.showHidden !== state.showHidden) {

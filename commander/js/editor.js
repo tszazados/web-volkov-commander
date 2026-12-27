@@ -1,5 +1,6 @@
 // @ts-check
 import { loadFile, saveFile } from "./api.js";
+import { Highlighter, languageOf, syntax, TONES } from "./syntax.js";
 import { encodeText, shorten } from "./text.js";
 /**
  * F4: szövegszerkesztő a VC szerkesztőjének billentyűivel (VCEDIT.INC), néhány mai kiegészítéssel:
@@ -73,6 +74,7 @@ export class Editor {
   #width = 80; #height = 23;
   #undo = /** @type {Change[]} */ ([]);
   #redo = /** @type {Change[]} */ ([]);
+  #colors = /** @type {Highlighter | null} */ (null);
   #saved = 0; // az undo verem mélysége mentéskor; -1: a mentett állapot már nem érhető el
 
   /** @param {string} path @param {Ui} ui */
@@ -81,13 +83,19 @@ export class Editor {
     this.#ui = ui;
   }
 
+  /** A nyelvet a fájl neve vagy az első sora adja meg. */
+  #chooseColors() {
+    const first = this.owner ? null : languageOf(this.path, this.lines[0]);
+    this.#colors = first && new Highlighter(first);
+  }
+
   /** Betölti a fájlt; ha nincs ilyen, és new igaz, üres új fájl lesz. @param {boolean} [create] */
   async open(create = false) {
     let file;
     try {
       file = await loadFile(this.path);
     } catch (error) {
-      if (create && /** @type {Error} */ (error).message === "File not found") return;
+      if (create && /** @type {Error} */ (error).message === "File not found") return this.#chooseColors();
       throw error;
     }
     let text;
@@ -106,6 +114,7 @@ export class Editor {
     this.#time = file.time;
     this.#size = file.size;
     this.#writable = file.writable;
+    this.#chooseColors();
   }
 
   get modified() {
@@ -132,6 +141,7 @@ export class Editor {
     const last = parts.length - 1;
     const replacement = parts.map((part, i) => (i === 0 ? head : "") + part + (i === last ? tail : ""));
     this.lines.splice(start.row, end.row - start.row + 1, ...replacement);
+    this.#colors?.changed(start.row);
     return { row: start.row + last, col: (last ? 0 : head.length) + parts[last].length };
   }
 
@@ -465,6 +475,7 @@ export class Editor {
     this.#size = saved.size;
     this.#writable = true;
     this.#saved = this.#undo.length;
+    this.#chooseColors();
     return true;
   }
 
@@ -493,6 +504,7 @@ export class Editor {
       const row = this.#top + i;
       const line = this.lines[row];
       if (line === undefined) break;
+      const kinds = syntax.on ? this.#colors?.kinds(this.lines, row) : undefined;
       let column = 0;
       for (let index = 0; index < line.length; index++) {
         const char = line[index];
@@ -503,7 +515,7 @@ export class Editor {
         for (let k = 0; k < width_; k++) {
           const screenX = column + k - this.#left;
           if (screenX >= 0 && screenX < width) {
-            screen.attr(inside ? SELECTED : TEXT);
+            screen.attr(inside ? SELECTED : kinds ? TONES[kinds[index]] : TEXT);
             screen.printAt(x + screenX, y + i, k ? " " : shown);
           }
         }

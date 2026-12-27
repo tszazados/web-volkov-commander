@@ -241,6 +241,14 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Ctrl+Left, Right  Word   Ctrl+Home, End  Beginning / end of the file
   The editor keeps the encoding (UTF-8 or windows-1250) and the line ends.
 
+**Colored source code** (viewer and editor)
+  PHP, JavaScript, TypeScript, JSON, HTML, XML, CSS, SQL, shell, Python, ini
+  and YAML files are colored: keywords, texts, numbers, names and comments.
+  The name of the file decides, or its first line (#!/bin/sh, <?php). It is
+  only a quick look at each line, so it can be wrong; the file isn't touched.
+  In the viewer files up to 1 MB are colored. Turn it off: F9, Options,
+  Configuration, hiGhlight syntax.
+
 **Synchronize directories** (F9, Commands)
   Compares the directories of the two panels, on any two places: the server,
   this computer, a network connection, an archive. Then a list shows what would

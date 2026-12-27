@@ -8,6 +8,7 @@ import { KeyMap, keyText } from "./keys.js";
 import { Panel } from "./panel.js";
 import { Saver } from "./saver.js";
 import { Screen } from "./screen.js";
+import { syntax } from "./syntax.js";
 import { MAX_TABS } from "./tabs.js";
 import { Tasks } from "./tasks.js";
 import { Terminal } from "./terminal.js";
@@ -50,6 +51,7 @@ export const terminal = new Terminal();
 export const commandLine = new CommandLine();
 export const saver = new Saver(() => screen.invalidate());
 saver.minutes = state.blank;
+syntax.on = state.syntax;
 saver.activity(); // a konstruktor még az alapértelmezett idővel indította
 
 /** Ami épp a képernyőn van, és amit több modul is változtat. */
@@ -219,6 +221,7 @@ function loadState() {
     fullScreen: saved.fullScreen !== false,
     autoSizes: saved.autoSizes === true,
     viewImages: saved.viewImages !== false,
+    syntax: saved.syntax !== false,
     autoMenus: saved.autoMenus === true,
     showHidden: saved.showHidden !== false,
     insertDown: saved.insertDown !== false,

@@ -15,6 +15,7 @@ behind it) · **[Download](https://github.com/tszazados/web-volkov-commander/rel
 - **Archives as folders**: zip, 7z, rar, iso, tar, gz, bz2, xz, zst, with passwords. zip and tar can be changed in place, 7z
   and rar with 7-Zip or WinRAR installed. No UDF images.
 - **Viewer** (F3, quick view Ctrl+Q): text, hex, pictures, PDF, the text of docx, xlsx, pptx, odt, ods, odp, videos and music.
+- **Colored source code** in the viewer and the editor: PHP, JavaScript, TypeScript, JSON, HTML, XML, CSS, SQL, shell, Python, ini, YAML.
 - **Find**: by name, content (in documents and archives too), size, date; the results are a panel to work with. Duplicates. Several searches can go on in the background, each opens a tab when it is ready.
 - **Favorite directories** (Ctrl+D, then a digit) and **tabs** (Ctrl+Up, Ctrl+Left, Right), drawn into the top line of the panel;
   the tabs can be turned off.

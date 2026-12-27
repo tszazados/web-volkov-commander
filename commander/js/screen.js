@@ -194,6 +194,11 @@ export class Screen {
     return Array.from({ length: this.rows }, (_, y) => String.fromCodePoint(...this.#chars.subarray(y * this.cols, (y + 1) * this.cols)));
   }
 
+  /** Egy karakter színe, ugyancsak a próbáknak. @param {number} x @param {number} y */
+  inkAt(x, y) {
+    return this.#colors[this.#inks[y * this.cols + x]];
+  }
+
   /** @param {number} x @param {number} y @param {number} w @param {number} h @param {string} char */
   fill(x, y, w, h, char) {
     for (let row = y; row < y + h; row++) for (let col = x; col < x + w; col++) this.#put(col, row, char);

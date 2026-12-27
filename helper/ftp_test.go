@@ -206,6 +206,9 @@ func testFTP(t *testing.T, test ftpCase) {
 	if _, data := ask(t, map[string]string{"action": "read", "path": file, "offset": strconv.Itoa(len(large) - 10), "length": "1000"}, nil); !bytes.Equal(data, large[len(large)-10:]) {
 		t.Fatal("reading the end differs")
 	}
+	if test.chmod {
+		goesOn(t, base, root, listingTime)
+	}
 	upload("/note.txt", []byte("old"), "new")
 	code, data := ask(t, map[string]string{"action": "save", "path": base + "/note.txt", "force": "1"}, []byte("Árvíz KERESETT szöveg"))
 	if code != 200 {

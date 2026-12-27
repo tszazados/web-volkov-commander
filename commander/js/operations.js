@@ -183,7 +183,10 @@ async function processEntries(ui, action, title, entries, describeProgress, mode
       let done = false;
       try {
         for await (const message of stream({ action, data, mode, first }, progress.signal)) {
-          if (message.at !== undefined) progress.update(...describeProgress(batch[message.at], index + message.at, message.bytes ?? 0));
+          if (message.at !== undefined) {
+            const [text, ratio] = describeProgress(batch[message.at], index + message.at, message.bytes ?? 0);
+            progress.update(message.waiting ? [`${message.waiting}; trying again...`, ...text.slice(1)] : text, ratio);
+          }
           if (message.archive) progress.update(...archiveProgress(message));
           if (message.failed) throw new Error(message.failed);
           if (message.stop !== undefined) stopped = message;
@@ -194,6 +197,7 @@ async function processEntries(ui, action, title, entries, describeProgress, mode
         for (const entry of batch) refused(entry, "The helper program is too old for the trash");
         done = true;
       }
+      const tried = first;
       first = "";
       if (!stopped) {
         if (!done) throw new Error("The connection was lost");
@@ -223,12 +227,17 @@ async function processEntries(ui, action, title, entries, describeProgress, mode
       }
 
       if (!skipErrors) {
+        const again = stopped.lost ? 1 : 0; // ami megvan belőle, onnan folytatja
         const answer = await ui.ask({
-          title, error: true, buttons: ["Skip", "skip All", "Cancel"],
+          title, error: true, buttons: [...(again ? ["Retry"] : []), "Skip", "skip All", "Cancel"],
           text: [`Can't ${verb} the ${entry.dir ? "directory" : "file"}`, entry.to && action === "trashrestore" ? entry.to : entry.from, stopped.error ?? ""].map((line) => shorten(line, WIDTH)),
         });
-        if (!answer || answer.button === 2) return false;
-        skipErrors = answer.button === 1;
+        if (!answer || answer.button === 2 + again) return false;
+        if (again && answer.button === 0) {
+          first = tried;
+          continue;
+        }
+        skipErrors = answer.button === 1 + again;
       }
       index++;
       // Ha a mappa nem jött létre, a tartalmával sincs mit kezdeni. (Törlésnél a mappa a tartalma után jön.)

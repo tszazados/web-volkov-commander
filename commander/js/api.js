@@ -1,13 +1,14 @@
 // @ts-check
 import * as local_ from "./local.js";
 import { apiURL } from "./address.js";
+import { ConnectionLost, problemOf } from "./connection.js";
 import { HELPER_URL, helperRequest } from "./helper.js";
 import { checkPasswordNeeded, passwordHeaders, withPasswords } from "./passwords.js";
 import { driveRoot, isHelper, isLocal, ownerOf, resolvePath } from "./paths.js";
 /**
  * @typedef {Record<string, string | number>} Params
  * @typedef {{ pid?: number, out?: string, cwd?: string }} RunMessage
- * @typedef {{ at?: number, bytes?: number, done?: boolean, stop?: number, exists?: boolean, notrash?: boolean, error?: string, archive?: string, size?: number, failed?: string }} WorkMessage
+ * @typedef {{ at?: number, bytes?: number, done?: boolean, stop?: number, exists?: boolean, notrash?: boolean, lost?: boolean, waiting?: string, error?: string, archive?: string, size?: number, failed?: string }} WorkMessage
  * @typedef {{ files: number, dirs: number, bytes: number, denied: number }} Counts
  * @typedef {Partial<Counts> & { sizes?: Counts[], found?: string, dir?: boolean, scan?: string, limit?: boolean, version?: number, time?: number, mode?: number, list?: FoundFile[], locked?: number, broken?: number, sum?: string }} ToolMessage
  * @typedef {{ found: string, dir?: boolean, size?: number, time?: number, mode?: number, group?: number, other?: boolean, unread?: boolean }} FoundFile
@@ -45,11 +46,17 @@ async function sendToServer(params, signal, body) {
   // A fejléc nélkül a szerver nem válaszol: más weboldal ilyet nem tud küldeni.
   const headers = { "X-Commander": "1", ...passwordHeaders(false), ...(body ? { "Content-Type": "application/octet-stream" } : {}) };
   const url = apiURL(body ? String(encode(params)) : "");
-  const response = await fetch(url, { method: "POST", headers, body: body ? /** @type {BodyInit} */ (body) : encode(params), signal });
+  let response;
+  try {
+    response = await fetch(url, { method: "POST", headers, body: body ? /** @type {BodyInit} */ (body) : encode(params), signal });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new ConnectionLost("The server can't be reached");
+  }
   if (response.ok) return response;
   const data = await response.json().catch(() => ({}));
   checkPasswordNeeded(response.status, data);
-  throw new Error(data.error ?? `Server error (${response.status})`);
+  throw problemOf(response.status, data, "Server");
 }
 
 /** @param {Params} params @param {AbortSignal} [signal] */

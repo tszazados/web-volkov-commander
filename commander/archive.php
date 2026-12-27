@@ -114,6 +114,7 @@ function documentText(string $path): ?string
 /** A kérés a segédprogramnak, a válasza a böngészőnek. @param array<string, string> $parameters */
 function runArchiveRequest(array $parameters): void
 {
+    $body = str_starts_with($_SERVER['CONTENT_TYPE'] ?? '', 'application/octet-stream') ? requestBody() : '';
     noTimeLimit();
     ignore_user_abort(true);
     $null = ['file', '/dev/null', 'w'];
@@ -127,9 +128,7 @@ function runArchiveRequest(array $parameters): void
             'params' => (object) $parameters,
             'passwords' => $_SERVER['HTTP_X_COMMANDER_PASSWORDS'] ?? '', // nem az URL-ben: az a naplóba kerülne
         ], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
-        if (str_starts_with($_SERVER['CONTENT_TYPE'] ?? '', 'application/octet-stream')) {
-            @fwrite($input, (string) file_get_contents('php://input'));
-        }
+        @fwrite($input, $body);
         fclose($input);
 
         $start = json_decode((string) fgets($output), true);

@@ -236,7 +236,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	if origin := r.Header.Get("Origin"); origin != "" {
 		header.Set("Access-Control-Allow-Origin", origin)
 		header.Set("Vary", "Origin")
-		header.Set("Access-Control-Expose-Headers", "X-File-Size, X-File-Time, X-File-Writable")
+		header.Set("Access-Control-Expose-Headers", "X-File-Size, X-File-Time, X-File-Offset, X-File-Writable")
 	}
 	if r.Method == http.MethodOptions {
 		header.Set("Access-Control-Allow-Methods", "GET, POST")
@@ -330,11 +330,29 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 }
 
 // apiError: a felhasználónak szóló hiba; a többi hibát is így adjuk tovább, a rendszer szövegével.
-type apiError struct{ message string }
+type apiError struct {
+	message string
+	lost    bool // a kapcsolat szakadt meg: később még sikerülhet
+}
 
 func (e apiError) Error() string { return e.message }
 
-func fail(message string) error { return apiError{message} }
+func fail(message string) error { return apiError{message: message} }
+
+// connectionLost: a távoli kiszolgálóval szakadt-e meg a kapcsolat; ilyenkor a böngésző egy ideig újra próbálja.
+func connectionLost(err error) bool {
+	var api apiError
+	if errors.As(err, &api) {
+		return api.lost
+	}
+	var answer ftpError
+	if errors.As(err, &answer) { // a kiszolgáló bontott, vagy az adatkapcsolat nem jött létre
+		return answer.code == 421 || answer.code == 425 || answer.code == 426
+	}
+	var timeout net.Error // a rendszer minden hibája ilyen, ezért csak az időtúllépés számít
+	return errors.Is(err, sftp.ErrSSHFxConnectionLost) || errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) ||
+		errors.As(err, new(*net.OpError)) || errors.As(err, &timeout) && timeout.Timeout()
+}
 
 // explain: a rendszer hibaüzenete röviden, mint a szerveren ("Permission denied", "File not found").
 func explain(err error) string {

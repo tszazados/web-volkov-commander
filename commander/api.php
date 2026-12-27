@@ -34,8 +34,8 @@ declare(strict_types=1);
  *   action=memory, action=setup         memóriaadatok, a saját fájlok helye
  *   action=readonly on                  a szerver csak olvasható legyen-e
  *   action=stat path                    egy útvonal állapota (a helyi mappákkal való átvitelhez)
- *   action=download path                egy egész fájl nyersen
- *   action=upload path token offset mode last time   egy darab a feltöltésből; a tartalom a kérés törzse
+ *   action=download path offset         egy egész fájl nyersen, vagy a folytatása
+ *   action=upload path token offset mode last time again   egy darab a feltöltésből; a tartalom a kérés törzse
  *   action=uploadabort path token       a megszakított feltöltés átmeneti fájlja
  *   action=mkdirs path                  mappa, ha még nincs
  *   action=remove path emptied          egy fájl vagy üres mappa törlése
@@ -417,15 +417,15 @@ try {
         'image' => sendImage(param('path')),
         'media' => $_SERVER['REQUEST_METHOD'] === 'GET' ? sendMedia(param('path')) : mediaAddress(param('path')),
         'load' => loadFile(param('path')),
-        'save' => saveFile(param('path'), (string) file_get_contents('php://input'), param('time'), param('size'), param('force') === '1'),
+        'save' => saveFile(param('path'), requestBody(), param('time'), param('size'), param('force') === '1'),
         'attributes' => setAttributes(param('path'), listParam(), (int) param('set'), (int) param('clear'), param('time')),
         'memory' => memoryInfo(),
         'setup' => setup(),
         'readonly' => setReadOnly(param('on') === '1'),
         'stat' => statPath(param('path')),
-        'download' => downloadFile(param('path')),
+        'download' => downloadFile(param('path'), (int) param('offset')),
         'upload' => uploadPart(param('path'), param('token'), (int) param('offset'), param('mode'), param('last') === '1',
-            param('time'), (string) file_get_contents('php://input')),
+            param('time'), param('again') === '1', requestBody()),
         'uploadabort' => abortUpload(param('path'), param('token')),
         'mkdirs' => ensureDirectory(param('path')),
         'remove' => removePath(param('path'), param('emptied') === '1'),

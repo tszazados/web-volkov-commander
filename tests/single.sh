@@ -107,6 +107,30 @@ if [ -d /dev/shm ] && [ -w /dev/shm ] && [ "$(id -u)" != 0 ]; then
   expect "and the file stays there" x "$left"
 fi
 
+# ---------------- Megszakadt feltöltés és letöltés
+put() { # honnan last again a darab
+  printf %s "$4" | curl -s -b "$work/jar" -H 'X-Commander: 1' -H 'Content-Type: application/octet-stream' --data-binary @- \
+    "$url/?f=api.php&action=upload&path=$files/up.txt&token=0123456789abcdef&mode=new&time=1600000000&offset=$1&last=$2&again=$3"
+}
+part=$files/.commander-up-0123456789abcdef
+contains "the first part of an upload" '"size":4' "$(put 0 0 0 abcd)"
+contains "the same once more" '"size":4' "$(put 0 0 1 abcd)"
+contains "but only if it says so" 'error' "$(put 0 0 0 abcd)"
+printf 'abcd??' > "$part"
+contains "a part that arrived only half" '"size":8' "$(put 4 0 1 efgh)"
+expect "is written again" abcdefgh "$(cat "$part")"
+contains "a late one changes nothing" 'lost a part' "$(put 2 0 1 cd)"
+expect "what has arrived stays" abcdefgh "$(cat "$part")"
+contains "a body cut on the way is refused" 'was interrupted' "$(php -r 'class ApiError extends Exception {} require "commander/transfer.php"; $_SERVER["CONTENT_LENGTH"] = "4";
+  try { requestBody(); } catch (ApiError $e) { echo $e->getMessage(); }')"
+contains "the last part" '"size":10' "$(put 8 1 0 ij)"
+contains "its answer was lost" '"size":10' "$(put 8 1 1 ij)"
+expect "the file is whole" abcdefghij "$(cat "$files/up.txt")"
+[ ! -e "$part" ] && echo "ok nothing else is left"
+expect "a download goes on" ghij "$(api -d "action=download&path=$files/up.txt&offset=6")"
+contains "but not from behind its end" 'Invalid parameter' "$(api -d "action=download&path=$files/up.txt&offset=11")"
+rm "$files/up.txt"
+
 # ---------------- Letöltési linkek
 shared='jelentés "2026" <b>.html'
 printf '<script>alert(1)</script> 0123456789' > "$files/$shared"

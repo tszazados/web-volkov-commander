@@ -111,7 +111,7 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": explain(err)})
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": explain(err), "lost": connectionLost(err)})
 		return
 	}
 	if result != nil { // a nil már elküldte a saját válaszát
@@ -419,6 +419,15 @@ func download(q request) error {
 		return err
 	}
 	defer file.Close()
+	offset := q.number("offset") // megszakadás után innen folytatja
+	if offset < 0 || offset > info.Size() {
+		return fail("Invalid parameter: offset")
+	}
+	if offset > 0 {
+		if _, err := file.Seek(offset, io.SeekStart); err != nil {
+			return err
+		}
+	}
 	// Az első darab még a fejléc előtt: ha nem olvasható (pl. jelszavas archívum), hibát tudjunk válaszolni.
 	first := make([]byte, 64<<10)
 	count, err := file.Read(first)
@@ -427,8 +436,9 @@ func download(q request) error {
 	}
 	header := q.w.Header()
 	header.Set("Content-Type", "application/octet-stream")
-	header.Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+	header.Set("Content-Length", strconv.FormatInt(info.Size()-offset, 10))
 	header.Set("X-File-Time", strconv.FormatInt(info.ModTime().Unix(), 10))
+	header.Set("X-File-Offset", strconv.FormatInt(offset, 10))
 	q.w.WriteHeader(http.StatusOK)
 	if _, err := q.w.Write(first[:count]); err == nil {
 		_, _ = io.Copy(q.w, file)
@@ -443,7 +453,9 @@ func uploadTemporary(fs filesystem, path, token string) (string, error) {
 	return fs.join(fs.dir(path), ".commander-up-"+token), nil
 }
 
-// upload: egy darab; átmeneti fájlba gyűlik, és az utolsó darabnál kapja meg a nevét.
+// upload: egy darab; átmeneti fájlba gyűlik, és az utolsó darabnál kapja meg a nevét. Az again: ugyanez a darab egyszer
+// már elindult, de a böngésző nem kapott rá választ. Lehet, hogy egy része, vagy az egész megérkezett, sőt a fájl már el
+// is készült: ez is siker.
 func upload(q request) (any, error) {
 	fs, path, err := q.path("path")
 	if err != nil {
@@ -483,12 +495,13 @@ func upload(q request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	offset := q.number("offset")
+	offset, last, again := q.number("offset"), q.text("last") == "1", q.text("again") == "1"
+	total := offset + int64(len(data))
 	if offset == 0 {
 		removeAbandonedUploads(fs, dir)
 	}
 	flags := os.O_WRONLY | os.O_CREATE
-	if offset == 0 {
+	if offset == 0 && !again {
 		flags |= os.O_EXCL
 	}
 	file, err := fs.OpenFile(temporary, flags, 0o600)
@@ -503,31 +516,50 @@ func upload(q request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	size, err := func() (int64, error) {
-		defer file.Close()
-		end, err := file.Seek(0, io.SeekEnd)
-		if err != nil || end != offset {
-			return 0, fail("The upload lost a part")
+	end, err := file.Seek(0, io.SeekEnd)
+	if err != nil {
+		file.Close()
+		return nil, err
+	}
+	if end != offset && !(again && end > offset && end <= total) {
+		file.Close()
+		if end == 0 && !direct { // csak most jött létre
+			_ = fs.Remove(temporary)
+			if again && last && uploadFinished(fs, path, total, q.number("time")) {
+				return map[string]int64{"size": total}, nil
+			}
 		}
-		if _, err := file.Write(data); err != nil {
-			return 0, writeProblem(err)
+		return nil, fail("The upload lost a part") // ami megvan, az marad: egy elkésett kérés ne vigye el a folytatást
+	}
+	err = func() error {
+		defer file.Close()
+		if _, sequential := file.(*ftpFile); sequential {
+			data = data[end-offset:] // csak a végére tud írni; ami megérkezett, az ott sorban van
+		} else if end != offset { // az SFTP egyszerre több darabot ír: a félbeszakadtban lyuk is lehet
+			if _, err := file.Seek(offset, io.SeekStart); err != nil {
+				return err
+			}
+		}
+		if len(data) > 0 || total == 0 {
+			if _, err := file.Write(data); err != nil {
+				return writeProblem(err)
+			}
 		}
 		if err := file.Close(); err != nil { // az FTP csak itt igazolja, hogy minden megérkezett
-			return 0, writeProblem(err)
+			return writeProblem(err)
 		}
-		return end + int64(len(data)), nil
+		return nil
 	}()
 	if direct {
-		if seconds := q.number("time"); err == nil && q.text("last") == "1" && seconds > 0 {
+		if seconds := q.number("time"); err == nil && last && seconds > 0 {
 			_ = fs.Chtimes(path, time.Unix(seconds, 0))
 		}
 		if err != nil {
 			return nil, err
 		}
-		return map[string]int64{"size": size}, nil
+		return map[string]int64{"size": total}, nil
 	}
-	if err == nil && q.text("last") == "1" {
-		file.Close()
+	if err == nil && last {
 		mode := os.FileMode(0o644)
 		if previous, err := fs.Stat(path); err == nil {
 			mode = previous.Mode().Perm() // a lecserélt fájl jogai maradnak
@@ -539,16 +571,29 @@ func upload(q request) (any, error) {
 		}
 		err = fs.Rename(temporary, path)
 	}
+	if connectionLost(err) {
+		return nil, err // innen folytatja
+	}
 	if err != nil {
 		_ = fs.Remove(temporary)
 		return nil, err
 	}
-	return map[string]int64{"size": size}, nil
+	return map[string]int64{"size": total}, nil
+}
+
+// uploadFinished: a már a helyére került fájl az-e, amelyiknek az utolsó darabja most újra megjött.
+func uploadFinished(fs filesystem, path string, size, seconds int64) bool {
+	info, err := fs.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != size {
+		return false
+	}
+	difference := info.ModTime().Unix() - seconds
+	return seconds == 0 || difference >= -2 && difference <= 2
 }
 
 // writeProblem: az FTP-kiszolgáló megmondja, mi a baj (pl. betelt a tárhely); különben az általános üzenet.
 func writeProblem(err error) error {
-	if refused(err) {
+	if refused(err) || connectionLost(err) {
 		return err
 	}
 	return fail("The file couldn't be written completely")
@@ -557,7 +602,10 @@ func writeProblem(err error) error {
 // uploadsChecked: mikor néztük meg utoljára a mappát; nagy, távoli mappát nem listázunk minden fájl előtt.
 var uploadsChecked sync.Map
 
-// removeAbandonedUploads: ami egy órája nem nőtt, az már nem folytatódik.
+// uploadKept: a megszakadt feltöltést ennyi ideig lehet folytatni.
+const uploadKept = 24 * time.Hour
+
+// removeAbandonedUploads: ami ennyi ideje nem nőtt, azt már nem várjuk.
 func removeAbandonedUploads(fs filesystem, dir string) {
 	if last, found := uploadsChecked.Load(fs.client(dir)); found && time.Since(last.(time.Time)) < time.Hour {
 		return
@@ -565,7 +613,7 @@ func removeAbandonedUploads(fs filesystem, dir string) {
 	uploadsChecked.Store(fs.client(dir), time.Now())
 	entries, _ := fs.ReadDir(dir)
 	for _, info := range entries {
-		if strings.HasPrefix(info.Name(), ".commander-up-") && info.Mode().IsRegular() && time.Since(info.ModTime()) > time.Hour {
+		if strings.HasPrefix(info.Name(), ".commander-up-") && info.Mode().IsRegular() && time.Since(info.ModTime()) > uploadKept {
 			_ = fs.Remove(fs.join(dir, info.Name()))
 		}
 	}

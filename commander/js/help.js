@@ -269,6 +269,14 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Shift+F2, then Enter to answer. Del stops a job. The page must stay open
   until they are ready.
 
+**Lost connection**
+  When the connection breaks during a copy between this computer and the
+  server, or with a network connection, the Commander waits for it, and goes on
+  where it stopped. Esc ends it. After ten minutes it asks: Retry goes on, too.
+  If the page was closed meanwhile, copy the same file to the same place again
+  within a day, and only the rest is sent. In a directory with many files F12,
+  Synchronize copies only those that are missing.
+
 **Compare two files** (Shift+F3)
   Shows the two files side by side, from any two places. Select them in one
   panel, or put the cursor on one of them: the other panel gives the file with

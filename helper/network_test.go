@@ -463,6 +463,7 @@ func testFiles(t *testing.T, native string) {
 	if _, data := ask(t, map[string]string{"action": "download", "path": base + "/up"}, nil); !bytes.Equal(data, big) {
 		t.Fatal("download differs")
 	}
+	goesOn(t, base, root, 0)
 	if _, data := ask(t, map[string]string{"action": "read", "path": base + "/up", "offset": "5000000", "length": "1000"}, nil); !bytes.Equal(data, big[5000000:5001000]) {
 		t.Fatal("read differs")
 	}

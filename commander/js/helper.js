@@ -6,6 +6,7 @@
  */
 
 import { fileURL } from "./address.js";
+import { ConnectionLost, problemOf } from "./connection.js";
 import { checkPasswordNeeded, passwordHeaders, withPasswords } from "./passwords.js";
 
 export const HELPER_URL = "http://127.0.0.1:36715";
@@ -112,14 +113,14 @@ async function sendToHelper(params, signal, body) {
     response = await fetch(url, { method: "POST", headers, body: body ? /** @type {BodyInit} */ (body) : encode(params), signal });
   } catch (error) {
     if (signal?.aborted) throw error;
-    throw new Error("The helper program is not running on this computer");
+    throw new ConnectionLost("The helper program is not running on this computer");
   }
   if (response.ok) return response;
   const data = await response.json().catch(() => ({}));
   if (response.status === 401) throw new Error("This browser is not paired with the helper: choose \"This computer\" in the drive list");
   checkPasswordNeeded(response.status, data);
   if (response.status === 428 && data.login) throw new LoginNeeded(data.error, data.login);
-  throw new Error(data.error ?? `Helper error (${response.status})`);
+  throw problemOf(response.status, data, "Helper");
 }
 
 /** A segédprogram egyéb szolgáltatásai. @param {Record<string, string | number>} params */

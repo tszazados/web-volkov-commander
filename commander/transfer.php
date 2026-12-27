@@ -6,6 +6,8 @@ declare(strict_types=1);
  * a szerver csak az egyes lépéseket végzi el: állapot, letöltés, darabos feltöltés, mappakészítés, törlés.
  */
 
+const UPLOAD_KEPT = 24 * 3600;
+
 /** Egy útvonal állapota; nem létezőnél exists: false. @return array{exists: bool, dir: bool, size: int, time: int} */
 function statPath(string $path): array
 {
@@ -19,15 +21,20 @@ function statPath(string $path): array
     return ['exists' => true, 'dir' => $dir, 'size' => $dir ? 0 : (int) (@filesize($path) ?: 0), 'time' => (int) (@filemtime($path) ?: 0)];
 }
 
-/** Egy egész fájl nyersen, a méretével és az idejével a fejlécben. */
-function downloadFile(string $path): void
+/** Egy egész fájl nyersen, a méretével és az idejével a fejlécben; megszakadás után az offset-től folytatva. */
+function downloadFile(string $path, int $offset): void
 {
     $file = openFile($path);
     $stat = fstat($file);
+    if ($offset < 0 || $offset > $stat['size']) {
+        throw new ApiError('Invalid parameter: offset');
+    }
+    fseek($file, $offset);
     noTimeLimit();
     header('Content-Type: application/octet-stream');
-    header("Content-Length: {$stat['size']}");
+    header('Content-Length: ' . ($stat['size'] - $offset));
     header("X-File-Time: {$stat['mtime']}");
+    header("X-File-Offset: $offset");
     while (!feof($file)) {
         echo fread($file, 1 << 20);
         flush();
@@ -35,6 +42,18 @@ function downloadFile(string $path): void
             return;
         }
     }
+}
+
+/** A kérés törzse. Ha menet közben szakadt meg, a PHP az elejét még odaadja: abból csonka fájl lenne. */
+function requestBody(): string
+{
+    $data = (string) file_get_contents('php://input');
+    $length = $_SERVER['CONTENT_LENGTH'] ?? '';
+    if ($length !== '' && (int) $length !== strlen($data)) {
+        throw new ApiError('The upload was interrupted');
+    }
+
+    return $data;
 }
 
 /** A feltöltés átmeneti fájlja a célmappában. */
@@ -54,9 +73,11 @@ function uploadTemporary(string $path, string $token): string
 /**
  * Egy darab a feltöltésből. Átmeneti fájlba gyűlik, és az utolsó darabnál kapja meg a végleges nevét,
  * így megszakadáskor sem marad félkész fájl. Hozzáfűzésnél (append) egyenesen a célfájl végére megy.
+ * Az again: ugyanez a darab egyszer már elindult, de a böngésző nem kapott rá választ. Lehet, hogy egy része, vagy az
+ * egész megérkezett, sőt a fájl már el is készült: ez is siker.
  * @return array{size: int}
  */
-function uploadPart(string $path, string $token, int $offset, string $mode, bool $last, string $time, string $data): array
+function uploadPart(string $path, string $token, int $offset, string $mode, bool $last, string $time, bool $again, string $data): array
 {
     clearstatcache();
     $dir = dirname($path);
@@ -79,16 +100,25 @@ function uploadPart(string $path, string $token, int $offset, string $mode, bool
         removeAbandonedUploads(dirname($temporary));
     }
     $mask = umask(0077); // amíg nem kapja meg a végleges jogait, más ne olvashassa
-    $file = @fopen($temporary, $offset === 0 ? 'x' : 'c');
+    $file = is_link($temporary) ? false : @fopen($temporary, $offset === 0 && !$again ? 'x' : 'c');
     umask($mask);
     if (!$file) {
         throw new ApiError(is_writable(dirname($temporary)) ? lastError() : 'Permission denied');
     }
-    try {
-        fseek($file, 0, SEEK_END);
-        if (ftell($file) !== $offset) {
-            throw new ApiError('The upload lost a part');
+    $total = $offset + strlen($data);
+    fseek($file, 0, SEEK_END);
+    $end = ftell($file);
+    if ($end !== $offset && !($again && $end > $offset && $end <= $total)) {
+        if ($end === 0) { // csak most jött létre
+            @unlink($temporary);
+            if ($again && $last && uploadFinished($path, $total, $time)) {
+                return ['size' => $total];
+            }
         }
+        throw new ApiError('The upload lost a part'); // ami megvan, az marad: egy elkésett kérés ne vigye el a folytatást
+    }
+    try {
+        fseek($file, $offset);
         if (@fwrite($file, $data) !== strlen($data) || !fflush($file)) {
             throw new ApiError("The file couldn't be written completely");
         }
@@ -119,14 +149,22 @@ function uploadPart(string $path, string $token, int $offset, string $mode, bool
     return ['size' => $size];
 }
 
+/** A már a helyére került fájl az-e, amelyiknek az utolsó darabja most újra megjött. */
+function uploadFinished(string $path, int $size, string $time): bool
+{
+    clearstatcache();
+
+    return is_file($path) && filesize($path) === $size && ($time === '' || abs((int) filemtime($path) - (int) $time) <= 2);
+}
+
 /**
- * Ha a böngészőt feltöltés közben bezárták, az átmeneti fájl a mappában maradt. Ami egy órája nem nőtt,
- * az már biztosan nem folytatódik.
+ * Ha a feltöltés megszakadt, vagy közben bezárták a böngészőt, az átmeneti fájl a mappában marad, és a következő
+ * másolás onnan folytatja. Ami egy napja nem nőtt, azt már nem várjuk.
  */
 function removeAbandonedUploads(string $dir): void
 {
     foreach (glob("$dir/.commander-up-*", GLOB_NOSORT) ?: [] as $file) {
-        if (is_file($file) && !is_link($file) && (int) @filemtime($file) < time() - 3600) {
+        if (is_file($file) && !is_link($file) && (int) @filemtime($file) < time() - UPLOAD_KEPT) {
             @unlink($file);
         }
     }

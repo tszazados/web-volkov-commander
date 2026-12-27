@@ -21,6 +21,7 @@ behind it) · **[Download](https://github.com/tszazados/web-volkov-commander/rel
 - **Trash**: what F8 deletes can be restored (Shift+F8), on the server and on your own computer, where it is the Recycle Bin.
 - **Download links** for a file on the server (Ctrl+K): whoever has the link needs no login, until it expires or you end it.
 - **Background jobs**: copying, moving, packing and deleting can go on in the background, one after the other in a queue, while you work (Shift+F2 shows them).
+- **A lost connection** doesn't lose the copy: uploads and downloads go on where they stopped, large uploads even after the page was closed.
 - **Compare two files** side by side (Shift+F3), with the differing words marked; from any two places.
 - **Many files at once**: multi-rename with undo, synchronize directories, all files below in one panel, temporary panel.
 - **This computer**: a small helper program (Windows, Linux) shows the drives of the computer running the browser, and
@@ -161,8 +162,8 @@ installing or operating it. There is no telemetry, no advertisement and no regis
 - **The page** talks only to the server you put it on, and to the helper on your own computer (127.0.0.1). New versions of the helper come
   from your server too.
 - **What it keeps**: the settings, with the open and the favorite directories, in your browser, and a copy on your server; the command
-  history, the last multi-rename and the temporary panel only in the browser. The helper keeps the paired browsers, the list of servers,
-  the phone's connection, and the passwords you asked it to save, on your computer.
+  history, the last multi-rename, the temporary panel and the interrupted uploads only in the browser. The helper keeps the paired
+  browsers, the list of servers, the phone's connection, and the passwords you asked it to save, on your computer.
 - **The helper** connects only to the SFTP, FTPS and FTP servers you open, and, if you have connected a phone, to your own server: from
   then on the texts and pictures you copy on the computer (on Windows) go there, encrypted, until you pause or disconnect it (F9, Commands).
 - **The demo** is on GitHub Pages, so [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement)

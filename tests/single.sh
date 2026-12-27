@@ -132,6 +132,17 @@ expect "a download goes on" ghij "$(api -d "action=download&path=$files/up.txt&o
 contains "but not from behind its end" 'Invalid parameter' "$(api -d "action=download&path=$files/up.txt&offset=11")"
 rm "$files/up.txt"
 
+# ---------------- Ellenőrző összegek
+
+mkdir "$files/sums"
+printf 'one\ntwo' > "$files/sums/$odd"; : > "$files/sums/empty"; head -c 3000000 /dev/zero > "$files/sums/big"
+answer=$(api -b "$jar" -d action=checksums --data-urlencode "path=$files/sums" --data-urlencode "data=[\"$odd\",\"empty\",\"nowhere\",\"big\",\"../sums\"]")
+expect "checksums, like those of sha256sum" "$(cd "$files/sums" && sha256sum -- "$odd" empty big | cut -c1-64)" "$(echo "$answer" | grep -o '"sum":"[0-9a-f]*' | cut -c8-)"
+contains "of a missing file" '{"at":2,"error":"File not found"}' "$answer"
+contains "of a directory" '{"at":4,"error":"Not a regular file"}' "$answer"
+contains "to the end" '"done":true' "$answer"
+rm -r "$files/sums"
+
 # ---------------- Letöltési linkek
 shared='jelentés "2026" <b>.html'
 printf '<script>alert(1)</script> 0123456789' > "$files/$shared"

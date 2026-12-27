@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,6 +102,11 @@ func TestDigests(t *testing.T) {
 		}
 		if len(sums) != 3 || sums[1] != sums[2] || sums[0] == sums[1] || failed != 3 {
 			t.Errorf("%s: %v %d", root, sums, failed)
+		}
+		// Az igazi SHA-256, amilyet a sha256sum is ad.
+		_, answer = ask(t, map[string]string{"action": "checksums", "path": root, "data": `["nincs","a"]`}, nil)
+		if want := fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(big))); !strings.Contains(string(answer), want) || !strings.Contains(string(answer), `"error":"File not found"`) || !strings.Contains(string(answer), `"done":true`) {
+			t.Errorf("%s: %s", root, answer)
 		}
 	}
 }

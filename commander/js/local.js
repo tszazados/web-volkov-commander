@@ -2,6 +2,7 @@
 import { remoteCall, remoteRequest, remoteStream, serverCall } from "./api.js";
 import { ConnectionLost, retrying } from "./connection.js";
 import { baseName, dirName, isLocal, isRoot, joinPath, maybeInArchive, normalize, resolvePath, splitDrive } from "./paths.js";
+import { Sha256 } from "./sha256.js";
 import { uploadFile } from "./uploads.js";
 /**
  * A böngésző gépének helyi mappái (File System Access API, Chrome és Edge). A felhasználó választja ki őket,
@@ -711,25 +712,21 @@ export const tree = (path, mask, options, signal) => channel(async (send) => {
   send(all ? { done: true } : { done: true, limit: true });
 });
 
-/** Láncolt ellenőrző összegek, ugyanazok, mint a segédprogramé. @param {string} path @param {string[]} names @param {AbortSignal} [signal] */
-export const digests = (path, names, signal) => channel(async (send) => {
+/**
+ * Fájlok összegei. @param {string} path @param {string[]} names a mappához mért nevek
+ * @param {(file: File, report: (bytes: number) => void) => Promise<string>} sumOf @param {AbortSignal} [signal]
+ */
+const sumsOf = (path, names, sumOf, signal) => channel(async (send) => {
   const due = every(HEARTBEAT_MS);
   let read = 0;
   for (const [at, name] of names.entries()) {
     try {
-      const file = await fileAt(joinPath(path, name));
-      let sum = new Uint8Array(0);
-      for (let offset = 0; offset < file.size; offset += READ_LIMIT) {
+      const sum = await sumOf(await fileAt(joinPath(path, name)), (bytes) => {
         signal?.throwIfAborted();
-        const part = new Uint8Array(await file.slice(offset, offset + READ_LIMIT).arrayBuffer());
-        const data = new Uint8Array(sum.length + part.length);
-        data.set(sum);
-        data.set(part, sum.length);
-        sum = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
-        read += part.length;
+        read += bytes;
         if (due()) send({ scan: joinPath(path, name), bytes: read });
-      }
-      send({ at, sum: [...sum].map((byte) => byte.toString(16).padStart(2, "0")).join("") });
+      });
+      send({ at, sum });
     } catch (error) {
       signal?.throwIfAborted();
       send({ at, error: explain(error) });
@@ -738,6 +735,31 @@ export const digests = (path, names, signal) => channel(async (send) => {
   send({ done: true });
 });
 
+/** Láncolt ellenőrző összegek az összehasonlításhoz, ugyanazok, mint a segédprogramé. @param {string} path @param {string[]} names @param {AbortSignal} [signal] */
+export const digests = (path, names, signal) => sumsOf(path, names, async (file, report) => {
+  let sum = new Uint8Array(0);
+  for (let offset = 0; offset < file.size; offset += READ_LIMIT) {
+    const part = new Uint8Array(await file.slice(offset, offset + READ_LIMIT).arrayBuffer());
+    const data = new Uint8Array(sum.length + part.length);
+    data.set(sum);
+    data.set(part, sum.length);
+    sum = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+    report(part.length);
+  }
+  return [...sum].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}, signal);
+
+/** A szokásos SHA-256 összegek. @param {string} path @param {string[]} names @param {AbortSignal} [signal] */
+export const checksums = (path, names, signal) => sumsOf(path, names, async (file, report) => {
+  const hash = new Sha256();
+  for (let offset = 0; offset < file.size; offset += READ_LIMIT) {
+    const part = new Uint8Array(await file.slice(offset, offset + READ_LIMIT).arrayBuffer());
+    hash.update(part);
+    report(part.length);
+  }
+  return hash.digest();
+}, signal);
+
 // ------------------------------------------------------------------ Másolás, áthelyezés, törlés
 
 /**
@@ -745,7 +767,7 @@ export const digests = (path, names, signal) => channel(async (send) => {
  * Archívumban lévőnél az archívum, a rajta belüli hely, és ha nem írható, annak az oka.
  * @param {string} path @returns {Promise<{ exists: boolean, dir: boolean, size: number, archive?: string, inner?: string, readonly?: string }>}
  */
-async function stat(path) {
+export async function stat(path) {
   // A target miatt a még nem létező archívumba szánt fájlról is kiderül, hogy oda való.
   if (!isLocal(path)) return remoteCall(path, { action: "stat", path, target: 1 });
   const found = await entryAt(path);

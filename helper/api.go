@@ -219,7 +219,9 @@ func dispatch(q request) (any, error) {
 	case "tree":
 		return nil, treeAction(q)
 	case "digests":
-		return nil, digestsAction(q)
+		return nil, digestsAction(q, chainedSum)
+	case "checksums":
+		return nil, digestsAction(q, plainSum)
 	case "duplicates":
 		return nil, duplicatesAction(q)
 	case "findfiles":

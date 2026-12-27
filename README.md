@@ -23,6 +23,7 @@ behind it) · **[Download](https://github.com/tszazados/web-volkov-commander/rel
 - **Background jobs**: copying, moving, packing and deleting can go on in the background, one after the other in a queue, while you work (Shift+F2 shows them).
 - **A lost connection** doesn't lose the copy: uploads and downloads go on where they stopped, large uploads even after the page was closed.
 - **Compare two files** side by side (Shift+F3), with the differing words marked; from any two places.
+- **Checksums** (F9, Files): the SHA-256 of files and whole directories, also inside archives, saved in the form of `sha256sum`; and files checked against such a list (`SHA256SUMS`, `name.sha256`).
 - **Many files at once**: multi-rename with undo, synchronize directories, all files below in one panel, temporary panel.
 - **This computer**: a small helper program (Windows, Linux) shows the drives of the computer running the browser, and
   connects to **SFTP, FTPS and FTP** servers. Chrome and Edge can open single folders without it.

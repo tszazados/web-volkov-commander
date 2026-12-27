@@ -229,6 +229,7 @@ function localStream(params, signal) {
     return local_.tree(String(params.path), String(params.mask), JSON.parse(String(params.options || "{}")), signal);
   }
   if (action === "digests" && isLocal(String(params.path))) return local_.digests(String(params.path), JSON.parse(String(params.data)), signal);
+  if (action === "checksums" && isLocal(String(params.path))) return local_.checksums(String(params.path), JSON.parse(String(params.data)), signal);
   if (action === "sizes") {
     const paths = /** @type {string[]} */ (JSON.parse(String(params.data)));
     return paths.some(isLocal) ? local_.sizes(paths, signal) : null;

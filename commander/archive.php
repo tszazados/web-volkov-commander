@@ -66,6 +66,11 @@ function archiveRequest(string $action): ?array
         foreach (listParam() as $item) {
             $touched = $touched || (is_string($item) && insideArchive($item, true));
         }
+    } elseif ($action === 'checksums') {
+        $touched = insideArchive($path, true);
+        foreach ($touched ? [] : listParam() as $name) {
+            $touched = $touched || (is_string($name) && insideArchive(rtrim($path, '/') . "/$name"));
+        }
     }
 
     return $touched ? $parameters : null;

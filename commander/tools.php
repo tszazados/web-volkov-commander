@@ -39,6 +39,49 @@ function heartbeat(array $message, float &$last): void
 }
 
 /**
+ * Fájlok SHA-256 összege: {"at": sorszám, "sum": …} vagy {"at", "error"}, közben {"scan", "bytes"}.
+ * @param list<mixed> $names a mappához mért nevek
+ */
+function checksums(string $path, array $names): void
+{
+    startStream();
+    $last = 0.0;
+    $read = 0;
+    $results = ''; // sok apró fájlnál ne menjen mindegyik után kitöltés is (send)
+    try {
+        foreach ($names as $at => $name) {
+            $full = rtrim($path, '/') . '/' . (is_string($name) ? $name : '');
+            try {
+                $file = openFile($full);
+                $hash = hash_init('sha256');
+                while (!feof($file)) {
+                    $data = @fread($file, 1 << 20);
+                    if ($data === false) {
+                        throw new ApiError(lastError());
+                    }
+                    hash_update($hash, $data);
+                    $read += strlen($data);
+                    if (microtime(true) - $last >= 0.15) {
+                        echo $results;
+                        $results = '';
+                    }
+                    heartbeat(['scan' => $full, 'bytes' => $read], $last);
+                }
+                fclose($file);
+                $result = ['sum' => hash_final($hash)];
+            } catch (ApiError $e) {
+                $result = ['error' => $e->getMessage()];
+            }
+            $results .= json_encode(['at' => $at] + $result, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) . "\n";
+        }
+    } catch (Aborted) {
+        return;
+    }
+    echo $results;
+    send(['done' => true]);
+}
+
+/**
  * Mappák teljes mérete: {"at":0,"files":…,"dirs":…,"bytes":…} menet közben, a végén {"sizes":[…]}.
  * A linkeket nem követi, és a többször belinkelt fájlt egyszer számolja.
  * @param list<string> $paths

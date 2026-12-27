@@ -24,6 +24,7 @@ declare(strict_types=1);
  *   action=findfiles … options {archives, bulk}   archívumokban is; csak a fájlok, csomagokban (archive.php)
  *   action=tree path mask options {exclude, depth}   a mappa teljes listája összehasonlításhoz (archive.php)
  *   action=digests path data   ellenőrző összegek; a data a mappához mért nevek (archive.php)
+ *   action=checksums path data   a fájlok SHA-256 összege, amilyet más programok is számolnak (tools.php)
  *   action=duplicates path mask options   azonos tartalmú fájlok (archive.php)
  *   action=image path                   egy kép, a valódi típusával
  *   action=text path                    egy dokumentum (docx, xlsx, odt…) szövege (archive.php)
@@ -415,6 +416,7 @@ try {
         'info' => systemInfo(param('path')),
         'drives' => ['drives' => drives()],
         'sizes' => directorySizes(listParam()),
+        'checksums' => checksums(param('path'), listParam()),
         'findfiles' => findFiles(param('path'), new FindOptions(param('mask'), (string) base64_decode(param('text')), param('options'))),
         'image' => sendImage(param('path')),
         'media' => $_SERVER['REQUEST_METHOD'] === 'GET' ? sendMedia(param('path')) : mediaAddress(param('path')),

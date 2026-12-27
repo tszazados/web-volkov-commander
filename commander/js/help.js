@@ -294,6 +294,15 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   the differences are, click on it to go there. Of files that are not text the
   bytes are compared.
 
+**Checksums** (F9, Files)
+  Show checksums computes the SHA-256 of the selected files, also of those in
+  the selected directories, anywhere: on the server, in an archive, on this
+  computer or over the network (there the whole file is read through it).
+  Enter copies one to the clipboard; Save writes them into a file, in the form
+  of the sha256sum program.
+  With the cursor on such a file (name.sha256, SHA256SUMS) the same command
+  checks the files listed in it, and shows which ones differ or are missing.
+
 **Keyboard** (F9, Options)
   Every key of the panels, the viewer and the editor can be changed; commands
   that have no key can get one. The keys of the windows, the arrows, Enter and

@@ -113,7 +113,8 @@ func treeAction(q request) error {
 }
 
 // digestsAction: a data a path mappához mért nevek; válasz fájlonként {"at": sorszám, "sum": …} vagy {"at", "error"}.
-func digestsAction(q request) error {
+// A checksums ugyanez a szokásos, más programokkal is egyező SHA-256 összeggel.
+func digestsAction(q request, sumOf func(fs filesystem, path string, buffer []byte, report func(int) error) (string, error)) error {
 	value, err := q.param("path")
 	if err != nil {
 		return err
@@ -144,7 +145,7 @@ func digestsAction(q request) error {
 	read := int64(0)
 	for _, at := range order {
 		message := map[string]any{"at": at}
-		sum, err := chainedSum(fs, fs.join(root, names[at]), buffer, func(count int) error {
+		sum, err := sumOf(fs, fs.join(root, names[at]), buffer, func(count int) error {
 			read += int64(count)
 			return w.tell(map[string]any{"scan": fs.client(fs.join(root, names[at])), "bytes": read})
 		})
@@ -161,6 +162,28 @@ func digestsAction(q request) error {
 	}
 	w.finish(map[string]any{})
 	return nil
+}
+
+func plainSum(fs filesystem, path string, buffer []byte, report func(int) error) (string, error) {
+	file, _, err := openFile(fs, path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	for {
+		count, err := io.ReadFull(file, buffer)
+		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+			return "", err
+		}
+		hash.Write(buffer[:count])
+		if err != nil {
+			return hex.EncodeToString(hash.Sum(nil)), nil
+		}
+		if err := report(count); err != nil {
+			return "", err
+		}
+	}
 }
 
 func chainedSum(fs filesystem, path string, buffer []byte, report func(int) error) (string, error) {

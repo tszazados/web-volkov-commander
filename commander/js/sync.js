@@ -104,6 +104,17 @@ export function decide(rows, rules) {
   }
 }
 
+/**
+ * Egy sor, miután a két fájlját összehasonlították, és valamelyiket átírták: a régi irány a kézzel összefésült fájlt írná felül.
+ * Ha egyformák lettek, nincs vele teendő; ha nem, akkor is újra ki kell választani, merre menjen. @param {Row} row @param {boolean} same @param {Rules} rules
+ */
+export function settle(row, same, rules) {
+  row.sums = same ? "same" : "differ";
+  decide([row], rules);
+  if (same) [row.state, row.original] = ["equal", "none"];
+  row.action = "none";
+}
+
 /** Tehető-e ez a sorral. @param {Row} row @param {Action} action */
 export function allowed({ left, right, state }, action) {
   if (action === "none") return true;

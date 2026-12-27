@@ -33,7 +33,8 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Alt+F1, F2     Drive (mounted filesystems) Alt+F9        Screen size
   Alt+F10        Directory tree              Alt+F6        Directory sizes
   Shift+F11      More characters on the screen: 1.5 times, twice, and back
-  Space          Size of the directory under the cursor (when nothing is typed)
+  Space          Size of the directory under the cursor, and down (when nothing
+                 is typed; otherwise it is a space in the command line)
 
 **Quick search** (Alt+letter, then go on typing)
   Up, Down steps between the files found, Enter opens one. In its window:
@@ -289,6 +290,11 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Synchronize directories F3 compares the two files of the line.
     F8, Enter, Space  Next difference     F7, Backspace  The previous one
     F2                Spaces don't count  Left, Right    Scroll long lines
+    F5  Copy the marked difference to the right      F6  ...to the left
+    F4  Undo          F9  Save
+  Copying goes on to the next difference; a click marks another one. Nothing
+  is written before you save, and quitting asks. The file keeps its own
+  encoding and line ends.
   Yellow lines have changed, their differing parts are marked; red ones are
   only on the left, green ones only on the right. The right edge shows where
   the differences are, click on it to go there. Of files that are not text the

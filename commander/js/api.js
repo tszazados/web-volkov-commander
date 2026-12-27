@@ -155,10 +155,10 @@ export async function wholeFile(path, signal) {
   return new Uint8Array(await (await remoteRequest(path, { action: "download", path }, signal)).arrayBuffer());
 }
 
-/** Az egész fájl a szerkesztőnek. @param {string} path */
-export async function loadFile(path) {
+/** Az egész fájl a szerkesztőnek. @param {string} path @param {AbortSignal} [signal] */
+export async function loadFile(path, signal) {
   if (isLocal(path)) return local_.load(path);
-  const response = await remoteRequest(path, { action: "load", path });
+  const response = await remoteRequest(path, { action: "load", path }, signal);
   const header = (/** @type {string} */ name) => response.headers.get(name) ?? "";
   return {
     data: new Uint8Array(await response.arrayBuffer()),

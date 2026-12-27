@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { allowed, decide, pairUp, plan, visibleRows } from "../commander/js/sync.js";
+import { allowed, decide, pairUp, plan, settle, visibleRows } from "../commander/js/sync.js";
 
 const file = (name, time = 100, size = 1) => ({ name, dir: false, size, time });
 const dir = (name, more = {}) => ({ name, dir: true, size: 0, time: 0, ...more });
@@ -90,4 +90,16 @@ test("fájl és mappa ugyanazon a néven", () => {
   const r = run([file("x")], [dir("x"), file("x/1")], { way: "right", mirror: true });
   assert.equal(r.right + r.rightOver + r.rightDel, "");
   assert.equal(r.rows[0].note, "file and directory");
+});
+
+test("a kézzel összefésült fájlt nem írja felül a régi irány", () => {
+  const rows = pairUp([file("a", 200)], [file("a", 100)], false);
+  decide(rows, rules());
+  assert.equal(rows[0].action, "right");
+  Object.assign(rows[0].right, { time: 300, size: 2 });
+  settle(rows[0], false, rules());
+  assert.deepEqual([rows[0].state, rows[0].action, rows[0].original], ["rightNewer", "none", "left"]);
+  settle(rows[0], true, rules());
+  assert.deepEqual([rows[0].state, rows[0].action, rows[0].original], ["equal", "none", "none"]);
+  assert.deepEqual(plan(rows, "/l", "/r", rules()).left, { copies: [], replaces: [], deletes: [] });
 });

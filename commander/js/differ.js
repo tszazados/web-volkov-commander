@@ -1,13 +1,14 @@
 // @ts-check
-import { diffLines, diffWords, hunksOf, readText } from "./diff.js";
+import { diffLines, diffWords, endsOf, hunksOf, readText, takeHunk } from "./diff.js";
 import { isClick } from "./screen.js";
 import { clamp, groupDigits, printCentered, shorten } from "./text.js";
 /**
- * Két fájl egymás mellett, színezve, ami eltér bennük. Ami nem szöveg, annak a bájtjai.
+ * Két fájl egymás mellett, színezve, ami eltér bennük; az eltérések átvehetők egyik oldalról a másikra. Ami nem szöveg, annak a bájtjai.
  * @typedef {import("./screen.js").Screen} Screen
  * @typedef {import("./diff.js").Range} Range
- * @typedef {{ path: string, data: Uint8Array }} Side
- * @typedef {NonNullable<ReturnType<typeof readText>>} Text
+ * @typedef {import("./diff.js").Text} Text
+ * @typedef {{ path: string, data: Uint8Array, locked?: string }} Side locked: miért nem változtatható
+ * @typedef {{ texts: [Text, Text], rows: import("./diff.js").Row[], hunks: Range[], current: number, top: number, ignoreSpace: boolean }} Step
  */
 
 const TEXT = 0x1b;
@@ -54,18 +55,25 @@ export class DiffView {
   #top = 0; #column = 0; #height = 20;
   #perRow = 0; // bájtok egy sorban, ha nem szöveg
   #words = /** @type {Map<number, [Range[], Range[]]>} */ (new Map());
+  /** Az átvételek előtti állapotok. @type {Step[]} */
+  #undo = [];
+  /** Ami a fájlokban van; a szövegek sosem változnak, minden átvétel újat készít. @type {[Text, Text] | null} */
+  #saved;
 
   /** @param {Side} left @param {Side} right */
   constructor(left, right) {
     this.#left = left;
     this.#right = right;
     const texts = [readText(left.data), readText(right.data)];
-    this.#texts = texts[0] && texts[1] ? [texts[0], texts[1]] : null;
-    if (!this.#texts) return;
+    this.#texts = this.#saved = texts[0] && texts[1] ? [texts[0], texts[1]] : null;
     this.#compare();
-    const [a, b] = this.#texts;
-    const different = /** @type {const} */ (["encoding", "ends"]).filter((name) => a[name] !== b[name]);
-    if (different.length) this.#tags = this.#texts.map((text) => ` [${different.map((name) => text[name] || "one line").join(", ")}]`);
+    this.#describe();
+  }
+
+  #describe() {
+    const facts = this.#texts?.map((text) => [text.encoding, endsOf(text) || "one line"]);
+    const different = facts ? [0, 1].filter((i) => facts[0][i] !== facts[1][i]) : [];
+    this.#tags = [0, 1].map((side) => (facts && different.length ? ` [${different.map((i) => facts[side][i]).join(", ")}]` : ""));
   }
 
   get isText() {
@@ -92,6 +100,79 @@ export class DiffView {
     this.#hunks = hunksOf(this.#rows);
     this.#words.clear();
     this.#current = -1;
+  }
+
+  // -------------------------------------------------------------- Átvétel
+
+  /** @param {number} side */
+  modified(side) {
+    return this.#texts?.[side] !== this.#saved?.[side];
+  }
+
+  get canUndo() {
+    return this.#undo.length > 0;
+  }
+
+  /** Van-e mit átvenni erre az oldalra, és szabad-e. @param {number} side */
+  canTake(side) {
+    return this.#texts !== null && this.#hunks.length > 0 && !this.#sides[side].locked;
+  }
+
+  /** @param {number} side @returns {Text | null} */
+  text(side) {
+    return this.#texts?.[side] ?? null;
+  }
+
+  /** Elmentették. @param {number} side @param {Text} text ami a fájlba került: közben már változhatott, vagy más a kódolása */
+  markSaved(side, text) {
+    if (!this.#texts || !this.#saved) return;
+    const put = (/** @type {[Text, Text]} */ [left, right]) => /** @type {[Text, Text]} */ (side ? [left, text] : [text, right]); // a visszavonás a régi párokat őrzi
+    if (text.lines === this.#texts[side].lines) this.#texts = put(this.#texts);
+    this.#saved = put(this.#saved);
+    this.#describe();
+  }
+
+  /**
+   * A kiemelt eltérés sorai a másik oldalról, és tovább a következőre.
+   * @param {0 | 1} side ami megváltozik @returns {string} miért nem lehet; "" ha megtörtént, vagy nincs mit
+   */
+  take(side) {
+    const hunk = this.#hunks[this.#current];
+    if (!this.#texts || !hunk) return "";
+    if (hunk[1] <= this.#top || hunk[0] >= this.#top + this.#height) { // amit nem lát, azt ne írja át: előbb odamegy
+      this.#goto(this.#current);
+      return "";
+    }
+    const { locked } = this.#sides[side];
+    if (locked) return locked;
+    this.#undo.push({ texts: this.#texts, rows: this.#rows, hunks: this.#hunks, current: this.#current, top: this.#top, ignoreSpace: this.#ignoreSpace });
+    const [left, right] = this.#texts;
+    const { rows, text } = takeHunk(this.#rows, { left, right }, hunk, side ? "right" : "left");
+    const shift = rows.length - this.#rows.length;
+    this.#texts = side ? [left, text] : [text, right];
+    this.#rows = rows;
+    this.#hunks = this.#hunks.toSpliced(this.#current, 1).map(([from, to]) => (from >= hunk[1] ? [from + shift, to + shift] : [from, to]));
+    this.#words.clear();
+    this.#describe();
+    const next = this.#hunks[this.#current];
+    if (!next) this.#current = -1; // az utolsó után nem kezdi elölről
+    else if (next[0] < this.#top || next[1] > this.#top + this.#height) this.#goto(this.#current);
+    return "";
+  }
+
+  undo() {
+    const step = this.#undo.pop();
+    if (!step) return;
+    this.#texts = step.texts;
+    if (step.ignoreSpace === this.#ignoreSpace) [this.#rows, this.#hunks, this.#current] = [step.rows, step.hunks, step.current];
+    else this.#compare();
+    this.#words.clear();
+    this.#describe();
+    this.#scrollTo(step.top);
+  }
+
+  get #sides() {
+    return [this.#left, this.#right];
   }
 
   /** A bájtok sorokra osztva; ablakméret szerint. @param {number} perRow */
@@ -189,6 +270,11 @@ export class DiffView {
     this.#scrollTo(this.#top);
     screen.zone(0, 1, cols, this.#height, (mouse) => {
       if (mouse.kind === "wheel") this.#scrollTo(this.#top + mouse.wheel * 3);
+      else if (isClick(mouse)) {
+        const row = this.#top + mouse.y - 1;
+        const hunk = this.#hunks.findIndex(([from, to]) => row >= from && row < to);
+        if (hunk >= 0) this.#current = hunk;
+      }
       return "";
     });
     this.#drawStatus(screen, width);
@@ -213,9 +299,13 @@ export class DiffView {
     const place = this.#hunks.length ? ` ${this.#current >= 0 ? `${groupDigits(this.#current + 1)} of ` : ""}${groupDigits(this.#hunks.length)} ${this.#hunks.length === 1 ? "difference" : "differences"}` : "";
     screen.attr(STATUS);
     screen.fill(0, 0, screen.cols, 1, " ");
-    screen.printAt(1, 0, shorten(this.#left.path, width - 2 - this.#tags[0].length) + this.#tags[0]);
+    const name = (/** @type {number} */ side, /** @type {number} */ room) => {
+      const star = this.modified(side) ? "*" : "";
+      return star + shorten(this.#sides[side].path, room - star.length - this.#tags[side].length) + this.#tags[side];
+    };
+    screen.printAt(1, 0, name(0, width - 2));
     screen.printAt(width, 0, "│");
-    screen.printAt(width + 2, 0, shorten(this.#right.path, screen.cols - width - 4 - place.length - this.#tags[1].length) + this.#tags[1]);
+    screen.printAt(width + 2, 0, name(1, screen.cols - width - 4 - place.length));
     screen.attr(STATUS_BRIGHT);
     screen.printAt(screen.cols - 1 - place.length, 0, place);
   }

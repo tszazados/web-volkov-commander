@@ -37,3 +37,17 @@ export function stamp(time) {
   const two = (/** @type {number} */ n) => String(n).padStart(2, "0");
   return `${two(date.getFullYear() % 100)}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
 }
+
+/** @param {string} text @param {"utf-8" | "windows-1250"} encoding @returns {Uint8Array | null} null, ha nem írható le */
+export function encodeText(text, encoding) {
+  if (encoding === "utf-8") return new TextEncoder().encode(text);
+  const decoder = new TextDecoder("windows-1250");
+  const table = new Map(Array.from({ length: 256 }, (_, byte) => [decoder.decode(Uint8Array.of(byte)), byte]));
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) {
+    const byte = table.get(text[i]);
+    if (byte === undefined) return null;
+    bytes[i] = byte;
+  }
+  return bytes;
+}

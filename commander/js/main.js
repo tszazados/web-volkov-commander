@@ -8,9 +8,10 @@ import { Terminal } from "./terminal.js";
 import { CommandLine } from "./commandline.js";
 import { Viewer } from "./viewer.js";
 import { MediaView, isMedia } from "./media.js";
-import { Editor } from "./editor.js";
+import { Editor, storeFile } from "./editor.js";
 import { Help } from "./help.js";
 import { SCHEMES } from "./colors.js";
+import { writeText } from "./diff.js";
 import { DiffView, sameBytes } from "./differ.js";
 import { DENSITIES } from "./grid.js";
 import { DirTree, TreeDialog } from "./tree.js";
@@ -30,7 +31,7 @@ import { RenameWindow } from "./renamer.js";
 import { COMMANDS, KeyMap, keyText } from "./keys.js";
 import { NAME } from "./version.js";
 import { KeyboardWindow } from "./keyboard.js";
-import { decide, pairUp, plan } from "./sync.js";
+import { decide, pairUp, plan, settle } from "./sync.js";
 import { SyncWindow } from "./syncer.js";
 import { Tasks, TasksWindow } from "./tasks.js";
 import { TrashWindow, newestFirst } from "./trash.js";
@@ -78,7 +79,7 @@ const KEY_LABELS = {
   modal: ["Help", "", "", "", "", "", "", "", "", "Quit"],
   image: ["", "", "Quit", "Text", "", "", "", "", "", "Quit"],
   pdf: ["Help", "Width", "Quit", "Text", "Page", "", "Search", "", "", "Quit"],
-  diff: ["Help", "Spaces", "Quit", "", "", "", "Prev", "Next", "", "Quit"],
+  diff: ["Help", "Spaces", "Quit", "Undo", "Copy ►", "◄ Copy", "Prev", "Next", "Save", "Quit"],
   media: ["Help", "Pause", "Quit", "Text", "", "", "", "", "", "Quit"],
 };
 
@@ -157,7 +158,7 @@ let shownImage = null;
 let shownPdf = null;
 /** F3 egy videón vagy hangfájlon: a lejátszó; közben ez az overlay. @type {MediaView | null} */
 let shownMedia = null;
-/** Két fájl egymás mellett; közben ez az overlay. @type {{ view: DiffView, close: () => void } | null} */
+/** Két fájl egymás mellett; közben ez az overlay. @type {{ view: DiffView, save: () => Promise<boolean>, close: () => void } | null} */
 let shownDiff = null;
 /** Alt+betű: gyorskeresés a panelen. */
 let speed = /** @type {{ text: string } | null} */ (null);
@@ -2281,11 +2282,33 @@ const COMPARE_LIMIT = 32 << 20;
 /** @type {Overlay} */
 const diffOverlay = {
   hasCursor: false, draw: () => {}, key: (key) => {
-    if (["Escape", "F3", "F10"].includes(key)) shownDiff?.close();
+    if (!shownDiff) return;
+    const { view, save } = shownDiff;
+    const take = (/** @type {0 | 1} */ side) => {
+      const refused = view.take(side);
+      if (refused) void showError(refused);
+    };
+    if (["Escape", "F3", "F10"].includes(key)) void closeDiff();
     else if (key === "F1") void showHelp();
-    else shownDiff?.view.key(key);
+    else if (key === "F4") view.undo();
+    else if (key === "F5") take(1);
+    else if (key === "F6") take(0);
+    else if (key === "F9") void save();
+    else view.key(key);
   },
 };
+
+/** Az átvett eltérések mentés nélkül elvesznének. */
+async function closeDiff() {
+  const target = shownDiff;
+  if (!target) return;
+  if ([0, 1].some((side) => target.view.modified(side))) {
+    const answer = await ask({ title: " Compare files ", buttons: ["Save", "Don't save", "Continue"], text: ["You've made changes since the last save."] });
+    if (!answer || answer.button === 2) return;
+    if (answer.button === 0 && !(await target.save())) return;
+  }
+  target.close();
+}
 
 /** A két kiválasztott fájl, a bal oldali elöl; ha nem egyértelmű, a kurzor alatti és a párja a másik panelen. @returns {[string, string] | null} */
 function twoFiles() {
@@ -2315,21 +2338,36 @@ async function compareTwo() {
   await compareFiles(...files);
 }
 
-/** Akkor tér vissza, amikor bezárták. @param {string} left @param {string} right */
+/** Egy összehasonlítandó fájl; ha nem lehet beleírni, annak az okával. @param {string} path @param {AbortSignal} signal */
+async function loadSide(path, signal) {
+  try {
+    const { data, time, size, writable } = await loadFile(path, signal);
+    const locked = writable ? "" : server.readOnly && ownerOf(path) === "server" ? "The server is read-only." : `${shorten(baseName(path), 50)} is read-only.`;
+    return { path, data, time, size, locked };
+  } catch (error) {
+    if (messageOf(error) !== "The file is too large") throw error; // csak a szerkesztőnek az
+  }
+  const { size } = await readPart(path, 0, 1);
+  if (size > COMPARE_LIMIT) throw new Error(`${baseName(path)} is larger than ${humanSize(COMPARE_LIMIT)}`);
+  return { path, data: await wholeFile(path, signal), time: "", size: "", locked: `${shorten(baseName(path), 40)} is too large to change it here.` };
+}
+
+/**
+ * Akkor tér vissza, amikor bezárták. @param {string} left @param {string} right
+ * @returns {Promise<{ same: boolean, saved: ({ time: string, size: string } | null)[] } | void>} ha mentett: egyforma lett-e a kettő, és a megváltozott oldalak
+ */
 async function compareFiles(left, right) {
   const title = " Compare files ";
   let files;
   try {
     files = await withProgress(title, async (say, signal) => {
       say("Reading the files", left);
-      return Promise.all([left, right].map(async (path) => {
-        const { size } = await readPart(path, 0, 1);
-        if (size > COMPARE_LIMIT) throw new Error(`${baseName(path)} is larger than ${humanSize(COMPARE_LIMIT)}`);
-        return { path, data: await wholeFile(path, signal) };
-      }));
+      const loaded = await Promise.all([left, right].map((path) => loadSide(path, signal)));
+      signal.throwIfAborted();
+      return loaded;
     });
   } catch (error) {
-    return showError("Can't compare the files", messageOf(error));
+    return void (await showError("Can't compare the files", messageOf(error)));
   }
   if (!files) return;
   const names = [left, right].map((path) => shorten(path, 64));
@@ -2339,14 +2377,47 @@ async function compareFiles(left, right) {
     return void (await ask({ title, text: ["Every line is the same, only the line ends or the encoding differ:", ...names.map((name, i) => `${shorten(name, 40)}${view.tags[i]}`)], buttons: [" Ok "] }));
   }
   view.first();
+  const { marks } = operation();
+  /** @type {({ time: string, size: string } | null)[]} */
+  const saved = [null, null];
+  let saving = false;
+  const save = async () => {
+    if (saving) return false;
+    saving = true;
+    try {
+      for (const side of [0, 1]) {
+        if (!view.modified(side)) continue;
+        const { path, time, size } = files[side];
+        let text = /** @type {import("./diff.js").Text} */ (view.text(side));
+        if (!writeText(text)) {
+          const answer = await ask({ title, error: true, buttons: ["Save as UTF-8", "Cancel"], text: ["Some characters can't be written", "in the windows-1250 encoding of", names[side]] });
+          if (answer?.button !== 0) return false;
+          text = { ...text, encoding: "UTF-8" };
+        }
+        const data = /** @type {Uint8Array} */ (writeText(text));
+        const result = await storeFile({ ask }, title, path, data, time, size);
+        if (!result) return false;
+        Object.assign(files[side], result, { data });
+        saved[side] = result;
+        view.markSaved(side, text);
+        screen.invalidate();
+      }
+      return true;
+    } finally {
+      saving = false;
+    }
+  };
   await new Promise((resolve) => {
-    shownDiff = { view, close: () => resolve(null) };
+    shownDiff = { view, save, close: () => resolve(null) };
     overlay = diffOverlay;
     screen.invalidate();
   });
   shownDiff = null;
   overlay = null;
   screen.invalidate();
+  if (!saved.some(Boolean)) return;
+  await refresh(activePanel(), activePanel().currentItem?.fullName, marks);
+  return { same: sameBytes(files[0].data, files[1].data), saved };
 }
 
 /** A két panel mappájának szinkronizálása. */
@@ -2425,7 +2496,15 @@ async function synchronize() {
     if (choice === "options") return synchronize();
     if (choice === "compare") {
       const { left: one, right: two } = window.current ?? {};
-      if (one && two) await compareFiles(joinPath(roots[0], one.name), joinPath(roots[1], two.name));
+      const { current } = window;
+      const result = one && two && await compareFiles(joinPath(roots[0], one.name), joinPath(roots[1], two.name));
+      if (current && result) {
+        result.saved.forEach((now, i) => {
+          const side = i ? current.right : current.left;
+          if (now && side) Object.assign(side, { size: Number(now.size), time: Math.floor(Number(now.time) / (isLocal(roots[i]) ? 1000 : 1)) });
+        });
+        settle(current, result.same, rules);
+      }
       continue;
     }
     if (!choice) return;
@@ -3867,7 +3946,9 @@ screen.onFrame = () => {
   if (shownDiff) {
     screen.zone(0, 0, screen.cols, screen.rows, () => "");
     shownDiff.view.draw(screen);
-    drawKeyBar(shownDiff.view.ignoreSpace ? KEY_LABELS.diff.with(1, "ShowSp") : shownDiff.view.isText ? KEY_LABELS.diff : KEY_LABELS.diff.with(1, ""));
+    const { view } = shownDiff;
+    const usable = [true, view.isText, true, view.canUndo, view.canTake(1), view.canTake(0), true, true, view.modified(0) || view.modified(1), true];
+    drawKeyBar(KEY_LABELS.diff.map((label, i) => (!usable[i] ? "" : i === 1 && view.ignoreSpace ? "ShowSp" : label)));
     if (overlay instanceof Help) drawModal(overlay);
     drawModal(dialog);
     screen.cursor(Boolean(dialog?.hasCursor));
@@ -4352,9 +4433,13 @@ addEventListener("keydown", (event) => {
     return;
   }
   const under = panel.currentItem;
-  if (pressed === " " && filesPanel && !commandLine.text && under?.dir && under.fullName !== "..") {
+  if (pressed === " " && filesPanel && !commandLine.text) { // üres parancssorba szóköz sem kell: ott észrevétlenül elvenné a következő Space-t
     event.preventDefault();
+    if (!under?.dir || under.fullName === "..") return;
     void measureItem(panel, under);
+    panel.move(1);
+    saveState();
+    screen.invalidate();
     return;
   }
   const numbered = filesPanel && state.tabs && tabs[state.active].length > 1 ? tabs[state.active][Number(/^Ctrl\+([1-9])$/.exec(name)?.[1]) - 1] : undefined;
@@ -4463,7 +4548,7 @@ async function dropFiles(panel, handles) {
 
 addEventListener("beforeunload", (event) => {
   // Az oldal bezárása a futó parancsot és másolást is leállítja, a szerkesztett szöveg pedig elveszne.
-  if (running || progress || tasks.active || editor?.modified) event.preventDefault();
+  if (running || progress || tasks.active || editor?.modified || [0, 1].some((side) => shownDiff?.view.modified(side))) event.preventDefault();
 });
 addEventListener("keyup", updateModifier);
 

@@ -1,6 +1,6 @@
 // @ts-check
 import { loadFile, saveFile } from "./api.js";
-import { shorten } from "./text.js";
+import { encodeText, shorten } from "./text.js";
 /**
  * F4: szövegszerkesztő a VC szerkesztőjének billentyűivel (VCEDIT.INC), néhány mai kiegészítéssel:
  * kijelölés Shifttel, vágólap, többszintű visszavonás, csere. A fájl kódolását és sorvégeit megtartja.
@@ -25,6 +25,29 @@ const before = (a, b) => a.row < b.row || (a.row === b.row && a.col < b.col);
 const same = (a, b) => a.row === b.row && a.col === b.col;
 /** @param {string} char */
 const isWord = (char) => /[\p{L}\p{N}_]/u.test(char);
+
+/**
+ * Egy fájl mentése. Ha a megnyitása óta más is megváltoztatta, rákérdez, felülírja-e.
+ * @param {Ui} ui @param {string} title @param {string} path @param {Uint8Array} data @param {string} time @param {string} size a megnyitásakor; "": új fájl
+ * @returns {Promise<{ time: string, size: string } | null>} null, ha nem sikerült, vagy mégsem kell
+ */
+export async function storeFile(ui, title, path, data, time, size) {
+  for (let force = false; ; force = true) {
+    let result;
+    try {
+      result = await saveFile(path, data, time, size, force);
+    } catch (error) {
+      await ui.ask({ title, error: true, buttons: [" Ok "], text: ["There was an error writing the file", shorten(path, WIDTH), /** @type {Error} */ (error).message] });
+      return null;
+    }
+    if (!result.changed) return { time: String(result.time), size: String(result.size) };
+    const answer = await ui.ask({
+      title, error: true, buttons: ["Overwrite", "Cancel"],
+      text: ["The file has been changed by someone else", "since you opened it.", shorten(path, WIDTH)],
+    });
+    if (answer?.button !== 0) return null;
+  }
+}
 
 export class Editor {
   path;
@@ -423,7 +446,7 @@ export class Editor {
     const ui = this.#ui;
     const text = this.lines.join(this.#eol) + (this.#finalNewline ? this.#eol : "");
     let encoding = this.#encoding;
-    let data = encode(text, encoding);
+    let data = encodeText(text, encoding);
     if (!data) {
       const answer = await ui.ask({
         title: " Edit ", error: true, buttons: ["Save as UTF-8", "Cancel"],
@@ -431,35 +454,18 @@ export class Editor {
       });
       if (answer?.button !== 0) return false;
       encoding = "utf-8";
-      data = /** @type {Uint8Array} */ (encode(text, encoding));
+      data = /** @type {Uint8Array} */ (encodeText(text, encoding));
     }
     const fresh = path !== this.path;
-    let force = false;
-    for (;;) {
-      let result;
-      try {
-        result = await saveFile(path, data, fresh ? "" : this.#time, fresh ? "" : this.#size, force);
-      } catch (error) {
-        await ui.ask({ title: " Edit ", error: true, buttons: [" Ok "], text: ["There was an error writing the file", shorten(path, WIDTH), /** @type {Error} */ (error).message] });
-        return false;
-      }
-      if (result.changed) {
-        const answer = await ui.ask({
-          title: " Edit ", error: true, buttons: ["Overwrite", "Cancel"],
-          text: ["The file has been changed by someone else", "since you opened it.", shorten(path, WIDTH)],
-        });
-        if (answer?.button !== 0) return false;
-        force = true;
-        continue;
-      }
-      this.path = path;
-      this.#encoding = encoding;
-      this.#time = String(result.time);
-      this.#size = String(result.size);
-      this.#writable = true;
-      this.#saved = this.#undo.length;
-      return true;
-    }
+    const saved = await storeFile(ui, " Edit ", path, data, fresh ? "" : this.#time, fresh ? "" : this.#size);
+    if (!saved) return false;
+    this.path = path;
+    this.#encoding = encoding;
+    this.#time = saved.time;
+    this.#size = saved.size;
+    this.#writable = true;
+    this.#saved = this.#undo.length;
+    return true;
   }
 
   // ------------------------------------------------------------ Rajzolás
@@ -527,18 +533,4 @@ export class Editor {
     screen.printAt(cols - 28, 0, `Line ${this.#cursor.row + 1}`);
     screen.printAt(cols - 14, 0, `Col ${this.#visual(this.#cursor.row, this.#cursor.col) + 1}`);
   }
-}
-
-/** @param {string} text @param {"utf-8" | "windows-1250"} encoding @returns {Uint8Array | null} null, ha nem írható le */
-function encode(text, encoding) {
-  if (encoding === "utf-8") return new TextEncoder().encode(text);
-  const decoder = new TextDecoder("windows-1250");
-  const table = new Map(Array.from({ length: 256 }, (_, byte) => [decoder.decode(Uint8Array.of(byte)), byte]));
-  const bytes = new Uint8Array(text.length);
-  for (let i = 0; i < text.length; i++) {
-    const byte = table.get(text[i]);
-    if (byte === undefined) return null;
-    bytes[i] = byte;
-  }
-  return bytes;
 }

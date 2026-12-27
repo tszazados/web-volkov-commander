@@ -1,4 +1,5 @@
 // @ts-check
+import { encodeText } from "./text.js";
 /**
  * Két szöveg összehasonlítása soronként. Előbb a mindkettőben egyszer előforduló sorok adják a vázat (patience diff), és csak
  * a köztük lévő darabokat veti össze a lassabb, de pontos módszer (Myers). Így a nagy fájl is gyors, és az áthelyezett zárójelek
@@ -253,11 +254,14 @@ export function diffWords(left, right, ignoreSpace = false) {
 }
 
 /**
- * Egy fájl szövege; null, ha nem szöveg.
- * @param {Uint8Array} bytes @returns {{ lines: string[], ends: string, encoding: string } | null}
+ * Egy fájl szövege, soronként a sorvéggel (az utolsóé hiányozhat). Ebből a fájl bájtra pontosan visszaírható.
+ * @typedef {{ lines: string[], breaks: string[], encoding: "UTF-8" | "UTF-8 with BOM" | "windows-1250" }} Text
  */
+
+/** null, ha nem szöveg. @param {Uint8Array} bytes @returns {Text | null} */
 export function readText(bytes) {
   if (bytes.subarray(0, 65536).includes(0)) return null;
+  /** @type {Text["encoding"]} */
   let encoding = "UTF-8";
   let text;
   try {
@@ -270,10 +274,54 @@ export function readText(bytes) {
     encoding = "windows-1250";
     text = new TextDecoder("windows-1250").decode(bytes);
   }
-  const crlf = text.match(/\r\n/g)?.length ?? 0;
-  const all = text.match(/\n/g)?.length ?? 0;
-  const ends = !all ? "" : crlf === all ? "CRLF" : crlf ? "mixed line ends" : "LF";
   const lines = text.split(/\r?\n/);
+  const breaks = /** @type {string[]} */ (text.match(/\r?\n/g) ?? []);
   if (lines[lines.length - 1] === "") lines.pop();
-  return { lines, ends: all && !text.endsWith("\n") ? `${ends}, no line end at the end` : ends, encoding };
+  else breaks.push("");
+  return { lines, breaks, encoding };
+}
+
+/** A fájl bájtjai; null, ha a kódolása nem ismeri valamelyik betűjét. @param {Text} text */
+export const writeText = ({ lines, breaks, encoding }) =>
+  encodeText((encoding === "UTF-8 with BOM" ? "\ufeff" : "") + lines.map((line, i) => line + breaks[i]).join(""), encoding === "windows-1250" ? encoding : "utf-8");
+
+/** A sorvégek leírása; "", ha egy sincs. @param {Text} text */
+export function endsOf({ breaks }) {
+  const crlf = breaks.filter((end) => end === "\r\n").length;
+  const all = breaks.filter((end) => end).length;
+  if (!all) return "";
+  return (crlf === all ? "CRLF" : crlf ? "mixed line ends" : "LF") + (breaks[breaks.length - 1] === "" ? ", no line end at the end" : "");
+}
+
+/** Ami a legtöbb sor végén van. @param {Text} text @returns {string} */
+function usualBreak({ breaks }) {
+  const ends = breaks.filter((end) => end);
+  return !ends.length ? "" : ends.filter((end) => end === "\r\n").length * 2 >= ends.length ? "\r\n" : "\n";
+}
+
+/**
+ * Egy eltérés átvétele: a másik oldal sorai kerülnek ide, az itteni sorvégekkel. A többi sor párosítása nem változik.
+ * @param {Row[]} rows @param {{ left: Text, right: Text }} texts @param {Range} hunk @param {"left" | "right"} to
+ * @returns {{ rows: Row[], text: Text }} az új sorok, és a megváltozott oldal szövege
+ */
+export function takeHunk(rows, texts, [start, end], to) {
+  const from = to === "left" ? "right" : "left";
+  const own = texts[to];
+  const other = texts[from];
+  const lines = (/** @type {"left" | "right"} */ side) => rows.slice(start, end).map((row) => row[side]).filter((line) => line >= 0);
+  const [taken, removed] = [lines(from), lines(to)];
+  const at = start ? rows[start - 1][to] + 1 : 0;
+  const usual = usualBreak(own) || usualBreak(other) || "\n";
+
+  const text = {
+    encoding: own.encoding,
+    lines: own.lines.slice(0, at).concat(taken.map((line) => other.lines[line]), own.lines.slice(at + removed.length)),
+    breaks: own.breaks.slice(0, at).concat(taken.map((line) => other.breaks[line] && usual), own.breaks.slice(at + removed.length)),
+  };
+  // Sorvég csak a legvégén hiányozhat.
+  for (const line of [at - 1, at + taken.length - 1]) if (line >= 0 && line < text.breaks.length - 1) text.breaks[line] ||= usual;
+
+  const shift = taken.length - removed.length;
+  const same = taken.map((line, i) => /** @type {Row} */ ({ ...{ left: at + i, right: at + i }, [from]: line, kind: "same" }));
+  return { text, rows: rows.slice(0, start).concat(same, shift ? rows.slice(end).map((row) => (row[to] < 0 ? row : { ...row, [to]: row[to] + shift })) : rows.slice(end)) };
 }

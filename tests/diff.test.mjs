@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { diffLines, diffWords, hunksOf, readText, shortestEdit } from "../commander/js/diff.js";
+import { diffLines, diffWords, endsOf, hunksOf, readText, shortestEdit, takeHunk, writeText } from "../commander/js/diff.js";
+import { DiffView } from "../commander/js/differ.js";
 
 /** Az eredmény a két szöveget adja-e vissza, sorban, és a "same" tényleg egyforma-e. */
 function check(a, b) {
@@ -79,11 +80,83 @@ test("large files are fast", () => {
   assert.ok(performance.now() - start < 8000);
 });
 
+const bytes = (text) => new TextEncoder().encode(text);
+
 test("texts, encodings, line ends", () => {
-  const bytes = (text) => new TextEncoder().encode(text);
-  assert.deepEqual(readText(bytes("a\nb\n")), { lines: ["a", "b"], ends: "LF", encoding: "UTF-8" });
-  assert.deepEqual(readText(bytes("\ufeffa\r\nb")), { lines: ["a", "b"], ends: "CRLF, no line end at the end", encoding: "UTF-8 with BOM" });
-  assert.deepEqual(readText(Uint8Array.of(0xe1, 10)), { lines: ["á"], ends: "LF", encoding: "windows-1250" });
-  assert.deepEqual(readText(new Uint8Array(0)), { lines: [], ends: "", encoding: "UTF-8" });
+  const read = (data) => ({ ...readText(data), ends: endsOf(readText(data)) });
+  assert.deepEqual(read(bytes("a\nb\n")), { lines: ["a", "b"], breaks: ["\n", "\n"], ends: "LF", encoding: "UTF-8" });
+  assert.deepEqual(read(bytes("\ufeffa\r\nb")), { lines: ["a", "b"], breaks: ["\r\n", ""], ends: "CRLF, no line end at the end", encoding: "UTF-8 with BOM" });
+  assert.deepEqual(read(Uint8Array.of(0xe1, 10)), { lines: ["á"], breaks: ["\n"], ends: "LF", encoding: "windows-1250" });
+  assert.deepEqual(read(new Uint8Array(0)), { lines: [], breaks: [], ends: "", encoding: "UTF-8" });
   assert.equal(readText(Uint8Array.of(65, 0, 66)), null);
+});
+
+const string = (text) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(writeText(text));
+
+test("a file is written back byte for byte", () => {
+  for (const text of ["", "\n", "a", "a\n", "a\r\nb\nc", "\ufeffx\r\n", "a\rb\n\n\n", "árvíz\ttűrő\r\n"]) assert.deepEqual(writeText(readText(bytes(text))), bytes(text), JSON.stringify(text));
+  const old = Uint8Array.from({ length: 255 }, (_, i) => i + 1); // windows-1250
+  assert.equal(readText(old).encoding, "windows-1250");
+  assert.deepEqual(writeText(readText(old)), old);
+  assert.equal(writeText({ lines: ["日本"], breaks: [""], encoding: "windows-1250" }), null);
+});
+
+test("random files: every difference taken over, either way, in any order", () => {
+  let seed = 11;
+  const random = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const make = () => {
+    const end = random(2) ? "\n" : "\r\n";
+    const lines = Array.from({ length: random(14) }, () => "abcdef"[random(6)] + (random(4) ? "" : " x"));
+    return lines.join(end) + (lines.length && random(3) ? end : "");
+  };
+  for (let round = 0; round < 3000; round++) {
+    let texts = [readText(bytes(make())), readText(bytes(make()))];
+    let rows = diffLines(texts[0].lines, texts[1].lines);
+    for (let hunks = hunksOf(rows); hunks.length; hunks = hunksOf(rows)) {
+      const to = random(2);
+      const before = texts;
+      const result = takeHunk(rows, { left: texts[0], right: texts[1] }, hunks[random(hunks.length)], to ? "right" : "left");
+      rows = result.rows;
+      texts = to ? [texts[0], result.text] : [result.text, texts[1]];
+      assert.equal(hunksOf(rows).length, hunks.length - 1);
+      for (const [side, name] of [[0, "left"], [1, "right"]]) { // minden sor megvan, sorban, és ami egyformának látszik, az is
+        assert.deepEqual(rows.map((row) => row[name]).filter((line) => line >= 0), texts[side].lines.map((_, i) => i));
+        assert.equal(texts[side].breaks.length, texts[side].lines.length);
+        assert.ok(texts[side].breaks.slice(0, -1).every(Boolean));
+      }
+      for (const { left, right, kind } of rows) if (kind === "same") assert.equal(texts[0].lines[left], texts[1].lines[right]);
+      if (!endsOf(before[to]).startsWith("mixed") && endsOf(before[to])) assert.ok(!endsOf(result.text).startsWith("mixed")); // az itteni sorvégek maradnak
+    }
+    assert.deepEqual(texts[0].lines, texts[1].lines);
+  }
+});
+
+test("the window: take, undo, save", () => {
+  const view = new DiffView({ path: "a", data: bytes("1\n2\n3\n4\n5\n") }, { path: "b", data: bytes("1\r\nx\r\n3\r\n5\r\n6"), locked: "" });
+  view.first();
+  assert.equal(view.count, 3);
+  assert.equal(view.take(1), "");
+  assert.equal(string(view.text(1)), "1\r\n2\r\n3\r\n5\r\n6");
+  assert.equal(view.take(0), ""); // a következőn áll: a 4 csak a bal oldalon van
+  assert.equal(string(view.text(0)), "1\n2\n3\n5\n");
+  assert.deepEqual([view.modified(0), view.modified(1), view.count], [true, true, 1]);
+  view.markSaved(1, view.text(1));
+  assert.equal(view.modified(1), false);
+  assert.equal(view.take(0), "");
+  assert.equal(string(view.text(0)), "1\n2\n3\n5\n6");
+  assert.equal(view.count, 0);
+  assert.equal(view.take(0), ""); // nincs több
+  for (let i = 0; i < 2; i++) view.undo();
+  assert.deepEqual([string(view.text(0)), view.modified(0), view.modified(1)], ["1\n2\n3\n4\n5\n", false, false]);
+  view.undo();
+  assert.deepEqual([string(view.text(1)), view.modified(1), view.canUndo, view.count], ["1\r\nx\r\n3\r\n5\r\n6", true, false, 3]);
+});
+
+test("a read-only side stays as it is", () => {
+  const view = new DiffView({ path: "a", data: bytes("1\n") }, { path: "b", data: bytes("2\n"), locked: "read-only" });
+  view.first();
+  assert.equal(view.take(1), "read-only");
+  assert.deepEqual([view.modified(1), view.canUndo, view.canTake(0), view.canTake(1)], [false, false, true, false]);
+  const binary = new DiffView({ path: "a", data: Uint8Array.of(0, 1) }, { path: "b", data: Uint8Array.of(0, 2) });
+  assert.deepEqual([binary.take(0), binary.canTake(0), binary.modified(0)], ["", false, false]);
 });

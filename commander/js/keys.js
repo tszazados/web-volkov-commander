@@ -18,7 +18,7 @@ export const COMMANDS = {
   panel: list([
     ["F1", "Help", "Help"], ["F2", "User menu", "Menu"], ["F3", "View", "View"], ["F4", "Edit", "Edit"], ["Shift+F4", "Edit a new file", "Edit"],
     ["F5", "Copy", "Copy"], ["Shift+F5", "Pack files", "Pack"], ["F6", "Rename or move", "RenMov"], ["Ctrl+F5", "Copy the file under the cursor", "Copy"], ["Ctrl+F6", "Rename the file under the cursor", "Rename"], ["Ctrl+F8", "Delete the file under the cursor", "Delete"],
-    ["Ctrl+m", "Multi-rename", "MulRen"], ["F7", "Make directory", "Mkdir"], ["F8", "Delete", "Delete"], ["Ctrl+a", "File attributes", "Attrib"], ["#share", "Download link", "Link"],
+    ["Ctrl+m", "Multi-rename", "MulRen"], ["F7", "Make directory", "Mkdir"], ["F8", "Delete", "Delete"], ["Ctrl+a", "File attributes", "Attrib"], ["#share", "Download or upload link", "Link"],
     ["F9", "Menu", "PullDn"], ["F10", "Quit", "Quit"], ["Tab", "Other panel", "Other"],
     ["Ctrl+ArrowUp", "New tab", "NewTab"], ["Ctrl+ArrowDown", "Close the tab", "ClsTab"], ["Ctrl+ArrowLeft", "Previous tab", "PrvTab"], ["Ctrl+ArrowRight", "Next tab", "NxtTab"],
     ["Ctrl+PageUp", "Parent directory", "Parent"], ["Ctrl+PageDown", "Open the archive or directory", "Open"],

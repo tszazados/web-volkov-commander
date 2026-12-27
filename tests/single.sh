@@ -24,7 +24,8 @@ contains() { # leírás szöveg kapott
   case "$3" in *"$2"*) echo "ok $1" ;; *) echo "FAILED: $1: no '$2' in: $3" >&2; exit 1 ;; esac
 }
 choose() { curl -s -H "Origin: $url" --data-urlencode "new=$1" --data-urlencode "again=$2" "$url/"; }
-serve() { (cd "$work" && exec php -d opcache.revalidate_freq=0 -S 127.0.0.1:$port commander.php >/dev/null 2>&1) & server=$!; sleep 2; }
+ready() { for _ in $(seq 100); do curl -s -o /dev/null $url/ && return; sleep .05; done; } # amint elindult a szerver
+serve() { (cd "$work" && exec php -d opcache.revalidate_freq=0 -S 127.0.0.1:$port commander.php >/dev/null 2>&1) & server=$!; ready; }
 
 # ---------------- Az első indítás
 serve
@@ -164,12 +165,71 @@ expect "it doesn't work any more" 404 "$(code "$url/?f=get/$link/file")"
 last=$(share "$files/$shared" 1)
 expect "the last one works" 200 "$(code "$url/?f=get/$last")"
 
+# ---------------- Feltöltési linkek
+inbox="$files/be [érkező]"; mkdir "$inbox"; echo old > "$inbox/a.txt"
+upload() { api -d action=shareupload --data-urlencode "path=$1" -d hours=1 -d "limit=$2"; }
+idof() { sed -n 's/.*"id":"\([0-9a-f]*\)".*/\1/p'; }
+sendpart() { # link jel honnan last again név darab
+  printf %s "$7" | curl -s -H 'X-Commander: 1' -H 'Content-Type: application/octet-stream' --data-binary @- \
+    "$url/?f=put/$1/part&token=$2&offset=$3&last=$4&again=$5&time=1600000000&name=$(php -r 'echo rawurlencode($argv[1]);' -- "$6")"
+}
+step() { curl -s -X POST -H 'X-Commander: 1' "$url/?f=put/$1/$2&token=$3"; }
+one=0123456789abcdef01234567
+expect "logged out nobody can make an upload link" 401 "$(code -H 'X-Commander: 1' -d "action=shareupload&path=/tmp&hours=1&limit=9" "$url/?f=api.php")"
+contains "no upload link into the website" 'inside the website' "$(upload "$work" 1000)"
+ln -s "$work" "$files/sneaky"; contains "not even through a link" 'inside the website' "$(upload "$files/sneaky" 1000)"; rm "$files/sneaky"
+own=$(dirname "$(dirname "$(find "$top" -path "*/links/$last")")")
+contains "nor into the Commander's own directory" "own files" "$(upload "$own/links" 1000)"
+contains "nor without a limit" 'Invalid parameter' "$(upload "$inbox" 0)"
+in=$(upload "$inbox" 60 | idof)
+expect "an upload link" 32 "$(printf %s "$in" | wc -c)"
+page=$(curl -s "$url/?f=put/$in")
+contains "its page, without a login" 'be [érkező]</b>' "$page"
+case "$page" in *"$files"*|*a.txt*) echo "FAILED: the page shows too much" >&2; exit 1 ;; esac
+expect "its program, without a login" 200 "$(code "$url/?f=put/page.js")"
+expect "it is not a download link" 404 "$(code "$url/?f=get/$in/file")"
+contains "a download link is not an upload link" 'expired' "$(sendpart "$last" $one 0 1 0 x.txt x)"
+contains "the first part" '{"size":4,"done":false}' "$(sendpart "$in" $one 0 0 0 a.txt abcd)"
+contains "where it is" '{"size":4,"done":false}' "$(step "$in" state $one)"
+contains "the last part" '{"size":8,"done":true}' "$(sendpart "$in" $one 4 1 0 a.txt efgh)"
+contains "its answer was lost" '"done":true' "$(sendpart "$in" $one 4 1 1 a.txt efgh)"
+expect "nothing is overwritten" "old abcdefgh" "$(cat "$inbox/a.txt") $(cat "$inbox/a (2).txt")"
+before=$(ls -A "$files" "$work" "$top"); n=0
+for name in ../../evil.php .htaccess 'x.PHP.jpg' 'a\b/shell.phtml' '.user.ini' 'cv.php. ' 'ok.tar.gz' "$(printf 'fdp\342\200\256gpj.exe')" '..' "$(printf 'x%.0s' $(seq 300)).jpeg"; do
+  n=$((n + 1)); sendpart "$in" "$(printf %024d $n)" 0 1 0 "$name" x > /dev/null
+done
+expect "the names are made harmless" "_ _.htaccess _user.ini a (2).txt a.txt cv_php.txt evil_php.txt fdpgpj.exe ok.tar.gz shell_phtml.txt x_PHP.jpg $(printf 'x%.0s' $(seq 195)).jpeg" \
+  "$(ls -A "$inbox" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//; s/_htaccess/_.htaccess/')"
+expect "nothing got out of the directory" "$before" "$(ls -A "$files" "$work" "$top")"
+[ -z "$(find "$inbox" -type f -perm /111)" ] && echo "ok and nothing can be run"
+contains "the limit" 'no more: the file is larger' "$(sendpart "$in" ffffffffffffffffffffffff 0 1 0 big "$(printf %060d 0)")"
+contains "a part that fits" '"size":30' "$(sendpart "$in" ffffffffffffffffffffffff 0 0 0 big "$(printf %030d 0)")"
+contains "is counted" '"bytes":48' "$(api -d action=sharelist)"
+step "$in" cancel ffffffffffffffffffffffff > /dev/null
+contains "until it is cancelled" '"count":11,"bytes":18' "$(api -d action=sharelist)"
+expect "and nothing is left of it" 0 "$(ls -A "$inbox" | grep -c commander-up || true)"
+contains "without the header nothing" 'Invalid request' "$(curl -s -X POST "$url/?f=put/$in/state&token=$one")"
+for bad in xyz ../../../etc/passwd "$one/../x"; do contains "a wrong token: $bad" 'Invalid request' "$(step "$in" state "$bad")"; done
+chmod 555 "$inbox"
+[ "$(id -u)" = 0 ] || { answer=$(sendpart "$in" eeeeeeeeeeeeeeeeeeeeeeee 0 1 0 x x)
+  contains "an error" 'could not save' "$answer"; case "$answer" in *"$files"*) echo "FAILED: the error names the directory" >&2; exit 1 ;; esac; }
+chmod 755 "$inbox"
+api -d 'action=readonly&on=1' > /dev/null
+contains "read-only: no new upload link" 'read-only' "$(upload "$inbox" 100)"
+contains "read-only: the old one receives nothing" 'nothing now' "$(sendpart "$in" eeeeeeeeeeeeeeeeeeeeeeee 0 1 0 x x)"
+api -d 'action=readonly&on=0' > /dev/null
+api -d "action=shareend&id=$in" > /dev/null
+contains "an ended upload link" 'expired' "$(sendpart "$in" eeeeeeeeeeeeeeeeeeeeeeee 0 1 0 x x)"
+expect "its page" 404 "$(code "$url/?f=put/$in")"
+in=$(upload "$inbox" 60 | idof)
+
 # ---------------- Jelszócsere, új változat
 new='a completely new one'
 expect "changing the password needs the present one" 200 "$(code -b "$work/jar" -H "Origin: $url" -d password=wrong --data-urlencode "new=$new" --data-urlencode "again=$new" "$url/?f=password")"
 expect "changing the password" 303 "$(code -b "$work/jar" -c "$work/jar2" -H "Origin: $url" --data-urlencode "password=$password" --data-urlencode "new=$new" --data-urlencode "again=$new" "$url/?f=password")"
 expect "the other browsers are logged out" 401 "$(code -b "$work/jar" "$url/?f=js/main.js")"
 expect "the download links ended too" 404 "$(code "$url/?f=get/$last")"
+expect "and the upload links" 404 "$(code "$url/?f=put/$in")"
 expect "this one is not" 200 "$(code -b "$work/jar2" "$url/?f=js/main.js")"
 php dist/commander.php upgrade "$work/commander.php" > /dev/null
 expect "an upgrade from the command line keeps the password" 200 "$(code -b "$work/jar2" "$url/?f=js/main.js")"
@@ -183,7 +243,7 @@ echo "ok a short password is refused there too"
 # ---------------- A külön fájlokból álló változat: nincs saját jelszava, ezért csak olvas
 kill $server; wait $server 2>/dev/null || true
 cp -r commander "$work/files"
-(cd "$work" && exec php -S 127.0.0.1:$port -t files >/dev/null 2>&1) & server=$!; sleep 2
+(cd "$work" && exec php -S 127.0.0.1:$port -t files >/dev/null 2>&1) & server=$!; ready
 expect "separate files: without config.php nothing" 500 "$(code -H 'X-Commander: 1' -d 'action=list&path=/' $url/api.php)"
 echo "<?php const ALLOWED_HOSTS = ['127.0.0.1'];" > "$work/files/config.php"
 separate() { curl -s -H 'X-Commander: 1' "$url/api.php" "$@"; }

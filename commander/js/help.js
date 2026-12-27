@@ -248,12 +248,17 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   list of deletions is shown first; these files don't go to the trash. What
   can't be read is never touched.
 
-**Download link** (Ctrl+K)
-  An address from which anybody can download the file under the cursor, without
-  logging in, for an hour, a day, a week or 30 days. It goes to the clipboard.
-  Only for files on the server; pack a directory first. The Links button, or
-  Ctrl+K on the ".." line, shows the ones that still work and how many times
-  they were used; Del ends one. Choosing a new password ends them all.
+**Links for others** (Ctrl+K)
+  On a file: an address from which anybody can download it, without logging in,
+  for an hour, a day, a week or 30 days. On a directory: an address where
+  anybody can upload files into it, as many as you allow (100 MB to 100 GB).
+  They don't see what is in the directory, and nothing is overwritten: a file
+  whose name is taken gets a number. Programs of a web server (php and the
+  like) get a harmless name, and a directory of the website can't have an
+  upload link. The address goes to the clipboard.
+  Only for what is on the server; to send a directory, pack it first. The
+  Links button, or Ctrl+K on the ".." line, shows the ones that still work and
+  how much they were used; Del ends one. Choosing a new password ends them all.
   Only commander.php can do this, the separate files can't.
 
 **Background jobs** (Shift+F2)

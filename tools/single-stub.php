@@ -244,12 +244,14 @@ function loginPage(string $message, int $status, array $fields = [], string $but
     simplePage("$error  <p>" . htmlspecialchars($message) . "</p>\n$form$notes", $status);
 }
 
-/** A page without the Commander: the login, and what a download link shows. @param string $content HTML */
-function simplePage(string $content, int $status): never
+/** A page without the Commander: the login, and what the links show. @param string $content HTML @param string $program its JavaScript */
+function simplePage(string $content, int $status, string $program = ''): never
 {
     http_response_code($status);
     header('Content-Type: text/html; charset=utf-8');
-    header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+    $script = $program === '' ? '' : "<script type=\"module\" src=\"?f=$program\"></script>\n";
+    $allowed = $program === '' ? '' : " script-src 'self'; connect-src 'self';";
+    header("Content-Security-Policy: default-src 'none';$allowed style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
     echo <<<HTML
         <!DOCTYPE html>
         <html lang="en">
@@ -266,8 +268,11 @@ function simplePage(string $content, int $status): never
             input { display: block; background: #00a8a8; color: #000; border: 0; padding: .3em .5em; font: inherit; width: 22em; max-width: 90%; }
             button, .button { background: #000; color: #fff; border: 0; padding: .3em 1.2em; font: inherit; text-decoration: none; display: inline-block; }
             .error { background: #a80000; color: #fff; padding: .3em .6em; }
+            ul { list-style: none; padding: 0; }
+            li { margin-bottom: 1em; }
+            [hidden] { display: none; }
           </style>
-        </head>
+          $script</head>
         <body><main>
           <h1>tszazados' web commander</h1>
         $content</main></body></html>
@@ -465,7 +470,7 @@ function setupProgram(array $arguments): never
     exit(0);
 }
 
-// ------------------------------------------------------------------ Download links
+// ------------------------------------------------------------------ Links for others
 
 /**
  * A file its owner shared for a while: get/<id> is a page about it, get/<id>/file is the file. Nobody logs in here, so it gives
@@ -477,7 +482,7 @@ function sharedFile(string $path): never
     [, $id, $what] = explode('/', $path, 3) + ['', '', ''];
     $link = $what === '' || $what === 'file' ? sharedLink($id) : null;
     try {
-        $file = $link ? openFile($link['path']) : null;
+        $file = $link && $link['kind'] === 'download' ? openFile($link['path']) : null;
     } catch (ApiError) {
         $file = null;
     }
@@ -489,10 +494,55 @@ function sharedFile(string $path): never
         sendShared($file, $id, $name);
         exit;
     }
-    $size = fstat($file)['size'];
-    $unit = $size > 0 ? min(4, (int) floor(log($size, 1024))) : 0;
-    $about = round($size / 1024 ** $unit, $unit ? 1 : 0) . ' ' . ['bytes', 'KB', 'MB', 'GB', 'TB'][$unit] . ', until ' . gmdate('Y-m-d H:i', $link['expires']) . ' UTC';
+    $about = readableSize(fstat($file)['size']) . ', until ' . gmdate('Y-m-d H:i', $link['expires']) . ' UTC';
     simplePage('  <p><b>' . htmlspecialchars($name, ENT_QUOTES | ENT_SUBSTITUTE) . "</b></p>\n  <p>$about</p>\n  <p><a class=\"button\" href=\"?f=get/$id/file\">Download</a></p>\n", 200);
+}
+
+function readableSize(int $size): string
+{
+    $unit = $size > 0 ? min(4, (int) floor(log($size, 1024))) : 0;
+
+    return round($size / 1024 ** $unit, $unit ? 1 : 0) . ' ' . ['bytes', 'KB', 'MB', 'GB', 'TB'][$unit];
+}
+
+/**
+ * A directory others may upload into for a while: put/<id> is the page, and its program sends the files to put/<id>/part. Nobody
+ * logs in here: they learn the name of the directory and what became of their own files, nothing else.
+ */
+function receivePage(string $path): never
+{
+    header('X-Robots-Tag: noindex');
+    [, $id, $what] = explode('/', $path, 3) + ['', '', ''];
+    if ($what !== '') {
+        header('Content-Type: application/json; charset=utf-8');
+        try {
+            if (!in_array($what, ['part', 'state', 'cancel'], true) || ($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || ($_SERVER['HTTP_X_COMMANDER'] ?? '') !== '1') {
+                throw new Refused('Invalid request');
+            }
+            noTimeLimit();
+            $answer = receive($id, $what, param('token'), $what === 'part' ? requestBody() : null);
+        } catch (Refused $e) {
+            $answer = ['error' => $e->getMessage()];
+        } catch (ApiError) { // it may name a directory of the server
+            $answer = ['error' => 'The server could not save the file'];
+        }
+        http_response_code(isset($answer['error']) ? 400 : 200);
+        exit(json_encode($answer, JSON_THROW_ON_ERROR));
+    }
+    $link = sharedLink($id);
+    try {
+        $folder = $link && $link['kind'] === 'upload' && !serverReadOnly() ? receivingFolder($link['path']) : null;
+    } catch (ApiError) {
+        $folder = null;
+    }
+    if ($folder === null) {
+        simplePage("  <p>This upload link has expired, or it receives nothing now.</p>\n", 404);
+    }
+    $name = htmlspecialchars(basename($folder), ENT_QUOTES | ENT_SUBSTITUTE);
+    $about = 'At most ' . readableSize(max(0, $link['limit'] - $link['bytes'])) . ', until ' . gmdate('Y-m-d H:i', $link['expires']) . ' UTC. What has arrived can not be seen or changed from here.';
+    simplePage("  <p>Send files to <b>$name</b></p>\n  <p>$about</p>\n"
+        . "  <p><button id=\"choose\" disabled>Choose files</button> or drop them here</p>\n  <input id=\"input\" type=\"file\" multiple hidden>\n"
+        . "  <ul id=\"files\" data-address=\"?f=put/$id\"></ul>\n  <noscript><p class=\"error\">This page needs JavaScript.</p></noscript>\n", 200, 'put/page.js');
 }
 
 // ------------------------------------------------------------------ The web page
@@ -616,6 +666,12 @@ function singleMain(): void
     }
     if (str_starts_with($path, 'get/')) {
         sharedFile($path);
+    }
+    if ($path === 'put/page.js' || $path === 'js/connection.js') { // the program of that page
+        singleFile($path);
+    }
+    if (str_starts_with($path, 'put/')) {
+        receivePage($path);
     }
     if (!loggedIn()) {
         if ($path !== '') {

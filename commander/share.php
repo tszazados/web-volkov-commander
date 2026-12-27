@@ -6,6 +6,7 @@ declare(strict_types=1);
  * Csak az egyfájlos változatban van, mert az maga dönti el, mihez kell bejelentkezni (single-stub.php, sharedFile). A külön
  * fájlok elé a webszerver kér jelszót.
  * Egy link egy fájl a configDir()/links mappában, a neve a link véletlen kulcsa. A jelszó cseréjével mind megszűnik.
+ * Ugyanitt vannak a feltöltési linkek is (receive.php).
  */
 
 const LINKS_MOST = 200;
@@ -14,7 +15,7 @@ const LINK_HOURS = 31 * 24;
 function linkFolder(): string
 {
     if (!defined('SINGLE_FILE')) {
-        throw new ApiError('Only commander.php can make download links: these separate files have no login of their own');
+        throw new ApiError('Only commander.php can make such links: these separate files have no login of their own');
     }
 
     return configDir() . '/links';
@@ -26,7 +27,7 @@ function linkOwner(): string
     return hash_hmac('sha256', 'links', LOGIN_KEY . LOGIN_HASH);
 }
 
-/** Egy érvényes link adatai; a lejártat törli. @return array{id: string, path: string, expires: int, count: int}|null */
+/** Egy érvényes link adatai; a lejártat törli. @return array{id: string, kind: string, path: string, expires: int, count: int, bytes?: int, limit?: int}|null */
 function sharedLink(string $id): ?array
 {
     if (!preg_match('/^[0-9a-f]{32}$/D', $id)) {
@@ -34,7 +35,7 @@ function sharedLink(string $id): ?array
     }
     $file = linkFolder() . "/$id";
     $open = @fopen($file, 'r');
-    if (!$open || !flock($open, LOCK_SH)) { // a letöltések száma helyben íródik át
+    if (!$open || !flock($open, LOCK_SH)) { // a számlálói helyben íródnak át
         return null;
     }
     $link = json_decode((string) stream_get_contents($open), true);
@@ -42,39 +43,54 @@ function sharedLink(string $id): ?array
     if (!is_array($link)) {
         return null;
     }
-    if (($link['expires'] ?? 0) <= time() || !hash_equals(linkOwner(), (string) ($link['owner'] ?? ''))) {
+    if (!linkValid($link)) {
         @unlink($file);
         return null;
     }
+    $numbers = array_map(intval(...), array_intersect_key($link, ['expires' => 0, 'count' => 0, 'bytes' => 0, 'limit' => 0]));
 
-    return ['id' => $id, 'path' => (string) $link['path'], 'expires' => (int) $link['expires'], 'count' => (int) $link['count']];
+    return ['id' => $id, 'kind' => (string) ($link['kind'] ?? 'download'), 'path' => (string) $link['path']] + $numbers; // a kind a 0.23-ig hiányzott
 }
 
-/** @return array{links: list<array{id: string, path: string, expires: int, count: int, missing: bool}>} */
+/** @param array<string, mixed> $link */
+function linkValid(array $link): bool
+{
+    return ($link['expires'] ?? 0) > time() && hash_equals(linkOwner(), (string) ($link['owner'] ?? ''));
+}
+
+/** @return array{links: list<array{id: string, kind: string, path: string, expires: int, count: int, missing: bool}>} */
 function shareList(): array
 {
     $links = array_filter(array_map(fn(string $file) => sharedLink(basename($file)), glob(linkFolder() . '/*') ?: []));
     usort($links, fn(array $a, array $b) => $a['expires'] <=> $b['expires']);
+    $there = fn(array $link) => $link['kind'] === 'upload' ? is_dir($link['path']) && is_writable($link['path']) : is_file($link['path']) && is_readable($link['path']);
 
-    return ['links' => array_map(fn(array $link) => $link + ['missing' => !is_file($link['path']) || !is_readable($link['path'])], $links)];
+    return ['links' => array_map(fn(array $link) => $link + ['missing' => !$there($link)], $links)];
 }
 
-/** @return array{id: string, path: string, expires: int, count: int} */
+/** @return array{id: string, kind: string, path: string, expires: int, count: int} */
 function shareCreate(string $path, int $hours): array
 {
     fclose(openFile($path)); // csak olyan fájl, amit le is lehet majd tölteni
+
+    return createLink('download', $path, $hours);
+}
+
+/** @param array<string, int> $more @return array<string, mixed> */
+function createLink(string $kind, string $path, int $hours, array $more = []): array
+{
     if ($hours < 1 || $hours > LINK_HOURS) {
         throw new ApiError('Invalid parameter: hours');
     }
     if (count(shareList()['links']) >= LINKS_MOST) {
-        throw new ApiError('Too many download links; end some of them first');
+        throw new ApiError('Too many links; end some of them first');
     }
     $folder = linkFolder();
     makeConfigDir();
     if (!is_dir($folder) && !@mkdir($folder, 0700)) {
         throw new ApiError("Can't create $folder");
     }
-    $link = ['path' => $path, 'expires' => time() + $hours * 3600, 'count' => 0];
+    $link = ['kind' => $kind, 'path' => $path, 'expires' => time() + $hours * 3600, 'count' => 0] + $more;
     $id = bin2hex(random_bytes(16));
     $data = json_encode($link + ['owner' => linkOwner()], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     $mask = umask(0077);
@@ -94,21 +110,32 @@ function shareRemove(string $id): array
     return ['removed' => preg_match('/^[0-9a-f]{32}$/D', $id) && @unlink(linkFolder() . "/$id")];
 }
 
-/** Még egy letöltés. Helyben írja át: ha közben megszüntették, a link ne jöjjön vissza. */
-function countDownload(string $id): void
+/**
+ * Egy link adatainak módosítása; közben más nem nyúl hozzá. Helyben írja át: ha közben megszüntették, a link ne jöjjön vissza.
+ * @template T @param Closure(array<string, mixed>): T $change @return T|null null, ha már nem érvényes
+ */
+function changeLink(string $id, Closure $change): mixed
 {
     $file = @fopen(linkFolder() . "/$id", 'r+');
     if (!$file || !flock($file, LOCK_EX)) {
-        return;
+        return null;
     }
-    $link = json_decode((string) stream_get_contents($file), true);
-    if (is_array($link)) {
-        $link['count'] = (int) ($link['count'] ?? 0) + 1;
-        rewind($file);
-        ftruncate($file, 0);
-        fwrite($file, json_encode($link, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+    $before = (string) stream_get_contents($file);
+    $link = json_decode($before, true);
+    if (!is_array($link) || !linkValid($link) || !fstat($file)['nlink']) {
+        return null;
     }
-    fclose($file);
+    try {
+        return $change($link);
+    } finally { // hiba után is: a számlálók addigra igazak
+        $after = json_encode($link, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        if ($after !== $before) {
+            rewind($file);
+            ftruncate($file, 0);
+            fwrite($file, (string) $after);
+        }
+        fclose($file);
+    }
 }
 
 /** A megosztott fájl letöltése; a megszakadt letöltés folytatható, ha a fájl közben nem változott. @param resource $file */
@@ -141,7 +168,9 @@ function sendShared($file, string $id, string $name): void
         return;
     }
     if ($from === 0) {
-        countDownload($id);
+        changeLink($id, function (array &$link): void {
+            $link['count'] = (int) ($link['count'] ?? 0) + 1;
+        });
     }
     noTimeLimit();
     fseek($file, $from);

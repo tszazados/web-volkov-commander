@@ -163,11 +163,19 @@ function uploadFinished(string $path, int $size, string $time): bool
  */
 function removeAbandonedUploads(string $dir): void
 {
-    foreach (glob("$dir/.commander-up-*", GLOB_NOSORT) ?: [] as $file) {
+    foreach (openUploads($dir) as $file) {
         if (is_file($file) && !is_link($file) && (int) @filemtime($file) < time() - UPLOAD_KEPT) {
             @unlink($file);
         }
     }
+}
+
+/** A félkész feltöltések egy mappában. @return list<string> */
+function openUploads(string $dir): array
+{
+    $names = array_filter(@scandir($dir, SCANDIR_SORT_NONE) ?: [], fn(string $name) => str_starts_with($name, '.commander-up-'));
+
+    return array_values(array_map(fn(string $name) => "$dir/$name", $names));
 }
 
 /** A megszakított feltöltés átmeneti fájlja. @return array{removed: bool} */

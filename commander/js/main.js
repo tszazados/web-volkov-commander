@@ -2012,53 +2012,66 @@ async function compareContents(rows, roots, signal, say) {
   });
 }
 
-// ------------------------------------------------------------------ Ideiglenes letöltési linkek
+// ------------------------------------------------------------------ Ideiglenes linkek másoknak
 
-/** @typedef {{ id: string, path: string, expires: number, count: number, missing?: boolean }} DownloadLink */
-const LINK_TITLE = " Download link ";
+/** @typedef {{ id: string, kind: "download" | "upload", path: string, expires: number, count: number, bytes?: number, limit?: number, missing?: boolean }} SharedLink */
 /** @type {[hours: string, text: string][]} */
 const LINK_TIMES = [["1", "1 Hour"], ["24", "1 Day"], ["168", "1 Week"], ["720", "30 days (Month)"]];
+/** @type {[megabytes: string, text: string][]} */
+const LINK_SIZES = [["100", "100 MB"], ["1024", "1 GB"], ["10240", "10 GB"], ["102400", "100 GB"]];
 let linkHours = "24";
+let linkSize = "1024";
 
-/** @param {DownloadLink} link */
-const linkAddress = ({ id }) => fileURL(`get/${id}`);
+/** @param {SharedLink} link */
+const linkAddress = ({ kind, id }) => fileURL(`${kind === "upload" ? "put" : "get"}/${id}`);
 
-/** Ctrl+K: a kurzor alatti fájlhoz egy cím, ahonnan egy ideig belépés nélkül is letölthető; ahol nincs fájl, ott a meglévők. */
-async function shareFile() {
-  if (server.demo) return void (await ask({ title: LINK_TITLE, text: ["The demo has no server a file could be downloaded from.", "The installed Commander has."], buttons: [" Ok "] }));
-  if (!isSingle()) return showError("Only commander.php can make download links:", "these separate files have no login of their own.");
+/**
+ * Ctrl+K: egy cím, ahonnan a kurzor alatti fájl egy ideig belépés nélkül is letölthető, vagy ahol a kurzor alatti mappába fel
+ * lehet tölteni; ahol egyik sincs, ott a meglévők.
+ */
+async function shareLink() {
+  if (server.demo) return void (await ask({ title: " Links ", text: ["The demo has no server others could reach.", "The installed Commander has."], buttons: [" Ok "] }));
+  if (!isSingle()) return showError("Only commander.php can make links for others:", "these separate files have no login of their own.");
   const { panel, items: [item] } = operation(true);
   if (!item) return showLinks();
   const path = joinPath(panel.path, item.fullName);
-  if (item.dir) return showError("Only a file can have a download link.", `Pack the directory first (${keyFor("Shift+F5")}).`);
-  if (ownerOf(path) !== "server" || archiveOf(path)) return showError("Only a file on the server can have a download link.", "Copy it there first.");
+  if (ownerOf(path) !== "server" || archiveOf(path)) return showError("Only what is on the server can have a link.", "Copy it there first.");
+  const choice = (/** @type {string} */ name, /** @type {[string, string][]} */ list, /** @type {string} */ now) =>
+    list.map(([value, text]) => /** @type {import("./form.js").Field} */ ({ type: "radio", name, text, value, checked: value === now }));
   const form = await askForm({
-    title: LINK_TITLE, minWidth: 60,
+    title: item.dir ? " Upload link " : " Download link ", minWidth: 60,
     rows: [
       [{ type: "label", text: shorten(path, 60), bright: true }],
-      [{ type: "label", text: "Whoever has the link can download this file, without a login, for" }],
-      LINK_TIMES.map(([value, text]) => ({ type: /** @type {const} */ ("radio"), name: "hours", text, value, checked: value === linkHours })),
+      [{ type: "label", text: item.dir ? "Whoever has the link can upload into this directory," : "Whoever has the link can download this file," }],
+      [{ type: "label", text: "without a login, for" }],
+      choice("hours", LINK_TIMES, linkHours),
+      ...(item.dir ? [
+        [{ type: /** @type {const} */ ("label"), text: "at most" }],
+        choice("size", LINK_SIZES, linkSize),
+        [{ type: /** @type {const} */ ("label"), text: "They don't see what is in it, and can't overwrite anything." }],
+      ] : []),
       [{ type: "label", text: "─" }],
       [{ type: "button", text: "[ Create ]", id: "create" }, { type: "button", text: "[ Links... ]", id: "links" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
     ],
   });
   if (!form || form.id === "cancel") return;
   linkHours = String(form.values.hours);
+  if (item.dir) linkSize = String(form.values.size);
   if (form.id === "links") return showLinks();
   try {
-    await giveLink(await call({ action: "share", path, hours: linkHours }));
+    await giveLink(await call(item.dir ? { action: "shareupload", path, hours: linkHours, limit: Number(linkSize) * 2 ** 20 } : { action: "share", path, hours: linkHours }));
   } catch (error) {
-    await showError("Can't make a download link", messageOf(error));
+    await showError("Can't make the link", messageOf(error));
   }
 }
 
-/** A link a vágólapra, és a képernyőre is. @param {DownloadLink} link @returns {Promise<void>} */
+/** A link a vágólapra, és a képernyőre is. @param {SharedLink} link @returns {Promise<void>} */
 async function giveLink(link) {
   const address = linkAddress(link);
   for (;;) {
     const copied = await navigator.clipboard?.writeText(address).then(() => true, () => false) ?? false;
     const answer = await ask({
-      title: LINK_TITLE, buttons: copied ? [" Ok ", "Links..."] : ["Copy", "Links...", "Close"],
+      title: link.kind === "upload" ? " Upload link " : " Download link ", buttons: copied ? [" Ok ", "Links..."] : ["Copy", "Links...", "Close"],
       text: [...(address.match(/.{1,60}/g) ?? []), "", copied ? "It is on the clipboard." : "The browser didn't let it on the clipboard.", `Valid until ${stamp(link.expires)}`],
     });
     if (answer?.button === 1) return showLinks();
@@ -2070,24 +2083,27 @@ async function giveLink(link) {
 async function showLinks() {
   let at = 0;
   for (;;) {
-    /** @type {DownloadLink[]} */
+    /** @type {SharedLink[]} */
     let links;
     try {
       ({ links } = await call({ action: "sharelist" }));
     } catch (error) {
-      return void (await showError("Can't read the download links", messageOf(error)));
+      return void (await showError("Can't read the links", messageOf(error)));
     }
-    if (!links.length) return void (await ask({ title: " Download links ", text: ["There are no download links."], buttons: [" Ok "] }));
-    const room = Math.max(12, Math.min(60, screen.cols - 56));
+    if (!links.length) return void (await ask({ title: " Links ", text: ["There are no links."], buttons: [" Ok "] }));
+    const room = Math.max(12, Math.min(56, screen.cols - 62));
+    /** ▼: letöltik, ennyiszer; ▲: feltöltenek, ennyi fájl jött. @param {SharedLink} link */
+    const used = ({ kind, count, bytes = 0, missing }) => (missing ? "missing" : kind === "upload" ? `${count} ${count === 1 ? "file" : "files"}, ${humanSize(bytes)}` : `${count}x`);
     const result = await ask({
-      title: " Download links ", text: ["Enter Copy the link   Del End it"], selected: Math.min(at, links.length - 1), keys: ["Delete", "F8"],
-      list: links.map(({ path, expires, count, missing }, i) =>
-        `${i < 9 ? i + 1 : " "}  ${shorten(path, room).padEnd(room)}  ${missing ? "missing" : `${count}x`.padStart(7)}  until ${stamp(expires)}`),
+      title: " Links ", text: ["▼ others can download it   ▲ others can upload into it", "Enter Copy the link   Del End it"], selected: Math.min(at, links.length - 1), keys: ["Delete", "F8"],
+      list: links.map((link, i) =>
+        `${i < 9 ? i + 1 : " "}  ${link.kind === "upload" ? "▲" : "▼"} ${shorten(link.path, room).padEnd(room)}  ${used(link).padStart(16)}  until ${stamp(link.expires)}`),
     });
     if (!result) return;
     at = result.button;
     if (!result.key) return giveLink(links[at]);
-    const answer = await ask({ title: " Download links ", error: true, buttons: ["End it", "Cancel"], text: ["Nobody can download with this link any more:", shorten(links[at].path, 60)] });
+    const upload = links[at].kind === "upload";
+    const answer = await ask({ title: " Links ", error: true, buttons: ["End it", "Cancel"], text: [`Nobody can ${upload ? "upload" : "download"} with this link any more:`, shorten(links[at].path, 60)] });
     if (answer?.button === 0) await call({ action: "shareend", id: links[at].id }).catch((error) => showError(messageOf(error)));
   }
 }
@@ -3576,7 +3592,7 @@ function buildMenu() {
         { text: text("Delete", 18, "F8"), action: onFiles(remove) },
         null,
         { text: text("file Attributes", 18, "Ctrl+a"), action: onFiles(() => void attributes()) },
-        { text: text("download linK...", 18, "#share"), action: onFiles(() => void shareFile()) },
+        { text: text(activePanel().currentItem?.dir && activePanel().currentItem?.fullName !== ".." ? "upload linK..." : "download linK...", 18, "#share"), action: onFiles(() => void shareLink()) },
         null,
         { text: text("select Group", 18, "NumpadAdd"), action: onFiles(() => selectGroup("select")) },
         { text: text("uNselect group", 18, "NumpadSubtract"), action: onFiles(() => selectGroup("unselect")) },
@@ -3951,7 +3967,7 @@ const actions = {
   "#trash": () => void trash(),
   "#diff": () => void compareTwo(),
   "#jobs": () => void backgroundJobs(),
-  "#share": () => void shareFile(),
+  "#share": () => void shareLink(),
   "#temp": () => void goTo(activePanel(), TEMP),
   "#toTemp": onPanel((panel) => void collect(panel, panel.operands)),
   "#duplicates": onPanel(() => void findDuplicates()),

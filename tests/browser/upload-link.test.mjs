@@ -23,6 +23,7 @@ after(() => t?.stop());
 const arrived = () => readdirSync(inbox).sort();
 /** @param {string[]} files */
 async function send(...files) {
+  await until(() => t.run(`return document.querySelector("#choose")?.disabled === false`), "the page is ready");
   const { root } = await t.page("DOM.getDocument", {});
   const { nodeId } = await t.page("DOM.querySelector", { nodeId: root.nodeId, selector: "#input" });
   await t.page("DOM.setFileInputFiles", { nodeId, files });

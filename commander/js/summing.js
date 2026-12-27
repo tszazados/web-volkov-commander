@@ -14,10 +14,10 @@ import { humanSize, shorten } from "./text.js";
 /** @typedef {import("./files.js").Item} Item */
 /** @typedef {import("./panel.js").Panel} Panel */
 
-/** Egy fájl, és a mappa, amelyikhez a neve mérve van. @typedef {{ base: string, name: string, size: number }} Summed */
+/** Egy fájl, és a mappa, amelyikhez a neve mérve van; unread: egy mappa, amelyikbe nem lehet belenézni. @typedef {{ base: string, name: string, size: number, unread?: boolean }} Summed */
 /** @typedef {{ sum?: string, error?: string } | undefined} SumResult */
 
-/** A kijelölt fájlok, a mappákban lévőkkel együtt. @param {Panel} panel @param {Item[]} items @param {AbortSignal} signal */
+/** A kijelölt fájlok, a mappákban lévőkkel együtt; a végén, amelyik mappa nem olvasható. @param {Panel} panel @param {Item[]} items @param {AbortSignal} signal */
 async function filesToSum(panel, items, signal) {
   const chosen = new Set(outermost(items.map((item) => joinPath(panel.path, item.fullName))));
   /** @type {Summed[]} */
@@ -27,9 +27,13 @@ async function filesToSum(panel, items, signal) {
     if (!chosen.has(full)) continue;
     const base = panel.path === TEMP ? dirName(full) : panel.path;
     const found = item.dir ? (await call({ action: "scan", path: dirName(full), data: JSON.stringify([baseName(full)]), target: "", move: "" }, signal)).items : [{ from: full, dir: false, size: item.size }];
-    for (const { from, dir, size } of found) if (!dir) files.push({ base, name: from.slice(prefixOf(base).length), size });
+    for (const { from, dir, size, unread } of found) {
+      const name = from.slice(prefixOf(base).length);
+      if (!dir) files.push({ base, name, size });
+      else if (unread) files.push({ base, name: `${name}/`, size, unread });
+    }
   }
-  return files;
+  return [...files.filter(({ unread }) => !unread), ...files.filter(({ unread }) => unread)];
 }
 
 /** A fájlok SHA-256 összege, a sorrendjükben. @param {Summed[]} files @param {AbortSignal} signal @param {(...text: string[]) => void} say @returns {Promise<SumResult[]>} */
@@ -72,7 +76,10 @@ export async function checksums() {
     const made = await withProgress(" Checksums ", async (say, signal) => {
       say("Scanning the directory", panel.path === TEMP ? "" : panel.path);
       const files = await filesToSum(panel, items, signal);
-      return { files, sums: await readSums(files, signal, say) };
+      const sums = await readSums(files.filter(({ unread }) => !unread), signal, say);
+      const rows = files.map((file, i) => ({ file, sum: file.unread ? { error: "This directory can't be read" } : sums[i] }));
+      rows.sort((a, b) => Number(!a.sum?.sum) - Number(!b.sum?.sum)); // ami nem olvasható, a végére
+      return { files: rows.map(({ file }) => file), sums: rows.map(({ sum }) => sum) };
     });
     if (!made) return;
     if (!made.files.length) return void (await showError("There are no files in it"));
@@ -86,11 +93,14 @@ export async function checksums() {
 /** Az elkészült összegek ablaka. @param {Panel} panel @param {Summed[]} files @param {SumResult[]} sums @returns {Promise<boolean>} mentett-e */
 async function showSums(panel, files, sums) {
   const title = " SHA-256 checksums ";
-  const failed = sums.filter((result) => !result?.sum).length;
+  const count = (/** @type {number} */ some, /** @type {string} */ one, /** @type {string} */ more) => `${some} ${some === 1 ? one : more}`;
+  const closed = files.filter(({ unread }) => unread).length;
+  const failed = sums.filter((result) => !result?.sum).length - closed;
+  const missing = [...(failed ? [count(failed, "file", "files")] : []), ...(closed ? [count(closed, "directory", "directories")] : [])].join(" and ");
   const copy = async (/** @type {string} */ text, /** @type {string} */ what) =>
     (await navigator.clipboard?.writeText(text).then(() => true, () => false) ? `${what} on the clipboard.` : "The browser didn't let it on the clipboard.");
   let at = 0;
-  let note = failed && files.length > 1 ? `${failed} of ${files.length} files can't be read.` : "";
+  let note = missing && files.length > 1 ? `${missing} can't be read, see the end of the list.` : "";
   for (;;) {
     if (files.length === 1) {
       const [{ name }] = files;
@@ -106,14 +116,14 @@ async function showSums(panel, files, sums) {
     const width = screen.cols >= 120 ? 64 : 20; // keskeny képernyőn az összegnek csak az eleje fér ki
     const room = Math.max(12, Math.min(Math.max(...files.map(({ name }) => name.length)), screen.cols - width - 18));
     const result = await ask({
-      title, text: ["Enter Copy the checksum   Ins Copy all   F2 Save all", note || `${files.length} files`], selected: at, keys: ["Insert", "F2"],
+      title, text: ["Enter Copy the checksum   Ins Copy all   F2 Save all", note || count(files.length, "file", "files")], selected: at, keys: ["Insert", "F2"],
       list: files.map(({ name }, i) => `${i < 9 ? i + 1 : " "}  ${shorten(name, room).padEnd(room)}  ${shorten(sums[i]?.sum ?? sums[i]?.error ?? "can't be read", width).padEnd(width)}`),
     });
     if (!result) return false;
     at = result.button;
     if (result.key === "F2") {
       if (await saveSums(panel, files, sums)) return true;
-    } else if (result.key) note = await copy(formatSums(files.flatMap(({ name }, i) => (sums[i]?.sum ? [{ name, sum: String(sums[i]?.sum) }] : []))), "All are");
+    } else if (result.key) note = await copy(formatSums(files.flatMap(({ name }, i) => (sums[i]?.sum ? [{ name, sum: String(sums[i]?.sum) }] : []))), missing ? "The readable ones are" : "All are");
     else if (sums[at]?.sum) note = await copy(String(sums[at]?.sum), `That of ${shorten(files[at].name, 30)} is`);
   }
 }

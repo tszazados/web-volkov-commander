@@ -10,7 +10,7 @@ import { uploadFile } from "./uploads.js";
  * mappák közti másolást (feltöltést, letöltést) is ez a modul vezényli.
  * @typedef {{ letter: string, name: string, handle: FileSystemDirectoryHandle }} LocalDrive
  * @typedef {{ name: string, dir: boolean, size: number, time: number, mode: number }} RawItem
- * @typedef {{ from: string, to?: string, dir: boolean, size: number, remove?: boolean }} Entry
+ * @typedef {{ from: string, to?: string, dir: boolean, size: number, remove?: boolean, unread?: boolean }} Entry unread: nem olvasható mappa
  * @typedef {(message: Record<string, unknown>) => void} Send
  * @typedef {import("./uploads.js").Source} Source
  * @typedef {import("./uploads.js").Patient} Patient
@@ -1122,6 +1122,7 @@ export const processEntries = (action, entries, mode, first, signal = new AbortC
     };
     send({ at: index, bytes: 0 });
     try {
+      if (entry.unread && !entry.remove && action !== "delete") throw new Error("Access denied"); // különben szó nélkül üres mappa lenne belőle
       if (action === "delete") await removePath(entry.from, false, patient);
       else if (action === "move" && entry.remove) await queue.remove(entry, true);
       else if (action === "move") await moveEntry(entry, entryMode, report, signal, patient, queue);
@@ -1202,7 +1203,7 @@ export const scan = (base, names, target, move) => guard(async () => {
     const open = /** @type {Entry[]} */ ([]);
     for (const entry of remote.get(name) ?? []) {
       while (move && open.length && !entry.from.startsWith(`${open[open.length - 1].from}/`)) items.push({ .../** @type {Entry} */ (open.pop()), remove: true });
-      const item = { from: entry.from, dir: entry.dir, size: entry.size, ...(to === "" ? {} : { to: to + entry.from.slice(root.length) }) };
+      const item = { from: entry.from, dir: entry.dir, size: entry.size, ...(to === "" ? {} : { to: to + entry.from.slice(root.length) }), ...(entry.unread ? { unread: true } : {}) };
       items.push(item);
       if (entry.dir) open.push(item);
     }

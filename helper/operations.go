@@ -74,6 +74,7 @@ type entry struct {
 	Size   int64  `json:"size"`
 	To     string `json:"to,omitempty"`
 	Remove bool   `json:"remove,omitempty"`
+	Unread bool   `json:"unread,omitempty"` // nem olvasható mappa: a tartalma kimaradt a listából
 }
 
 // canonical: a valódi hely; a létező szülőmappa linkjeit feloldja, a maradékot változatlanul hozzáteszi.
@@ -135,12 +136,15 @@ func walk(fs filesystem, path string, info os.FileInfo, other filesystem, to str
 	if to != "" {
 		item.To = other.client(to)
 	}
+	at := len(*into)
 	*into = append(*into, item)
 	if !dir || whole {
 		return nil
 	}
 	children, err := sortedEntries(fs, path)
-	if err != nil && !errors.Is(err, os.ErrPermission) {
+	if errors.Is(err, os.ErrPermission) {
+		(*into)[at].Unread = true
+	} else if err != nil {
 		return err // pl. megszakadt a kapcsolat: a hiányos lista hiányos másolat lenne
 	}
 	for _, child := range children {
@@ -346,6 +350,9 @@ func processAction(q request) error {
 				if homeOf(other) != homeOf(fs) {
 					return errElsewhere
 				}
+			}
+			if item.Unread && !item.Remove && action != "delete" {
+				return os.ErrPermission // különben szó nélkül üres mappa lenne belőle
 			}
 			remove := func(action func() error) error { return action() }
 			if _, inside := other.(*archiveFiles); inside && other != fs {

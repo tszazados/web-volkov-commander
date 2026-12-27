@@ -83,7 +83,7 @@ function sameFilesystem(string $from, string $to): bool
 /**
  * Egy fájl vagy egy mappa a teljes tartalmával, a mappák elöl. A linkekbe nem lép be. Ha van cél, azt is megadja.
  * Áthelyezésnél, ami egyben átnevezhető, az egyetlen tétel; a többi mappa a tartalma után még egyszer jön,
- * hogy kiürülve törölhető legyen.
+ * hogy kiürülve törölhető legyen. Az unread: nem olvasható mappa, a tartalma kimaradt.
  */
 function walk(string $path, string $to = '', bool $move = false): Generator
 {
@@ -95,11 +95,12 @@ function walk(string $path, string $to = '', bool $move = false): Generator
     $dir = !$link && is_dir($path);
     $whole = $move && !is_dir($to) && sameFilesystem($path, $to);
     $item = ['from' => $path, 'dir' => $dir, 'size' => $dir || $link || $whole ? 0 : $stat['size']];
-    yield $to === '' ? $item : $item + ['to' => $to];
+    $names = $dir && !$whole ? @scandir($path) : [];
+    yield $item + ($to === '' ? [] : ['to' => $to]) + ($names === false ? ['unread' => true] : []);
     if (!$dir || $whole) {
         return;
     }
-    foreach (@scandir($path) ?: [] as $name) {
+    foreach ($names ?: [] as $name) {
         if ($name !== '.' && $name !== '..') {
             yield from walk("$path/$name", $to === '' ? '' : "$to/$name", $move);
         }
@@ -111,7 +112,7 @@ function walk(string $path, string $to = '', bool $move = false): Generator
 
 /**
  * A művelet összes tétele. Ha van cél, mindegyikhez megadja, hová kerül.
- * @param list<string> $names @return list<array{from: string, dir: bool, size: int, to?: string, remove?: true}>
+ * @param list<string> $names @return list<array{from: string, dir: bool, size: int, to?: string, unread?: true, remove?: true}>
  */
 function scanItems(string $base, array $names, string $target, bool $move): array
 {

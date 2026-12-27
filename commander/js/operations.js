@@ -8,7 +8,7 @@ import { humanSize, shorten } from "./text.js";
 /**
  * F5, F6, F7, F8: az eredeti ablakaival (VCCOPY.INC, VCF1.INC), kiegészítve az összesítő csíkkal.
  * @typedef {import("./files.js").Item} Item
- * @typedef {{ from: string, to?: string, dir: boolean, size: number, remove?: boolean }} Entry
+ * @typedef {{ from: string, to?: string, dir: boolean, size: number, remove?: boolean, unread?: boolean }} Entry unread: nem olvasható mappa
  * @typedef {{ done: boolean, entries: Entry[], moved: import("./rename.js").Step[] }} Transferred moved: ami új helyre került
  * @typedef {object} Ui
  * @property {(options: import("./dialog.js").Options) => Promise<import("./dialog.js").Result | null>} ask
@@ -178,7 +178,7 @@ async function processEntries(ui, action, title, entries, describeProgress, mode
       // Több helyről gyűjtött fájlok: egy kérés csak egy gazdáé lehet.
       const other = batch.findIndex(({ from }) => ownerOf(from) !== ownerOf(batch[0].from));
       if (other > 0) batch = batch.slice(0, other);
-      const data = JSON.stringify(batch.map(({ from, to, remove, dir }) => ({ from, to, remove, dir })));
+      const data = JSON.stringify(batch.map(({ from, to, remove, dir, unread }) => ({ from, to, remove, dir, unread })));
       let stopped = null;
       let done = false;
       try {

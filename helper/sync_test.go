@@ -111,6 +111,30 @@ func TestDigests(t *testing.T) {
 	}
 }
 
+// TestUnread: egy nem olvasható mappa nem tűnik el szó nélkül, és nem lesz belőle üres másolat.
+func TestUnread(t *testing.T) {
+	dir := t.TempDir()
+	closed := filepath.Join(dir, "a", "closed")
+	must(t, os.MkdirAll(closed, 0o755))
+	must(t, os.WriteFile(filepath.Join(closed, "x"), nil, 0o644))
+	must(t, os.Chmod(closed, 0))
+	defer os.Chmod(closed, 0o755)
+	if _, err := os.ReadDir(closed); err == nil {
+		t.Skip("everything can be read here")
+	}
+	_, answer := ask(t, map[string]string{"action": "scan", "path": toClient(dir), "data": `["a"]`, "target": toClient(dir) + "/b"}, nil)
+	if text := string(answer); strings.Count(text, `"unread":true`) != 1 || !strings.Contains(text, `a/closed","dir":true,"size":0,"to":"`) {
+		t.Errorf("scan: %s", answer)
+	}
+	var found struct{ Items []entry }
+	must(t, json.Unmarshal(answer, &found))
+	items, _ := json.Marshal(found.Items)
+	_, answer = ask(t, map[string]string{"action": "copy", "data": string(items)}, nil)
+	if !strings.Contains(string(answer), `"error":"Permission denied"`) || !strings.Contains(string(answer), `"stop":1`) {
+		t.Errorf("copy: %s", answer)
+	}
+}
+
 // sameTree: egy hálózati mappa listája és összegei a szinkronizáláshoz.
 func sameTree(t *testing.T, base string) {
 	t.Helper()

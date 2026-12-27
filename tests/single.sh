@@ -144,6 +144,14 @@ expect "checksums, like those of sha256sum" "$(cd "$files/sums" && sha256sum -- 
 contains "of a missing file" '{"at":2,"error":"File not found"}' "$answer"
 contains "of a directory" '{"at":4,"error":"Not a regular file"}' "$answer"
 contains "to the end" '"done":true' "$answer"
+if [ "$(id -u)" != 0 ]; then # a root mindent olvas
+  mkdir "$files/sums/closed"; echo x > "$files/sums/closed/x"; chmod 0 "$files/sums/closed"
+  answer=$(api -b "$jar" -d action=scan --data-urlencode "path=$files" -d 'data=["sums"]')
+  contains "a directory that can't be read is marked" 'sums/closed","dir":true,"size":0,"unread":true}' "$answer"
+  expect "but only that" 1 "$(echo "$answer" | grep -o unread | wc -l)"
+  contains "and it isn't copied as an empty one" '"stop":0,"error":"Access denied"' "$(api -b "$jar" -d action=copy --data-urlencode "data=[{\"from\":\"$files/sums/closed\",\"to\":\"$files/copy\",\"dir\":true,\"unread\":true}]")"
+  chmod 700 "$files/sums/closed"
+fi
 rm -r "$files/sums"
 
 # ---------------- Letöltési linkek

@@ -155,15 +155,18 @@ export async function wholeFile(path, signal) {
   return new Uint8Array(await (await remoteRequest(path, { action: "download", path }, signal)).arrayBuffer());
 }
 
-/** Az egész fájl a szerkesztőnek. @param {string} path @param {AbortSignal} [signal] */
+/** Az egész fájl a szerkesztőnek. Félig megérkezve nem adja oda: azt elmentve elveszne a fájl vége. @param {string} path @param {AbortSignal} [signal] */
 export async function loadFile(path, signal) {
   if (isLocal(path)) return local_.load(path);
   const response = await remoteRequest(path, { action: "load", path }, signal);
   const header = (/** @type {string} */ name) => response.headers.get(name) ?? "";
-  return {
-    data: new Uint8Array(await response.arrayBuffer()),
-    time: header("X-File-Time"), size: header("X-File-Size"), writable: header("X-File-Writable") === "1",
-  };
+  const size = header("X-File-Size"); // a /proc fájljainál 0
+  const data = await response.arrayBuffer().catch((error) => {
+    if (signal?.aborted) throw error;
+    return null;
+  });
+  if (!data || data.byteLength < Number(size)) throw new ConnectionLost("The connection was lost before the whole file arrived");
+  return { data: new Uint8Array(data), time: header("X-File-Time"), size, writable: header("X-File-Writable") === "1" };
 }
 
 /**
@@ -173,7 +176,11 @@ export async function loadFile(path, signal) {
  */
 export async function saveFile(path, data, time, size, force) {
   if (isLocal(path)) return local_.save(path, data, time, size, force);
-  return (await remoteRequest(path, { action: "save", path, time, size, force: force ? 1 : 0 }, undefined, data)).json();
+  const text = await (await remoteRequest(path, { action: "save", path, time, size, force: force ? 1 : 0 }, undefined, data)).text();
+  // A post_max_size-nál nagyobb kérést a PHP így is odaadja, de ha a hibákat kiírja, a válasz elé egy figyelmeztetés kerül, 200-as kóddal.
+  const { error, ...result } = JSON.parse(text.slice(Math.max(0, text.indexOf('{"'))));
+  if (error) throw new Error(error);
+  return result;
 }
 
 /**

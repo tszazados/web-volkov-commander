@@ -6,7 +6,7 @@ declare(strict_types=1);
  * jogosultságok, memóriaadatok, a saját beállítófájlok helye.
  */
 
-const EDIT_LIMIT = 10 << 20;
+const EDIT_LIMIT = 30 << 20;
 const IMAGE_LIMIT = 64 << 20;
 const FOUND_LIMIT = 5000;
 /** Amelyik fájloknak a szövegét a helper/ programja kiolvassa (document.go). */
@@ -395,7 +395,9 @@ function loadFile(string $path): void
     header("X-File-Time: {$stat['mtime']}");
     header("X-File-Size: {$stat['size']}");
     header('X-File-Writable: ' . (is_writable($path) && (!serverReadOnly() || dirname($path) === configDir()) ? '1' : '0'));
-    echo stream_get_contents($file);
+    $data = (string) stream_get_contents($file);
+    header('Content-Length: ' . strlen($data)); // ebből tudja a böngésző, ha félbeszakadt
+    echo $data;
 }
 
 /**

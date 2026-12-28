@@ -19,7 +19,7 @@ import (
 
 const (
 	readLimit  = 1 << 20
-	editLimit  = 10 << 20
+	editLimit  = 30 << 20
 	imageLimit = 64 << 20
 	foundLimit = 5000
 )

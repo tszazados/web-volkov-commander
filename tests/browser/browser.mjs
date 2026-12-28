@@ -75,7 +75,8 @@ async function openGate(target) {
       open.delete(end);
     };
     open.add(end);
-    for (const socket of [client, inner]) socket.on("error", end).on("close", end);
+    client.on("error", end).on("close", end);
+    inner.on("error", end).on("close", () => client.end()); // ami még úton van a böngészőhöz, azt megkapja
     const count = (/** @type {number} */ bytes) => {
       gate.left -= bytes;
       if (gate.left > 0) return;
@@ -156,7 +157,7 @@ export async function start({ rate = 0 } = {}) {
   const probe = net.createServer();
   const inner = await listening(probe);
   await new Promise((resolve) => probe.close(resolve));
-  const php = spawn("php", ["-S", `127.0.0.1:${inner}`, "commander.php"], { cwd: `${top}/site`, stdio: "ignore", env: { ...process.env, PHP_CLI_SERVER_WORKERS: "6" }, detached: true });
+  const php = spawn("php", ["-d", "display_errors=1", "-d", "display_startup_errors=1", "-S", `127.0.0.1:${inner}`, "commander.php"], { cwd: `${top}/site`, stdio: "ignore", env: { ...process.env, PHP_CLI_SERVER_WORKERS: "6" }, detached: true });
   running.get(top)?.push(php.pid);
   const gate = await openGate(inner);
   const origin = `http://127.0.0.1:${gate.port}`;

@@ -20,7 +20,7 @@ import { uploadFile } from "./uploads.js";
 const LETTERS = ["L", "M", "N", "O", "P"];
 export const MAX_LOCAL_DRIVES = LETTERS.length;
 const READ_LIMIT = 1 << 20;
-const EDIT_LIMIT = 10 << 20;
+const EDIT_LIMIT = 30 << 20;
 const IMAGE_LIMIT = 64 << 20;
 const FOUND_LIMIT = 5000;
 const BULK_LIMIT = 50000;

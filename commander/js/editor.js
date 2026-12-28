@@ -18,6 +18,7 @@ const STATUS = 0x30;
 const ARROW = 0x1e;
 const TAB = 8;
 const MAX_UNDO = 2000;
+const MANY_LINES = 10000;
 const WIDTH = 64;
 
 /** @param {Position} a @param {Position} b */
@@ -140,7 +141,9 @@ export class Editor {
     const parts = text.split("\n");
     const last = parts.length - 1;
     const replacement = parts.map((part, i) => (i === 0 ? head : "") + part + (i === last ? tail : ""));
-    this.lines.splice(start.row, end.row - start.row + 1, ...replacement);
+    // Nem splice: annak a sorok egyenként a paraméterei, és százezernyi már nem fér el (egy nagy fájl egészének visszavonása).
+    if (replacement.length > MANY_LINES) this.lines = this.lines.slice(0, start.row).concat(replacement, this.lines.slice(end.row + 1));
+    else this.lines.splice(start.row, end.row - start.row + 1, ...replacement);
     this.#colors?.changed(start.row);
     return { row: start.row + last, col: (last ? 0 : head.length) + parts[last].length };
   }

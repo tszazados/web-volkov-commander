@@ -44,6 +44,7 @@ test("which answers mean a lost connection", () => {
   assert.equal(lost(500), false);
   assert.equal(lost(400, { error: "Permission denied" }), false);
   assert.equal(lost(400, { error: "The network connection was lost", lost: true }), true);
+  assert.match(problemOf(413, {}, "Server").message, /this much data at once/);
   assert.equal(problemOf(401, { error: "The login has expired" }, "Server").hopeless, true);
   assert.equal(problemOf(502, {}, "Server").message, "Server error (502)");
 });

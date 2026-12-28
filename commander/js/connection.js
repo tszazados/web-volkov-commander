@@ -20,7 +20,8 @@ export class ConnectionLost extends Error {
 
 /** A hibaválaszból a kivétel. @param {number} status @param {{ error?: string, lost?: boolean }} data @param {string} name ki válaszolt */
 export function problemOf(status, data, name) {
-  const message = data.error ?? `${name} error (${status})`;
+  // A 413 a tárhely webszerveréé, nem a miénk: nála kisebb a határ.
+  const message = data.error ?? (status === 413 ? "The web server doesn't accept this much data at once (413)" : `${name} error (${status})`);
   const expired = status === 401;
   return data.lost || expired || (!data.error && TEMPORARY.includes(status)) ? new ConnectionLost(message, expired) : new Error(message);
 }

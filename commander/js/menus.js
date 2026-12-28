@@ -32,7 +32,7 @@ export const menu = new Menu(buildMenu);
 
 // ------------------------------------------------------------------ Menü
 
-/** A VC 4.05 menüi; aminek nincs akciója, az itt nem értelmezhető, és kikapcsoltként látszik. @returns {import("./menu.js").MenuColumn[]} */
+/** A VC 4.05 menüi; aminek nincs akciója, az most nem használható, és kikapcsoltként látszik. @returns {import("./menu.js").MenuColumn[]} */
 function buildMenu() {
   /** A tétel felirata, és width után a parancs mostani billentyűje. @param {string} label @param {number} width @param {string} id */
   const text = (label, width, id) => {
@@ -134,10 +134,8 @@ function buildMenu() {
         { text: text(" Configuration...", 20, "#configuration"), action: () => void configuration() },
         { text: text(" keyBoard...", 20, "#keys"), action: () => void keyboard() },
         { text: text(" cOlors...", 20, "#colors"), action: () => void chooseColors() },
-        { text: " advanced Options..." },
         { text: text(" eXtension file edit...", 20, "#extensions"), action: () => void editConfigFile("vc.ext", EXTENSION_TEMPLATE) },
-        isSingle() ? { text: " change passWord...", action: () => void (location.href = fileURL("password")) } : { text: " Viewers..." },
-        { text: " Editors..." },
+        ...(isSingle() ? [{ text: " change passWord...", action: () => void (location.href = fileURL("password")) }] : []),
         null,
         { text: " Auto menus", checked: state.autoMenus, action: toggleSetting("autoMenus") },
         { text: " Path prompt", checked: state.pathPrompt, action: toggleSetting("pathPrompt") },

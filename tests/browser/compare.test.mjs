@@ -83,6 +83,7 @@ test("the synchronizer doesn't overwrite a merged file", { skip }, async () => {
   await t.see("◄ Copy");
   await t.press("F6", "F9");
   await until(() => read(left).includes("third, on the right"), "it is saved");
+  await t.see(`*${left}`, false); // a lap is tud már róla, különben az Escape rákérdezne
   await t.press("Escape");
   await t.see("Copy ►: 0   Copy ◄: 0   Delete: 0   Undecided: 1");
   assert.deepEqual(t.errors, []);

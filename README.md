@@ -56,6 +56,7 @@ use it nowhere else.
 | Command line; archives and documents on the server | a hosting that lets PHP start programs (`proc_open`). Many cheap ones don't; the Commander tells you |
 | Drives of your own computer | the helper: Alt+F1, This computer, download, start it. It shows a code; type that into the page. Archives there open without the server |
 | SFTP, FTPS, FTP servers | the helper, and the login of that server. It can remember the password, on your computer only |
+| Label of a Windows drive | the helper: F9, Commands, Volume label. For the built-in disks Windows asks for an administrator's permission |
 | Commands on your own computer | the helper's icon in the system tray, right click: allow commands (off by default) |
 | Phone clipboard | the helper, then F9, Commands, phone cLipboard: scan the code with an Android phone; that page gives the app, and connects it |
 
@@ -150,7 +151,8 @@ in `helper/update.pub`, then `UPDATE_KEY=key.pem tools/sign-update.sh` after bui
   inside the website, the files get no right to run, and names that a web server would run (`x.php`, `.htaccess`) are changed. What
   strangers send you is still theirs: open it with care.
 - **The helper** listens only on 127.0.0.1, and a page gets in only with the code the helper shows. Running commands is off, and can
-  be allowed only in the helper's own menu, never by a page. It downloads nothing, and accepts only upgrades signed with the
+  be allowed only in the helper's own menu, never by a page. It runs without an administrator's rights; the
+  only thing it asks them for is the label of a built-in disk, with Windows's own `label.exe` and its own permission window. It downloads nothing, and accepts only upgrades signed with the
   release key.
 - **SFTP and FTP passwords** never pass through the server. Saved ones are encrypted on Windows (DPAPI), elsewhere only protected by
   the file's permissions. A changed server key gives a warning before any password is sent. FTPS never falls back to FTP.

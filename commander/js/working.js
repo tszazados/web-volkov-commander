@@ -146,7 +146,7 @@ export async function attributes() {
       [{ type: "label", text: `Change the attributes of ${what}` }],
       [{ type: "label", text: "─" }],
       ...(windows
-        ? [[check(READONLY, "Read-only".padEnd(11)), check(HIDDEN, "Hidden")], [check(ARCHIVE, "Archive".padEnd(11)), check(SYSTEM, "System")]]
+        ? [[check(READONLY, "Read-only"), check(HIDDEN, "Hidden")], [check(ARCHIVE, "Archive"), check(SYSTEM, "System")]]
         : [row("Owner", 6), row("Group", 3), row("Others", 0)]),
       [{ type: "label", text: "─" }],
       [{ type: "label", text: "Date" }, { type: "input", name: "date", value: date, width: 10 },

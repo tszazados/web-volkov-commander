@@ -114,7 +114,8 @@ func drives() []drive {
 	return result
 }
 
-func memoryInfo() (uint64, uint64) {
+// memoryValues: a /proc/meminfo, bájtban.
+func memoryValues() map[string]uint64 {
 	data, _ := os.ReadFile("/proc/meminfo")
 	values := map[string]uint64{}
 	for _, line := range strings.Split(string(data), "\n") {
@@ -124,6 +125,11 @@ func memoryInfo() (uint64, uint64) {
 			values[name] = number * 1024
 		}
 	}
+	return values
+}
+
+func memoryInfo() (uint64, uint64) {
+	values := memoryValues()
 	return values["MemTotal"], values["MemAvailable"]
 }
 

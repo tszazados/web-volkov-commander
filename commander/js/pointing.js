@@ -71,8 +71,9 @@ export function tabMouse(side, panel, mouse) {
 export function panelMouse(panel, mouse) {
   const { kind, x, y, button } = mouse;
   if (kind === "wheel") {
-    if (panel.kind === "files") panel.scrollBy(mouse.wheel);
-    else if (panel.kind === "tree") followTree(panel);
+    const active = panels.indexOf(panel) === state.active;
+    if (panel.kind === "files") panel.scrollBy(mouse.wheel, active);
+    else if (panel.kind === "tree" && active) followTree(panel);
     return "";
   }
   if (kind === "up" || button === 1) return "";

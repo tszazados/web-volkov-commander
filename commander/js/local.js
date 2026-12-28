@@ -1,6 +1,7 @@
 // @ts-check
 import { remoteCall, remoteRequest, remoteStream, serverCall } from "./api.js";
 import { ConnectionLost, retrying } from "./connection.js";
+import { helperCall, knowsHelper, probeHelper } from "./helper.js";
 import { baseName, dirName, isLocal, isRoot, joinPath, maybeInArchive, normalize, resolvePath, splitDrive } from "./paths.js";
 import { Sha256 } from "./sha256.js";
 import { uploadFile } from "./uploads.js";
@@ -317,7 +318,7 @@ export const list = (path) => guard(async () => {
   return items.concat(details);
 });
 
-/** Az Info panel adatai; a memória a szerveré. @param {string} path */
+/** Az Info panel adatai; a memória ezé a gépé, ha a segédprogram fut rajta, különben a szerveré. @param {string} path */
 export const info = (path) => guard(async () => {
   await driveOf(path);
   let dirinfo = null;
@@ -327,14 +328,21 @@ export const info = (path) => guard(async () => {
   } catch {
     // nincs ilyen fájl
   }
-  let memory = 0;
-  let memoryFree = 0;
-  try {
-    ({ memory, memoryFree } = await serverCall({ action: "info", path: "/" }));
-  } catch {
-    // a szerver nélkül is látszik a többi
+  const place = { device: "local", mount: await driveLabel(path), total: 0, free: 0, dirinfo, local: true };
+  if (knowsHelper() && (await probeHelper())?.authorized) {
+    try {
+      const { memory, host } = await helperCall({ action: "memory" });
+      return { ...place, memory: memory.MemTotal, memoryFree: memory.MemAvailable, helper: host };
+    } catch {
+      // egy régebbi segédprogram ezt még nem tudja
+    }
   }
-  return { device: "local", mount: await driveLabel(path), total: 0, free: 0, memory, memoryFree, dirinfo, local: true };
+  try {
+    const { memory, memoryFree } = await serverCall({ action: "info", path: "/" });
+    return { ...place, memory, memoryFree };
+  } catch {
+    return { ...place, memory: 0, memoryFree: 0 }; // a szerver nélkül is látszik a többi
+  }
 });
 
 /** A nézőkének: a fájl egy darabja és a teljes mérete. @param {string} path @param {number} offset @param {number} length */

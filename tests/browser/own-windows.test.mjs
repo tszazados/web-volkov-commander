@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { localDrive, skip, start } from "./browser.mjs";
+
+/** @type {Awaited<ReturnType<typeof start>>} */
+let t;
+before(async () => {
+  if (skip) return;
+  t = await start();
+});
+after(() => t?.stop());
+
+/** Egy Windows segédprogramja, a lapon belül: a C: beépített lemez, az E: egy pendrive. @param {{ old?: boolean, left?: string }} [options] */
+async function openWindows({ old = false, left = "pc:/C:" } = {}) {
+  await t.go("/?f=style.css");
+  await t.run(`localStorage.setItem("commander-helper-token", "x")`);
+  const { identifier } = await t.page("Page.addScriptToEvaluateOnNewDocument", { source: `{
+    const labels = { "C:": "Rendszer", "E:": "" };
+    const real = window.fetch.bind(window);
+    globalThis.asked = [];
+    window.fetch = async (input, init) => {
+      const url = String(input?.url ?? input);
+      if (!url.startsWith("http://127.0.0.1:36715/")) return real(input, init);
+      if (url.endsWith("/hello")) return Response.json({ app: "web-volkov-commander-helper", version: "dev", os: "windows", authorized: true });
+      const q = Object.fromEntries(new URLSearchParams(String(init.body)));
+      const drive = q.path?.slice(4, 6);
+      if (q.action === "label" && !${old}) {
+        asked.push(q);
+        const answer = { drive, label: labels[drive], most: drive === "C:" ? 32 : 11 };
+        if (q.set !== "1") return Response.json(answer);
+        if (drive === "C:" && q.admin !== "1") return Response.json({ ...answer, needs: "admin" });
+        if (q.label === "bad?") return Response.json({ error: "This label can't be used on this drive" }, { status: 400 });
+        return Response.json({ ...answer, label: labels[drive] = q.label });
+      }
+      if (q.action === "memory" && !${old}) return Response.json({ memory: { MemTotal: 17e9, MemAvailable: 9e9, Cached: 4e9, SwapTotal: 2e9, SwapFree: 1e9 }, busy: 7, uptime: 90061, processes: 210, cpus: 12, host: "OTTHON", user: "tib" });
+      if (q.action === "drives") return Response.json({ drives: Object.entries(labels).map(([name, device]) => ({ device, path: "pc:/" + name, type: "NTFS", total: 2e9, free: 1e9 })) });
+      if (q.action === "info") return Response.json({ device: labels[drive], mount: drive + "\\\\", total: 2e9, free: 1e9, memory: 1, memoryFree: 1, dirinfo: null, helper: "PC" });
+      if (q.action === "list") return Response.json({ items: [{ name: "Windows", dir: true, size: 0, time: 0, mode: 493 }] });
+      return Response.json({ error: "Unknown action" }, { status: 400 });
+    };
+  }` });
+  await t.open(left, t.files, { keys: { panel: { "#label": "Alt+v" } } });
+  await t.page("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+}
+const asked = () => t.run(`return asked.filter(({ set }) => set).map(({ path, label, admin = "" }) => [path, label, admin].join())`);
+
+test("the label of a built-in disk needs a permission", { skip }, async () => {
+  await openWindows();
+  await t.press("Ctrl+l", "Alt+v"); // az Info panel is mutatja
+  await t.see("The label of drive C: is Rendszer");
+  await t.type("Új lemez");
+  await t.press("Enter");
+  await t.see("Windows will ask for your permission now");
+  await t.press("Enter");
+  await t.see("The label of drive C: is Új lemez");
+  await t.press("Enter");
+  await t.see(/Volume in drive C:\\ is Új lemez/);
+  assert.deepEqual(await asked(), ["pc:/C:,Új lemez,", "pc:/C:,Új lemez,1"]);
+  await t.press("Alt+F1");
+  await t.see(/C  C:  Új lemez +NTFS/);
+  await t.see(/E  E: +NTFS/);
+  await t.press("Escape");
+  assert.deepEqual(t.errors, []);
+});
+
+test("the label of a pendrive, from the menu", { skip }, async () => {
+  await openWindows();
+  await t.run(`const { goTo } = await import("./browsing.js"); const { panels } = await import("./app.js"); await goTo(panels[0], "pc:/E:")`);
+  await t.press("F9", "ArrowRight", "ArrowRight", "ArrowDown");
+  await t.see("Volume label...");
+  await t.press("v");
+  await t.see("Drive E: has no label");
+  await t.press("Enter"); // nem változott
+  await t.see("Volume label", false);
+  await t.press("Alt+v");
+  await t.see("Drive E: has no label"); // előbb kérdezi meg a mostanit
+  await t.type("bad?");
+  await t.press("Enter");
+  await t.see("This label can't be used on this drive");
+  await t.press("Enter");
+  assert.deepEqual(await asked(), ["pc:/E:,bad?,"]);
+});
+
+test("an older helper, and a drive of the server", { skip }, async () => {
+  await openWindows({ old: true });
+  await t.press("Alt+v");
+  await t.see("is too old");
+  await t.press("Escape", "Tab", "Alt+v");
+  await t.see("Only the drives of your own Windows computer");
+  await t.press("Enter");
+  assert.deepEqual(t.errors, []);
+});
+
+test("Memory info is about the computer of the panel", { skip }, async () => {
+  await openWindows();
+  await t.press("Alt+F5");
+  const own = await t.see("This computer: OTTHON, running as tib");
+  assert.match(own, /Total memory +17 000 000 000/);
+  assert.match(own, /Processor usage +7 %/);
+  assert.match(own, /Up for +1 day, 1:01/);
+  assert.doesNotMatch(own, /Load average|Free  /);
+  await t.press("Enter", "Tab", "Alt+F5"); // a jobb panel a szerveren áll
+  assert.match(await t.see("The server: "), /Load average/);
+  await t.press("Enter", "Ctrl+l", "Alt+F5"); // az Info a jobb panelről szól, akkor is, ha a balon állunk
+  await t.see("The server: ");
+  await t.press("Enter", "Tab", "Alt+F5");
+  await t.see("The server: ");
+  await t.press("Enter");
+  assert.deepEqual(t.errors, []);
+});
+
+test("Memory info with an older helper", { skip }, async () => {
+  await openWindows({ old: true });
+  await t.press("Alt+F5");
+  await t.see("is too old");
+  await t.press("Escape");
+  assert.deepEqual(t.errors, []);
+});
+
+test("the Info panel of a local folder tells the memory of this computer", { skip }, async () => {
+  await localDrive(t, { "a.txt": "a" });
+  await openWindows({ left: "L:/" });
+  await t.press("Ctrl+l");
+  await t.see("17 000 000 000 Bytes Memory");
+  await t.see("This computer: OTTHON");
+  await t.see("on the computer running this browser");
+  await t.press("Alt+F5");
+  await t.see("This computer: OTTHON, running as tib");
+  await t.press("Enter");
+  await openWindows({ left: "L:/", old: true }); // a régi segédprogram nem tudja: marad a szerveré
+  await t.press("Ctrl+l");
+  assert.doesNotMatch(await t.see("on the computer running this browser"), /OTTHON|17 000 000 000/);
+  await t.press("Alt+F5");
+  await t.see("The server: ");
+  await t.press("Enter");
+  assert.deepEqual(t.errors, []);
+});

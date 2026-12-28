@@ -1,11 +1,11 @@
 // @ts-check
 import { call, loadFile, server, stream } from "./api.js";
 import { activePanel, app, ask, commandLine, keyFor, messageOf, otherPanel, screen, SHOW_OUTPUT_MS, showError, showReadOnly, state, terminal } from "./app.js";
-import { open, reread, showResultsOnly } from "./browsing.js";
+import { open, refreshInfo, reread, showResultsOnly } from "./browsing.js";
 import { offerNewHelper } from "./drives.js";
 import { openEditor } from "./editing.js";
 import { archiveOf, isHelper, isLocal, isNetwork, isWindows, nativePath, quote, TEMP } from "./files.js";
-import { probeHelper } from "./helper.js";
+import { HelperTooOld, knowsHelper, networkCall, probeHelper } from "./helper.js";
 import { shownPath } from "./paths.js";
 import { groupDigits, humanSize, shorten } from "./text.js";
 /*
@@ -165,28 +165,48 @@ export async function history() {
   if (result) commandLine.text = commands[result.button];
 }
 
-/** Alt+F5: a szerver memóriája és terhelése. */
+/**
+ * Annak a gépnek az állapota, amelyiké az aktív panel (az Info és a gyorsnézet a másik panelről szól): a segédprogram gépe, vagy a
+ * szerver. A böngészőben megnyitott helyi mappa is ezen a gépen van, de arról csak a futó segédprogram tud beszélni.
+ * @returns {Promise<{ own: boolean, info: any }>}
+ */
+async function computerState() {
+  const panel = ["info", "view"].includes(activePanel().kind) ? otherPanel() : activePanel();
+  if (isHelper(panel.path) && !isNetwork(panel.path)) return { own: true, info: await networkCall({ action: "memory" }) };
+  if (isLocal(panel.path) && knowsHelper() && (await probeHelper())?.authorized) {
+    try {
+      return { own: true, info: await networkCall({ action: "memory" }) };
+    } catch {
+      // egy régebbi segédprogram: akkor a szerveré
+    }
+  }
+  return { own: false, info: await call({ action: "memory" }) };
+}
+
+/** Alt+F5: a szerver vagy a saját gép memóriája és terhelése. */
 export async function memoryInfo() {
-  let info;
+  let own, info;
   try {
-    info = await call({ action: "memory" });
+    ({ own, info } = await computerState());
   } catch (error) {
+    if (error instanceof HelperTooOld) return offerNewHelper(" Memory Info ");
     return showError("Can't read the memory information", messageOf(error));
   }
   const m = info.memory;
-  const line = (/** @type {string} */ label, /** @type {number} */ bytes) => `${label.padEnd(18)}${groupDigits(bytes).padStart(16)}  ${humanSize(bytes).padStart(5)}`;
+  /** Amit az a rendszer nem árul el, az kimarad. @param {string} label @param {number | undefined} bytes */
+  const line = (label, bytes) => (bytes === undefined ? [] : [`${label.padEnd(18)}${groupDigits(bytes).padStart(16)}  ${humanSize(bytes).padStart(5)}`]);
+  const other = (/** @type {string} */ label, /** @type {string} */ value) => `${label.padEnd(18)}${value.padStart(16)}       `;
   const days = Math.floor(info.uptime / 86400);
   const uptime = `${days ? `${days} day${days === 1 ? "" : "s"}, ` : ""}${Math.floor((info.uptime % 86400) / 3600)}:${String(Math.floor((info.uptime % 3600) / 60)).padStart(2, "0")}`;
   await ask({
     title: " Memory Info ", buttons: [" Ok "],
     text: [
-      `${info.host}, running as ${info.user}`, "",
-      line("Total memory", m.MemTotal), line("Free", m.MemFree), line("Available", m.MemAvailable),
-      line("Buffers and cache", (m.Buffers ?? 0) + (m.Cached ?? 0)), line("Swap total", m.SwapTotal), line("Swap free", m.SwapFree), "",
-      `${"Processors".padEnd(18)}${String(info.cpus).padStart(16)}       `,
-      `${"Processes".padEnd(18)}${String(info.processes).padStart(16)}       `,
-      `${"Load average".padEnd(18)}${info.load.join(" ").padStart(16)}       `,
-      `${"Up for".padEnd(18)}${uptime.padStart(16)}       `,
+      `${own ? "This computer" : "The server"}: ${info.host}, running as ${info.user}`, "",
+      ...line("Total memory", m.MemTotal), ...line("Free", m.MemFree), ...line("Available", m.MemAvailable),
+      ...line("Buffers and cache", (m.Buffers ?? 0) + (m.Cached ?? 0)), ...line("Swap total", m.SwapTotal), ...line("Swap free", m.SwapFree), "",
+      other("Processors", String(info.cpus)), other("Processes", String(info.processes)),
+      ...(info.load ? [other("Load average", info.load.join(" "))] : []), ...(info.busy === undefined ? [] : [other("Processor usage", `${info.busy} %`)]),
+      other("Up for", uptime),
     ],
   });
 }
@@ -249,4 +269,41 @@ export async function extensionCommand(item) {
 export async function editConfigFile(name, template) {
   if (!app.configDir) return showError("The Commander's directory is not available on the server");
   await openEditor(`${app.configDir}/${name}`, { create: true, template });
+}
+
+/** A Windows meghajtója ("pc:/C:"), ahol a panel áll, vagy a meghajtók listájában a kurzor alatti; "", ha nem ilyen. @param {Panel} panel */
+export function windowsDrive(panel) {
+  const path = panel.path === "pc:/" ? `pc:/${panel.currentItem?.fullName ?? ""}` : panel.path;
+  return isWindows(path) ? path.slice(0, 6) : "";
+}
+
+/** A meghajtó címkéje. A beépített lemezekét csak a rendszergazda írhatja át: azt a Windows a saját ablakában kérdezi meg. */
+export async function volumeLabel() {
+  const path = windowsDrive(activePanel());
+  if (!path) return showError("Only the drives of your own Windows computer have a label here.", 'Open one of them first: Alt+F1, "This computer".');
+  const title = " Volume label ";
+  try {
+    const { drive, label: old, most } = await networkCall({ action: "label", path });
+    const answer = await ask({
+      title, input: { value: old, width: most + 1 }, buttons: [" Ok ", "Cancel"],
+      text: [old ? `The label of drive ${drive} is ${old}` : `Drive ${drive} has no label`, `The new one, at most ${most} characters:`],
+    });
+    const label = answer?.button === 0 ? answer.value.trim() : old;
+    if (label === old) return;
+    const params = { action: "label", path, set: 1, label };
+    let result = await networkCall(params);
+    if (result.needs === "admin") {
+      const agreed = await ask({
+        title, buttons: ["Continue", "Cancel"],
+        text: [`Only an administrator can change the label of drive ${drive}`, "Windows will ask for your permission now. If you don't", "see its window, look for it on the taskbar."],
+      });
+      if (agreed?.button !== 0) return;
+      result = await networkCall({ ...params, admin: 1 });
+    }
+    refreshInfo();
+    await ask({ title, buttons: [" Ok "], text: [result.label ? `The label of drive ${drive} is ${result.label}` : `Drive ${drive} has no label now`] });
+  } catch (error) {
+    if (error instanceof HelperTooOld) return offerNewHelper(title);
+    await showError("Can't change the label", messageOf(error));
+  }
 }

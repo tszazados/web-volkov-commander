@@ -2,7 +2,7 @@
 import { activePanel, app, canvas, commandLine, keys, messageOf, otherPanel, panels, saver, saveState, screen, showError, state, statsBox, tabs, tasks, terminal } from "./app.js";
 import { branchView, chooseDirectory, chooseFilter, collect, enter, followTree, goTo, open, openArchive, parent, rereadNow, selectGroup, showPanel, speedSearch, swapPanels, toggleBoth, toggleInfo, toggleKind, togglePanel, toggleSearch } from "./browsing.js";
 import { copiedId, pastedFiles } from "./clipboard.js";
-import { editConfigFile, execute, EXTENSION_TEMPLATE, history, insertFileName, memoryInfo, MENU_TEMPLATE, stop, userMenu } from "./commanding.js";
+import { editConfigFile, execute, EXTENSION_TEMPLATE, history, insertFileName, memoryInfo, MENU_TEMPLATE, stop, userMenu, volumeLabel } from "./commanding.js";
 import { compareTwo } from "./comparing.js";
 import { promptRow } from "./drawing.js";
 import { chooseDrive } from "./drives.js";
@@ -142,6 +142,7 @@ export const actions = {
   "#fullNames": onPanel(() => void copyNames(true)),
   "#explorer": onPanel(() => void copyForExplorer()),
   "#phone": () => void phoneClipboard(),
+  "#label": () => void volumeLabel(),
   "#menuFile": () => void editConfigFile("vc.mnu", MENU_TEMPLATE),
   "#extensions": () => void editConfigFile("vc.ext", EXTENSION_TEMPLATE),
   "#configuration": () => void configuration(),

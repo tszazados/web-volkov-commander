@@ -226,11 +226,15 @@ func dispatch(q request) (any, error) {
 		return nil, duplicatesAction(q)
 	case "findfiles":
 		return nil, findFilesAction(q)
-	case "run", "stop", "open":
-		if serverMode { // a szerveren az api.php dolga
+	case "run", "stop", "open", "memory", "label":
+		if serverMode { // a szerveren az api.php dolga, címkéje pedig nincs
 			return nil, fail("Unknown action")
 		}
 		switch q.text("action") {
+		case "label":
+			return labelAction(q)
+		case "memory":
+			return memoryAction()
 		case "stop":
 			return stopAction(q)
 		case "open":

@@ -66,6 +66,8 @@ export class Panel {
 
   #starts = /** @type {number[]} */ ([]); // az oszlopok kezdete az utolsó rajzoláskor
   #rows = 1; // egy oszlop magassága az utolsó rajzoláskor
+  /** Nem ezen a panelen állunk, és a kerékkel elgörgették: amíg a kurzor ezen a tételen marad, nem kell látszania. -1: nincs ilyen. */
+  #parked = -1;
   #all = /** @type {Item[]} */ ([]); // a szűrés előtt
   #files = { count: 0, bytes: 0 };
   #selected = { count: 0, bytes: 0 };
@@ -93,6 +95,7 @@ export class Panel {
     } else {
       this.previousSelection = new Set();
       this.top = 0;
+      this.#parked = -1;
     }
     // Ha a fájl eltűnt, a kurzor ott marad, ahol volt.
     const fallback = same && select !== undefined ? this.current : 0;
@@ -183,11 +186,15 @@ export class Panel {
     return Math.max(0, this.#starts.findLastIndex((start) => x >= start));
   }
 
-  /** Egérkerék: a lista mozog, a kurzor csak annyit, hogy látszódjon. @param {number} rows */
-  scrollBy(rows) {
-    if (this.items.length <= this.#page) return this.move(rows);
-    this.top = clamp(this.top + rows * (this.brief ? 3 : 1), 0, this.items.length - this.#page);
-    this.current = clamp(this.current, this.top, this.top + this.#page - 1);
+  /**
+   * Egérkerék: a lista mozog, a kurzor csak annyit, hogy látszódjon. A másik panelen a kurzor nem is látszik: ott csak a lista
+   * mozog, az aktuális fájl marad. @param {number} rows @param {boolean} active
+   */
+  scrollBy(rows, active) {
+    if (active && this.items.length <= this.#page) return this.move(rows);
+    this.top = clamp(this.top + rows * (this.brief ? 3 : 1), 0, Math.max(0, this.items.length - this.#page));
+    if (active) this.current = clamp(this.current, this.top, this.top + this.#page - 1);
+    else this.#parked = this.current;
     this.#scroll();
   }
 
@@ -302,7 +309,10 @@ export class Panel {
 
   #scroll() {
     this.current = clamp(this.current, 0, Math.max(0, this.items.length - 1));
-    this.top = clamp(this.top, this.current - this.#page + 1, this.current);
+    if (this.current !== this.#parked) {
+      this.#parked = -1;
+      this.top = clamp(this.top, this.current - this.#page + 1, this.current);
+    }
     this.top = clamp(this.top, 0, Math.max(0, this.items.length - this.#page));
   }
 
@@ -406,6 +416,7 @@ export class Panel {
     const starts = columnStarts(x, widths);
     this.#starts = starts;
     this.#rows = height - (miniStatus ? 5 : 3);
+    if (active) this.#parked = -1;
     this.#scroll();
 
     for (const start of starts.slice(1)) {
@@ -525,6 +536,7 @@ export class Panel {
       line(3, groupDigits(info.memory), " Bytes Memory");
       line(4, groupDigits(info.memoryFree), " Bytes Free");
     }
+    if (info.helper) line(2, "", "This computer: ", shorten(info.helper, width - 20));
     if (info.network && !info.total) {
       line(6, "", "The server doesn't tell the free space");
     } else if (info.local) {
@@ -532,8 +544,7 @@ export class Panel {
       line(5, "", "Local folder ", shorten(info.mount, width - 20));
       line(6, "", "on the computer running this browser");
     } else {
-      if (!info.network) line(5, "", "Volume in drive ", shorten(info.mount, width - 34), " is ", shorten(info.device, 12));
-      if (info.helper) line(2, "", "This computer: ", shorten(info.helper, width - 20));
+      if (!info.network) line(5, "", "Volume in drive ", shorten(info.mount, width - 34), ...(info.device ? [" is ", shorten(info.device, Math.max(12, width - 22 - info.mount.length))] : [" has no label"]));
       line(6, groupDigits(info.total), " total bytes on drive ", shorten(info.mount, width - 40));
       line(7, groupDigits(info.free), " bytes free on drive ", shorten(info.mount, width - 40));
     }

@@ -203,13 +203,44 @@ export class Form {
     }
   }
 
+  /**
+   * A mezők helye, soronként. A csupa jelölőnégyzetből (vagy csupa rádiógombból) álló sorokban az oszlopok egy vonalban állnak,
+   * akkor is, ha csak felirat vagy vonal van köztük; a sor utolsó mezője után nincs mit igazítani, az lehet hosszabb.
+   */
+  #widths() {
+    const { rows } = this.#options;
+    const widths = rows.map((fields) => fields.map((field) => this.#width(field)));
+    /** @type {{ type: string, rows: number[][] }} */
+    let block = { type: "", rows: [] };
+    const align = () => {
+      for (let i = 0; ; i++) {
+        const above = block.rows.filter((row) => row.length > i + 1);
+        if (!above.length) return;
+        const most = Math.max(...above.map((row) => row[i]));
+        for (const row of above) row[i] = most;
+      }
+    };
+    rows.forEach((fields, row) => {
+      const type = fields.every((field) => field.type === fields[0].type) ? fields[0].type : "";
+      if (type === "label") return;
+      if (type !== block.type) {
+        align();
+        block = { type, rows: [] };
+      }
+      if (type === "check" || type === "radio") block.rows.push(widths[row]);
+    });
+    align();
+    return widths;
+  }
+
   /** @param {Screen} screen */
   draw(screen) {
     const { title, rows, centered } = this.#options;
     const { normal, bright, cursor, input, inputCursor } = this.#colors;
     const gap = 3;
-    const rowWidth = (/** @type {Field[]} */ fields) => fields.reduce((sum, field) => sum + this.#width(field) + gap, -gap);
-    const longest = Math.min(screen.cols - 16, Math.max(title.length, this.#options.minWidth ?? 0, ...rows.map(rowWidth)));
+    const widths = this.#widths();
+    const rowWidths = widths.map((row) => row.reduce((sum, width) => sum + width + gap, -gap));
+    const longest = Math.min(screen.cols - 16, Math.max(title.length, this.#options.minWidth ?? 0, ...rowWidths));
     const width = longest + 10;
     const viewHeight = (/** @type {Field[]} */ fields) => (fields[0]?.type === "view" ? fields[0].height() : 1);
     const height = rows.reduce((sum, fields) => sum + viewHeight(fields), 4);
@@ -231,7 +262,7 @@ export class Form {
 
     let cursorAt = /** @type {[number, number] | null} */ (null);
     let nextY = y + 2;
-    rows.forEach((fields) => {
+    rows.forEach((fields, row) => {
       const rowY = nextY;
       nextY += viewHeight(fields);
       if (fields[0]?.type === "view") return fields[0].draw(screen, x + 5, rowY, longest);
@@ -241,8 +272,8 @@ export class Form {
         return;
       }
       let column = centered || fields.every((field) => field.type === "button")
-        ? x + 5 + Math.floor((longest - rowWidth(fields)) / 2) : x + 5;
-      for (const field of fields) {
+        ? x + 5 + Math.floor((longest - rowWidths[row]) / 2) : x + 5;
+      fields.forEach((field, i) => {
         const focused = field === this.#current;
         if (field.type !== "label" && field.type !== "view") {
           const start = column;
@@ -283,8 +314,8 @@ export class Form {
             screen.printAt(column, rowY, field.text);
             break;
         }
-        column += this.#width(field) + gap;
-      }
+        column += widths[row][i] + gap;
+      });
     });
     if (cursorAt) screen.goto(...cursorAt);
   }

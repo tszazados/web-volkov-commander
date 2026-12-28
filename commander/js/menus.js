@@ -3,7 +3,7 @@ import { fileURL, isSingle } from "./address.js";
 import { server } from "./api.js";
 import { activePanel, keys, panels, state, tabs, tasks } from "./app.js";
 import { branchView, chooseDirectory, chooseFilter, collect, goTo, rereadNow, selectGroup, setInfo, setSort, setTree, setView, swapPanels, toggleBoth, togglePanel } from "./browsing.js";
-import { editConfigFile, EXTENSION_TEMPLATE, history, memoryInfo, MENU_TEMPLATE, userMenu } from "./commanding.js";
+import { editConfigFile, EXTENSION_TEMPLATE, history, memoryInfo, MENU_TEMPLATE, userMenu, volumeLabel, windowsDrive } from "./commanding.js";
 import { compareTwo } from "./comparing.js";
 import { chooseDrive } from "./drives.js";
 import { edit } from "./editing.js";
@@ -105,7 +105,7 @@ function buildMenu() {
       title: "Commands",
       items: [
         { text: text("Tree", 22, "Alt+F10"), action: () => void chooseDirectory() },
-        { text: text("Volume label", 22, "Ctrl+F4") },
+        { text: text("Volume label...", 22, "#label"), action: windowsDrive(activePanel()) ? () => void volumeLabel() : undefined }, // a VC Ctrl+F4-e itt a böngésző lapját zárná be
         { text: text("memory Info", 22, "Alt+F5"), action: () => void memoryInfo() },
         { text: text("Directory sizes", 22, "Alt+F6"), action: onFiles(directorySizes) },
         { text: text("Find file", 22, "Alt+F7"), action: () => void findFile() },

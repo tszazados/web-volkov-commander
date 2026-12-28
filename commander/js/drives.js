@@ -410,7 +410,8 @@ function withLetters(drives, taken) {
   return drives.map((drive, i) => {
     const letter = own[i] || [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].find((candidate) => !used.has(candidate)) || " ";
     used.add(letter);
-    return { ...drive, letter, name: drive.path.replace(/^pc:(\/(?=[A-Z]:))?/, "") };
+    const label = own[i] || /^pc:\/[A-Z]:$/.test(drive.path) ? shorten(drive.device, 32) : ""; // a Windowson a device a kötetcímke
+    return { ...drive, letter, name: `${drive.path.replace(/^pc:(\/(?=[A-Z]:))?/, "")}  ${label}`.trimEnd() };
   });
 }
 

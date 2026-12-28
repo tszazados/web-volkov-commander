@@ -114,7 +114,7 @@ export class DirTree {
     this.#height = height;
     screen.zone(x, y, width, height, (mouse) => {
       if (mouse.kind === "wheel") {
-        this.#current = clamp(this.#current + mouse.wheel, 0, this.#visible.length - 1);
+        if (active) this.#current = clamp(this.#current + mouse.wheel, 0, this.#visible.length - 1);
         return;
       }
       if (!isClick(mouse)) return;

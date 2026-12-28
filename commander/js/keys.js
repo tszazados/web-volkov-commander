@@ -28,7 +28,7 @@ export const COMMANDS = {
     ["Ctrl+b", "All files below", "Below"], ["Ctrl+u", "Swap panels", "Swap"], ["Ctrl+o", "Both panels on/off", "Panels"],
     ["Ctrl+p", "Other panel on/off", "OthPan"], ["Ctrl+F1", "Left panel on/off", "Left"], ["Ctrl+F2", "Right panel on/off", "Right"],
     ["Alt+F1", "Drive of the left panel", "Left"], ["Alt+F2", "Drive of the right panel", "Right"], ["Alt+F5", "Memory info", "Memory"],
-    ["Alt+F6", "Directory sizes", "DirSiz"], ["Alt+F7", "Find file", "Find"], ["Alt+F8", "Command history", "Histry"],
+    ["#label", "Volume label", "Label"], ["Alt+F6", "Directory sizes", "DirSiz"], ["Alt+F7", "Find file", "Find"], ["Alt+F8", "Command history", "Histry"],
     ["Alt+F9", "Screen size", "EGA Ln"], ["Alt+F10", "Directory tree", "Tree"], ["Shift+F9", "Save setup", "SavSet"],
     ["Ctrl+c", "Copy the files to the clipboard", "ClCopy"], ["Ctrl+x", "Cut the files; next command", "ClCut"], ["Ctrl+v", "Paste files or text", "Paste"],
     ["Ctrl+Insert", "File names to the clipboard", "Names"], ["Shift+Insert", "Paste text into the command line", "PasTxt"],

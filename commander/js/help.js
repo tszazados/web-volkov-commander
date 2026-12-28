@@ -70,6 +70,7 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Click          Move the cursor there       Double click  Open, as Enter does
   Right click    Select / unselect; hold it down to do so with several files
   Wheel          Move or scroll              Click on Name, Size, Date  Sort
+                 (in the other panel it only scrolls the list)
   The top line opens the menu, the bottom line works as the F keys. In the
   editor drag to select, double click selects a word. A click beside a list,
   the menu or this help closes it.
@@ -181,6 +182,10 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   and Enter opens a file with its own program, once you allow it: right click
   the icon, "Allow commands from the Commander". It is off by default, no page
   can turn it on (Windows may hide the icon behind the ^ arrow), and the window of the program lists every command.
+  In its directories Memory info (Alt+F5) and the Info panel (Ctrl+L) tell
+  about this computer, not about the server.
+  Volume label (F9, Commands) changes the label of a Windows drive. For the
+  built-in disks Windows asks for an administrator's permission.
 
 **Archives** (zip, 7z, rar, iso, tar, gz, bz2, xz, zst, on the server and through the helper)
   Enter opens an archive like a directory; Ctrl+PgUp leaves it. Ctrl+PgDn also

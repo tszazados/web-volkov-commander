@@ -17,6 +17,9 @@ export const isHelper = (path) => path.startsWith("pc:") || path.startsWith("net
 /** Egy hálózati kapcsolat útvonala. @param {string} path */
 export const isNetwork = (path) => path.startsWith("net:");
 
+/** Egy Android-telefon útvonala: "net:adb-Pixel_6/sdcard". @param {string} path */
+export const isPhone = (path) => path.startsWith("net:adb-");
+
 /** A hálózati kapcsolat neve ("net:munka/…" → "munka"). @param {string} path */
 export const networkName = (path) => /^net:([^/]*)/.exec(path)?.[1] ?? "";
 

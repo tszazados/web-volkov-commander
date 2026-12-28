@@ -539,7 +539,7 @@ func upload(q request) (any, error) {
 	}
 	err = func() error {
 		defer file.Close()
-		if _, sequential := file.(*ftpFile); sequential {
+		if _, ordered := file.(sequential); ordered {
 			data = data[end-offset:] // csak a végére tud írni; ami megérkezett, az ott sorban van
 		} else if end != offset { // az SFTP egyszerre több darabot ír: a félbeszakadtban lyuk is lehet
 			if _, err := file.Seek(offset, io.SeekStart); err != nil {

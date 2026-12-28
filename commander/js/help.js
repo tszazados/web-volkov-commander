@@ -206,6 +206,16 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   password is saved only if you ask for it (on Windows encrypted for your
   user). Plain FTP sends it unencrypted; choose FTPS or SFTP if you can.
 
+**Android phone** (ADB, through the helper program)
+  A phone connected to this computer is in the drive list, with paths like
+  net:adb-Pixel_6/sdcard: its pictures, downloads and documents, and what
+  else Android shows to a computer. "Android phone (ADB)" starts adb, and
+  tells what is missing. It needs Android 8 or newer, USB debugging turned on
+  in the phone's Developer options (tap the build number seven times in About
+  phone), and Google's adb: the platform-tools folder next to the helper
+  program, or the android-tools package on Linux. The first time, the phone
+  asks whether to trust this computer.
+
 **Colors** (F9, Options)
   Blue is the original. The list shows each one at once: Enter keeps it, Esc
   goes back to the previous one. The output of the commands stays as it is.

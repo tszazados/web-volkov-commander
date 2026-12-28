@@ -120,6 +120,13 @@ func findSite(name string) (int, bool) {
 	return -1, false
 }
 
+func siteExists(name string) bool {
+	networkLock.Lock()
+	defer networkLock.Unlock()
+	_, found := findSite(name)
+	return found
+}
+
 // ------------------------------------------------------------------ Útvonalak
 
 // resolveNetwork: "net:név/útvonal"; ha nincs kapcsolat, a mentett adatokkal csatlakozik.
@@ -128,7 +135,11 @@ func resolveNetwork(value string) (filesystem, string, error) {
 	if name == "" || strings.ContainsRune(value, 0) {
 		return nil, "", errInvalidPath
 	}
-	files, err := openSession(name)
+	open := openSession
+	if strings.HasPrefix(name, phonePrefix) && !siteExists(name) {
+		open = openPhone
+	}
+	files, err := open(name)
 	if err != nil {
 		return nil, "", err
 	}
@@ -484,6 +495,8 @@ func networkAction(q request) (result any, found bool, err error) {
 		result, err = removeSite(q.text("name"))
 	case "connect":
 		result, err = connectSite(q)
+	case "phones":
+		result, err = phonesAction(q)
 	case "disconnect":
 		dropSession(q.text("name"))
 		result = map[string]bool{"disconnected": true}
@@ -682,6 +695,9 @@ func networkInfo(files remoteFiles, name string) map[string]any {
 		address = network.Sites[index].User + "@" + network.Sites[index].Host
 	}
 	networkLock.Unlock()
+	if phone, ok := files.(adbFiles); ok {
+		address = phone.phone.describe()
+	}
 	return map[string]any{"device": files.protocol(), "mount": networkPrefix + files.siteName(), "total": total, "free": free,
 		"memory": 0, "memoryFree": 0, "network": address}
 }

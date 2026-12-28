@@ -30,8 +30,9 @@ type ftpCase struct {
 	protocol   string
 	port       int
 	root, base string
-	chmod      bool // tud jogokat és időt állítani
-	links      bool // a listája mutatja a linkeket
+	chmod      bool   // tud jogokat és időt állítani
+	links      bool   // a listája mutatja a linkeket
+	drive      string // nem hálózati kapcsolat: a már elérhető meghajtó
 }
 
 // TestFTPExternal: egy valódi, futó kiszolgálón. FTP_TEST="ftps 2121 /helyi/mappa /mappa/ott"; anna, testPassword.
@@ -41,7 +42,7 @@ func TestFTPExternal(t *testing.T) {
 		t.Skip("FTP_TEST is not set")
 	}
 	port, _ := strconv.Atoi(fields[1])
-	testFTP(t, ftpCase{fields[0], port, fields[2], fields[3], true, true})
+	testFTP(t, ftpCase{fields[0], port, fields[2], fields[3], true, true, ""})
 }
 
 func ftpLogin(t *testing.T, test ftpCase) {
@@ -68,8 +69,12 @@ func ftpLogin(t *testing.T, test ftpCase) {
 func testFTP(t *testing.T, test ftpCase) {
 	setup(t)
 	root := test.root
-	ftpLogin(t, test)
-	base := "net:work" + strings.TrimSuffix(test.base, "/")
+	drive := test.drive
+	if drive == "" {
+		drive = "net:work"
+		ftpLogin(t, test)
+	}
+	base := drive + strings.TrimSuffix(test.base, "/")
 
 	large := make([]byte, 9<<20+123)
 	_, _ = rand.Read(large)
@@ -148,7 +153,9 @@ func testFTP(t *testing.T, test ftpCase) {
 		expect(t, filepath.Join(root, "a/árvíz/tűrő fúró.bin"), string(large)) // csak a link tűnt el
 		must(t, os.Remove(filepath.Join(root, "a/broken")))
 		must(t, os.Remove(filepath.Join(root, "a/filelink")))
-		time.Sleep(listingTime)
+		if test.drive == "" {
+			time.Sleep(listingTime)
+		}
 	}
 
 	// Másolás a kiszolgálón belül, rákérdezés, felülírás, hozzáfűzés.
@@ -207,7 +214,7 @@ func testFTP(t *testing.T, test ftpCase) {
 		t.Fatal("reading the end differs")
 	}
 	if test.chmod {
-		goesOn(t, base, root, listingTime)
+		goesOn(t, base, root, map[bool]time.Duration{true: listingTime, false: time.Millisecond}[test.drive == ""])
 	}
 	upload("/note.txt", []byte("old"), "new")
 	code, data := ask(t, map[string]string{"action": "save", "path": base + "/note.txt", "force": "1"}, []byte("Árvíz KERESETT szöveg"))
@@ -235,12 +242,15 @@ func testFTP(t *testing.T, test ftpCase) {
 	if info := call(t, map[string]string{"action": "info", "path": base}); info["device"] != strings.ToUpper(test.protocol) {
 		t.Fatalf("info: %v", info)
 	}
-	if code, data := ask(t, map[string]string{"action": "mkdir", "path": base, "name": "x\r\nDELE note.txt"}, nil); code != 400 {
+	if code, data := ask(t, map[string]string{"action": "mkdir", "path": base, "name": "x\r\nDELE note.txt"}, nil); code != 400 && test.drive == "" {
 		t.Fatalf("a command was smuggled in a name: %s", data)
 	}
 	expect(t, filepath.Join(root, "note.txt"), "Árvíz KERESETT szöveg 2!")
 
 	// Teljes törlés.
+	if test.drive != "" { // itt ez egy szabályos név
+		must(t, os.Remove(filepath.Join(root, "x\r\nDELE note.txt")))
+	}
 	for _, name := range []string{"c", "d", "note.txt"} {
 		items := call(t, map[string]string{"action": "scan", "path": base, "data": `["` + name + `"]`, "move": "1"})["items"].([]any)
 		for i := len(items) - 1; i >= 0; i-- {
@@ -248,13 +258,17 @@ func testFTP(t *testing.T, test ftpCase) {
 			if item := items[i].(map[string]any); item["remove"] != true {
 				list, _ := json.Marshal([]any{item})
 				if code, answer := ask(t, map[string]string{"action": "delete", "data": string(list)}, nil); code != 200 || !strings.Contains(string(answer), `"done":true`) {
-					t.Fatalf("delete %v: %s", item, answer)
+					left, _ := os.ReadDir(filepath.Join(root, name))
+					t.Fatalf("delete %v: %s %v", item, answer, left)
 				}
 			}
 		}
 	}
 	if left, _ := os.ReadDir(root); len(left) > 0 {
 		t.Fatalf("left behind: %v", left)
+	}
+	if test.drive != "" {
+		return
 	}
 	pool := sessions["work"].files.(ftpFiles).pool
 	time.Sleep(100 * time.Millisecond)
@@ -529,7 +543,7 @@ func TestFTP(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			server := startFTP(t, test.dos, test.secure)
 			protocol := map[bool]string{true: protocolFTPS, false: protocolFTP}[test.secure]
-			testFTP(t, ftpCase{protocol, server.port, server.root, "/", !test.dos, false})
+			testFTP(t, ftpCase{protocol, server.port, server.root, "/", !test.dos, false, ""})
 		})
 	}
 }

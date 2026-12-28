@@ -77,3 +77,22 @@ func TestWindowsAttributes(t *testing.T) {
 		t.Fatal("the directory is broken", err)
 	}
 }
+
+// TestWindowsUpperCase: egy mappa átnevezése, ha csak a kis- és nagybetűk változnak: ne magába akarja tenni.
+func TestWindowsUpperCase(t *testing.T) {
+	setup(t)
+	root := t.TempDir()
+	must(t, os.MkdirAll(filepath.Join(root, "alma", "x"), 0o755))
+	base := toClient(root)
+	if last := work(t, "move", base, []string{"alma"}, base+"/ALMA", "ask"); last["done"] != true {
+		t.Fatalf("%v", last)
+	}
+	entries, err := os.ReadDir(root)
+	must(t, err)
+	if len(entries) != 1 || entries[0].Name() != "ALMA" {
+		t.Fatalf("%v", entries)
+	}
+	if code, data := ask(t, map[string]string{"action": "scan", "path": base, "data": `["ALMA"]`, "target": base + "/ALMA", "move": "1"}, nil); code != 400 {
+		t.Fatalf("moved to itself: %s", data)
+	}
+}

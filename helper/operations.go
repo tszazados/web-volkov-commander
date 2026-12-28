@@ -128,7 +128,7 @@ func leadsToDirectory(fs filesystem, path string) bool {
 // Az other a cél fájlrendszere; csak a tömörített fájloknál más, mint a forrásé.
 func walk(fs filesystem, path string, info os.FileInfo, other filesystem, to string, move bool, into *[]entry) error {
 	dir := info.IsDir()
-	whole := move && fs == other && !leadsToDirectory(fs, to) && sameFilesystem(fs, path, to)
+	whole := move && to != "" && fs == other && (!leadsToDirectory(fs, to) || recased(fs, path, to)) && sameFilesystem(fs, path, to)
 	item := entry{From: fs.client(path), Dir: dir}
 	if !dir && !whole && info.Mode().IsRegular() {
 		item.Size = info.Size()
@@ -164,6 +164,12 @@ func walk(fs filesystem, path string, info os.FileInfo, other filesystem, to str
 	return nil
 }
 
+// recased: a cél ugyanaz a fájl vagy mappa, csak más kis- és nagybetűkkel (Windowson, a telefonok közös tárhelyén).
+func recased(fs filesystem, from, to string) bool {
+	source, result := canonical(fs, from), canonical(fs, to)
+	return source != result && fs.samePath(source, result)
+}
+
 func scanAction(q request) (any, error) {
 	fs, base, err := q.folder("path")
 	if err != nil {
@@ -196,7 +202,8 @@ func scanAction(q request) (any, error) {
 			return nil, err
 		}
 	}
-	into := len(names) > 1 || strings.HasSuffix(target, "/") || leadsToDirectory(other, destination)
+	into := len(names) > 1 || strings.HasSuffix(target, "/") ||
+		leadsToDirectory(other, destination) && !(move && other == fs && len(names) == 1 && recased(fs, fs.join(base, names[0]), destination))
 	items := []entry{}
 	for _, name := range names {
 		if !fs.validName(name) {

@@ -530,7 +530,7 @@ export class Panel {
       });
     };
     if (info.network) {
-      line(3, "", "Network connection ", shorten(info.mount.replace(/^net:/, ""), width - 24));
+      line(3, "", info.device === "ADB" ? "Android phone " : "Network connection ", shorten(info.mount.replace(/^net:/, ""), width - 24));
       line(4, "", shorten(info.network, width - 4));
     } else {
       line(3, groupDigits(info.memory), " Bytes Memory");

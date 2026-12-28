@@ -27,7 +27,8 @@ behind it) · **[Download](https://github.com/tszazados/web-volkov-commander/rel
 - **Checksums** (F9, Files): the SHA-256 of files and whole directories, also inside archives, saved in the form of `sha256sum`; and files checked against such a list (`SHA256SUMS`, `name.sha256`).
 - **Many files at once**: multi-rename with undo, synchronize directories, all files below in one panel, temporary panel.
 - **This computer**: a small helper program (Windows, Linux) shows the drives of the computer running the browser, and
-  connects to **SFTP, FTPS and FTP** servers. Chrome and Edge can open single folders without it.
+  connects to **SFTP, FTPS and FTP** servers, and opens the files of an **Android phone** (ADB). Chrome and Edge can open single
+  folders without it.
 - **Phone clipboard** (Android): copy on the phone, paste on the computer, and back.
 - Quick search and filter while typing, drag and drop, ten color schemes, 80×25 to 240 columns and more.
 
@@ -56,6 +57,7 @@ use it nowhere else.
 | Command line; archives and documents on the server | a hosting that lets PHP start programs (`proc_open`). Many cheap ones don't; the Commander tells you |
 | Drives of your own computer | the helper: Alt+F1, This computer, download, start it. It shows a code; type that into the page. Archives there open without the server |
 | SFTP, FTPS, FTP servers | the helper, and the login of that server. It can remember the password, on your computer only |
+| Files of an Android phone | the helper, and Google's [platform-tools](https://developer.android.com/tools/releases/platform-tools) (adb) on your computer; Android 8 or newer with USB debugging turned on. Then Alt+F1, Android phone |
 | Label of a Windows drive | the helper: F9, Commands, Volume label. For the built-in disks Windows asks for an administrator's permission |
 | Commands on your own computer | the helper's icon in the system tray, right click: allow commands (off by default) |
 | Phone clipboard | the helper, then F9, Commands, phone cLipboard: scan the code with an Android phone; that page gives the app, and connects it |
@@ -174,8 +176,9 @@ installing or operating it. There is no telemetry, no advertisement and no regis
 - **What it keeps**: the settings, with the open and the favorite directories, in your browser, and a copy on your server; the command
   history, the last multi-rename, the temporary panel and the interrupted uploads only in the browser. The helper keeps the paired
   browsers, the list of servers, the phone's connection, and the passwords you asked it to save, on your computer.
-- **The helper** connects only to the SFTP, FTPS and FTP servers you open, and, if you have connected a phone, to your own server: from
-  then on the texts and pictures you copy on the computer (on Windows) go there, encrypted, until you pause or disconnect it (F9, Commands).
+- **The helper** connects only to the SFTP, FTPS and FTP servers you open, to adb on your own computer for the files of a phone, and, if you
+  have set up the phone clipboard, to your own server: from then on the texts and pictures you copy on the computer (on Windows) go there,
+  encrypted, until you pause or disconnect it (F9, Commands).
 - **The demo** is on GitHub Pages, so [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement)
   applies to the visit. What you do in the demo stays in your browser.
 

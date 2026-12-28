@@ -1,9 +1,9 @@
 // @ts-check
 import { fileURL } from "./address.js";
 import { call, server } from "./api.js";
-import { app, ask, askForm, messageOf, panels, screen, showError, tabs } from "./app.js";
+import { app, ask, askForm, messageOf, panels, screen, showError, tabs, withProgress } from "./app.js";
 import { goTo, open } from "./browsing.js";
-import { isHelper, isInside, isNetwork, loadDrives, networkName, TEMP } from "./files.js";
+import { isHelper, isInside, isNetwork, isPhone, loadDrives, networkName, TEMP } from "./files.js";
 import { confirmPairing, DOWNLOADS, handOverUpdate, helperBlocked, HelperTooOld, installUpdate, knowsHelper, networkCall, newerHelper, probeHelper, startPairing } from "./helper.js";
 import { addLocalDrive, hooks as localHooks, localDrives, removeLocalDrive } from "./local.js";
 import { menu } from "./menus.js";
@@ -12,6 +12,7 @@ import { humanSize, shorten } from "./text.js";
  * A meghajtók listája, a hálózati kapcsolatok, és a segédprogram: csatlakozás, letöltés, frissítés.
  */
 
+const PLATFORM_TOOLS = "https://developer.android.com/tools/releases/platform-tools";
 const HELPER_SKIP_KEY = "commander-helper-skip"; // az elhalasztott frissítés
 
 // ------------------------------------------------------------------ Kedvenc mappák
@@ -29,7 +30,7 @@ export async function chooseDrive(side) {
   const panel = panels[side];
   let drives;
   let locals;
-  let own; // a segédprogram meghajtói; null, ha nem fut vagy nincs párosítva
+  let own; // a segédprogram meghajtói és a csatlakoztatott telefonok; null, ha nem fut vagy nincs párosítva
   try {
     const cached = driveCache;
     [drives, locals, own] = await Promise.all([cached ?? fetchDrives(), localDrives().catch(() => []), helperDrives()]);
@@ -38,7 +39,7 @@ export async function chooseDrive(side) {
     return showError("Can't read the drive list", messageOf(error));
   }
   if (app.dialog || app.overlay || app.progress || menu.active || app.running) return; // közben már mást csinálunk
-  drives = drives.slice(0, Math.max(1, Math.min(10, screen.rows - 13 - locals.length - (own?.length ?? 0))));
+  drives = drives.slice(0, Math.max(1, Math.min(10, screen.rows - 14 - locals.length - (own?.length ?? 0))));
   const helpers = withLetters(own ?? [], locals.map((drive) => drive.letter));
   const width = Math.max(...helpers.map((drive) => drive.name.length), ...drives.map((drive) => drive.path.length), ...locals.map((drive) => drive.name.length));
   const name = side ? "right" : "left";
@@ -46,28 +47,30 @@ export async function chooseDrive(side) {
     ...drives.map(({ path, type, free, total }, i) =>
       `${i}  ${path.padEnd(width)}  ${type.padEnd(5)} ${humanSize(free).padStart(5)} free of ${humanSize(total).padStart(4)}`),
     ...locals.map((drive) => `${drive.letter}  ${drive.name.padEnd(width)}  local folder`),
-    ...helpers.map(({ letter, name, type, free, total }) =>
-      `${letter}  ${name.padEnd(width)}  ${type.padEnd(5)} ${humanSize(free).padStart(5)} free of ${humanSize(total).padStart(4)}, this computer`),
+    ...helpers.map(({ letter, name, type, free, total, path }) =>
+      `${letter}  ${name.padEnd(width)}  ${type.padEnd(5)} ${humanSize(free).padStart(5)} free of ${humanSize(total).padStart(4)}, ${isNetwork(path) ? "phone" : "this computer"}`),
     ...(own ? [] : ["*  This computer..."]),
     "@  Network connections...",
+    "#  Android phone (ADB)...",
     "+  Add local folder...",
     "=  Temporary panel",
   ];
   const adding = list.length - 2;
-  const networkIndex = adding - 1;
-  const thisComputer = own ? -1 : adding - 2;
+  const phoneIndex = adding - 1;
+  const networkIndex = adding - 2;
+  const thisComputer = own ? -1 : adding - 3;
   const helperStart = drives.length + locals.length;
-  const helperIndex = helpers.findLastIndex((drive) => isInside(panel.path, drive.path));
+  const helperIndex = helpers.findLastIndex((drive) => isInside(panel.path, drive.path) || (isNetwork(drive.path) && isNetwork(panel.path) && networkName(drive.path) === networkName(panel.path)));
   const localIndex = locals.findIndex((drive) => panel.path.startsWith(`${drive.letter}:`));
   // A legmélyebb csatolási pont az, amin most állunk; a lista útvonal szerint rendezett.
-  const selected = panel.path === TEMP ? adding + 1 : isNetwork(panel.path) ? networkIndex : isHelper(panel.path) ? (helperIndex >= 0 ? helperStart + helperIndex : own ? adding : thisComputer) : localIndex >= 0 ? drives.length + localIndex : Math.max(0, drives.findLastIndex((drive) => isInside(panel.path, drive.path)));
+  const selected = panel.path === TEMP ? adding + 1 : isNetwork(panel.path) && helperIndex < 0 ? (isPhone(panel.path) ? phoneIndex : networkIndex) : isHelper(panel.path) ? (helperIndex >= 0 ? helperStart + helperIndex : own ? adding : thisComputer) : localIndex >= 0 ? drives.length + localIndex : Math.max(0, drives.findLastIndex((drive) => isInside(panel.path, drive.path)));
   const result = await ask({
     title: " Drive letter ",
     text: [`Choose ${name} drive:`],
     bright: name,
     list,
     selected,
-    keys: ["Delete", "Insert", "+", "*", "@", "="],
+    keys: ["Delete", "Insert", "+", "*", "@", "#", "="],
     centerX: Math.floor(screen.cols * (side ? 0.75 : 0.25)),
   });
   if (!result) return;
@@ -98,6 +101,7 @@ export async function chooseDrive(side) {
     return (await connectHelper()) ? chooseDrive(side) : undefined;
   }
   if (result.key === "@" || (!result.key && index === networkIndex)) return chooseSite(side);
+  if (result.key === "#" || (!result.key && index === phoneIndex)) return choosePhone(side);
   if (result.key === "=" || (!result.key && index === adding + 1)) return goTo(panel, TEMP);
   let path;
   if (result.key === "Insert" || result.key === "+" || index === adding) {
@@ -132,6 +136,63 @@ const siteAddress = (site) => `${site.user}@${site.host}${site.port === PROTOCOL
 async function ensureHelper() {
   if (knowsHelper() && (await probeHelper())?.authorized) return true;
   return connectHelper();
+}
+
+/** @typedef {{ name: string, title: string, state: string, problem: string, path: string, total: number, free: number }} Phone */
+
+/**
+ * Android-telefon az adb-n át. Itt a segédprogram el is indítja az adb-t; ha a telefon nem érhető el, megmondja, mi hiányzik.
+ * @param {0 | 1} side @returns {Promise<unknown>}
+ */
+async function choosePhone(side) {
+  if (!(await ensureHelper())) return;
+  const title = " Android phone ";
+  for (;;) {
+    /** @type {{ adb: boolean, phones: Phone[] } | null} */
+    let answer;
+    try {
+      answer = await withProgress(title, (say, signal) => {
+        say("Looking for the phone...");
+        return Promise.race([networkCall({ action: "phones", start: 1 }), new Promise((_, stop) => signal.addEventListener("abort", stop))]);
+      });
+    } catch (error) {
+      if (error instanceof HelperTooOld) return offerNewHelper(title);
+      return showError("Can't reach the phone", messageOf(error));
+    }
+    if (!answer) return; // Esc
+    const { adb, phones } = answer;
+    if (!adb) {
+      const chosen = await ask({
+        title, buttons: ["Try again", "Download", "Cancel"],
+        text: ["The phone is reached through adb, a program of Google,", "and it isn't on this computer. Download the SDK Platform-Tools,", "and unpack it next to the helper program (or install the", "android-tools package on Linux)."],
+      });
+      if (chosen?.button === 1) window.open(PLATFORM_TOOLS, "_blank", "noopener");
+      if (!chosen || chosen.button === 2) return;
+      continue;
+    }
+    if (!phones.length) {
+      const chosen = await ask({
+        title, buttons: ["Try again", "Cancel"],
+        text: ["No phone is connected.", "", "Connect it with a USB cable, and turn on USB debugging in its", "Settings, Developer options. These appear when you tap the", "build number seven times in About phone."],
+      });
+      if (chosen?.button !== 0) return;
+      continue;
+    }
+    let phone = phones[0];
+    if (phones.length > 1) {
+      const width = Math.max(...phones.map((item) => item.title.length));
+      const chosen = await ask({
+        title, text: ["Choose the phone:"], list: phones.map((item, i) => `${i < 9 ? i + 1 : " "}  ${item.title.padEnd(width)}  ${item.problem ? item.state : item.name}`),
+        selected: Math.max(0, phones.findIndex((item) => !item.problem)),
+      });
+      if (!chosen) return;
+      phone = phones[chosen.button];
+    }
+    if (!phone.problem) return goTo(panels[side], phone.path);
+    const [what, how] = phone.problem.split(": ");
+    const chosen = await ask({ title, buttons: ["Try again", "Cancel"], text: [phone.title, "", what, ...(how ? [how] : [])] });
+    if (chosen?.button !== 0) return;
+  }
 }
 
 /**
@@ -388,11 +449,16 @@ async function downloadHelper(title) {
   return true;
 }
 
-/** A böngésző gépének meghajtói, ha a segédprogram fut, és ez a böngésző párosítva van vele. */
+/** A böngésző gépének meghajtói és a már elérhető telefonok, ha a segédprogram fut, és ez a böngésző párosítva van vele. */
 async function helperDrives() {
   if (!knowsHelper() || !(await probeHelper())?.authorized) return null;
   try {
-    return /** @type {import("./files.js").Drive[]} */ ((await call({ action: "drives", path: "pc:/" })).drives);
+    const [{ drives }, { phones }] = await Promise.all([
+      call({ action: "drives", path: "pc:/" }),
+      networkCall({ action: "phones" }).catch(() => ({ phones: [] })), // egy régebbi segédprogram ezt nem ismeri
+    ]);
+    const ready = /** @type {Phone[]} */ (phones).filter((phone) => !phone.problem);
+    return /** @type {import("./files.js").Drive[]} */ ([...drives, ...ready.map(({ title, path, total, free }) => ({ device: title, path, type: "ADB", total, free }))]);
   } catch {
     return null;
   }
@@ -410,6 +476,7 @@ function withLetters(drives, taken) {
   return drives.map((drive, i) => {
     const letter = own[i] || [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].find((candidate) => !used.has(candidate)) || " ";
     used.add(letter);
+    if (isNetwork(drive.path)) return { ...drive, letter, name: shorten(drive.device, 32) };
     const label = own[i] || /^pc:\/[A-Z]:$/.test(drive.path) ? shorten(drive.device, 32) : ""; // a Windowson a device a kötetcímke
     return { ...drive, letter, name: `${drive.path.replace(/^pc:(\/(?=[A-Z]:))?/, "")}  ${label}`.trimEnd() };
   });

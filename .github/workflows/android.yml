@@ -42,7 +42,8 @@ jobs:
           ANDROID_TEST_APK="$PWD/../android/dist/web-commander.apk" ANDROID_TEST_SHOTS="$PWD/../shots" go test -count=1 -timeout 15m -v -run 'TestAndroid|TestPhone' . | tee test.log || true
           adb logcat -d > ../shots/logcat.txt
           adb logcat -d -b events | grep am_anr > ../shots/anr.txt || true
-          grep -q -- '--- PASS: TestAndroid' test.log
+          grep -q -- '--- PASS: TestAndroid ' test.log
+          grep -q -- '--- PASS: TestAndroidFiles ' test.log
       - if: always()
         uses: actions/upload-artifact@v4
         with:

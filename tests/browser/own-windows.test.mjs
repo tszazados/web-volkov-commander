@@ -33,6 +33,10 @@ async function openWindows({ old = false, left = "pc:/C:" } = {}) {
         return Response.json({ ...answer, label: labels[drive] = q.label });
       }
       if (q.action === "memory" && !${old}) return Response.json({ memory: { MemTotal: 17e9, MemAvailable: 9e9, Cached: 4e9, SwapTotal: 2e9, SwapFree: 1e9 }, busy: 7, uptime: 90061, processes: 210, cpus: 12, host: "OTTHON", user: "tib" });
+      if (q.action === "phones" && !${old}) {
+        asked.push(q);
+        return Response.json(globalThis.phones ?? { adb: false, phones: [] });
+      }
       if (q.action === "drives") return Response.json({ drives: Object.entries(labels).map(([name, device]) => ({ device, path: "pc:/" + name, type: "NTFS", total: 2e9, free: 1e9 })) });
       if (q.action === "info") return Response.json({ device: labels[drive], mount: drive + "\\\\", total: 2e9, free: 1e9, memory: 1, memoryFree: 1, dirinfo: null, helper: "PC" });
       if (q.action === "list") return Response.json({ items: [{ name: "Windows", dir: true, size: 0, time: 0, mode: 493 }] });
@@ -133,5 +137,57 @@ test("the Info panel of a local folder tells the memory of this computer", { ski
   await t.press("Alt+F5");
   await t.see("The server: ");
   await t.press("Enter");
+  assert.deepEqual(t.errors, []);
+});
+
+const pixel = { name: "adb-Pixel_6", title: "Pixel 6", state: "device", problem: "", path: "net:adb-Pixel_6/sdcard", total: 12e10, free: 5e10 };
+const setPhones = (/** @type {object[]} */ ...phones) => t.run(`globalThis.phones = args[0]`, { adb: true, phones });
+
+test("a connected phone is in the drive list", { skip }, async () => {
+  await openWindows();
+  await setPhones(pixel, { ...pixel, name: "adb-FA79", title: "FA79", state: "unauthorized", problem: "Allow USB debugging on the phone: the question is on its screen" });
+  await t.press("Alt+F1");
+  const list = await t.see("Pixel 6");
+  assert.match(list, /A  Pixel 6 +ADB +47G free of 112G, phone/);
+  assert.doesNotMatch(list, /FA79/);
+  await t.press("a");
+  await t.see(/ net:adb-Pixel_6\/sdcard /);
+  await t.press("Alt+F1"); // azon áll, ahol a panel
+  await t.see("Drive letter");
+  await t.press("Enter");
+  await t.see("Drive letter", false);
+  await t.see(/ net:adb-Pixel_6\/sdcard /);
+  assert.deepEqual(await t.run(`return asked.filter(({ start }) => start).length`), 0); // a lista nem indította el az adb-t
+  assert.deepEqual(t.errors, []);
+});
+
+test("Android phone: adb is started, and what is missing is told", { skip }, async () => {
+  await openWindows();
+  await t.press("Alt+F1");
+  await t.see("#  Android phone (ADB)...");
+  await t.press("#");
+  await t.see("Download the SDK Platform-Tools");
+  await setPhones();
+  await t.press("Enter");
+  await t.see("No phone is connected.");
+  await setPhones({ ...pixel, state: "unauthorized", problem: "Allow USB debugging on the phone: the question is on its screen" });
+  await t.press("Enter");
+  await t.see("the question is on its screen");
+  await setPhones(pixel, { ...pixel, name: "adb-Galaxy", title: "Galaxy", path: "net:adb-Galaxy/sdcard" });
+  await t.press("Enter");
+  await t.see("Choose the phone:");
+  await t.press("ArrowDown", "Enter");
+  await t.see(/ net:adb-Galaxy\/sdcard /);
+  assert.equal(await t.run(`return asked.filter(({ start }) => start).length`), 4);
+  assert.deepEqual(t.errors, []);
+});
+
+test("Android phone with an older helper", { skip }, async () => {
+  await openWindows({ old: true });
+  await t.press("Alt+F1");
+  await t.see("Android phone (ADB)");
+  await t.press("#");
+  await t.see("is too old");
+  await t.press("Escape");
   assert.deepEqual(t.errors, []);
 });

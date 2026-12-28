@@ -14,6 +14,7 @@ import { clamp, printCentered, shorten } from "./text.js";
  * @property {number} [minWidth]
  * @property {string[]} [buttons]
  * @property {string[]} [list] gombok helyett függőleges lista; a tételek első betűje a gyorsbillentyű
+ * @property {boolean} [hotkeys] false: a lista tételeinek nincs gyorsbillentyűje
  * @property {number} [selected] a lista kiinduló tétele
  * @property {string[]} [keys] ezekre a billentyűkre is bezárul, a kijelölt tétellel és a billentyűvel
  * @property {number} [centerX] erre az oszlopra igazítva, különben középen
@@ -81,7 +82,7 @@ export class Dialog {
       else if (key === "End" || key === "PageDown") this.#button = buttons.length - 1;
       else if (key === "ArrowLeft") this.#button = (this.#button + buttons.length - 1) % buttons.length;
       else if (key === "ArrowRight" || key === "Tab") this.#button = (this.#button + 1) % buttons.length;
-      else if (key.length === 1) {
+      else if (key.length === 1 && this.#options.hotkeys !== false) {
         // A listában a számjegy is gyorsbillentyű (a szerver meghajtói 0-tól számozva).
         const hotkey = list ? /[A-Z0-9]/ : /[A-Z]/;
         const hit = buttons.findIndex((label) => label.match(hotkey)?.[0] === key.toUpperCase());

@@ -4,6 +4,7 @@ import { SCHEMES } from "./colors.js";
 import { CommandLine } from "./commandline.js";
 import { Dialog } from "./dialog.js";
 import { Form } from "./form.js";
+import { highlight } from "./highlight.js";
 import { KeyMap, keyText } from "./keys.js";
 import { Panel } from "./panel.js";
 import { Saver } from "./saver.js";
@@ -20,7 +21,7 @@ import { shorten } from "./text.js";
 
 /** @typedef {import("./files.js").Sort} Sort */
 /** @typedef {import("./files.js").Item} Item */
-/** @typedef {{ pid: number, stops: number, visible: boolean, path: string }} Job */
+/** @typedef {{ pid: number, stops: number, halted?: boolean, visible: boolean, path: string }} Job halted: kérték, hogy a többi már ne induljon el */
 /** @typedef {{ key: (key: string) => void | Promise<void>, draw: (screen: Screen) => void, hasCursor: boolean, stays?: boolean, paste?: (text: string) => void }} Overlay */
 
 const FONT = '"Victor Mono"';
@@ -52,6 +53,7 @@ export const commandLine = new CommandLine();
 export const saver = new Saver(() => screen.invalidate());
 saver.minutes = state.blank;
 syntax.on = state.syntax;
+highlight.on = state.highlight;
 saver.activity(); // a konstruktor még az alapértelmezett idővel indította
 
 /** Ami épp a képernyőn van, és amit több modul is változtat. */
@@ -222,6 +224,7 @@ function loadState() {
     autoSizes: saved.autoSizes === true,
     viewImages: saved.viewImages !== false,
     syntax: saved.syntax !== false,
+    highlight: saved.highlight !== false,
     autoMenus: saved.autoMenus === true,
     showHidden: saved.showHidden !== false,
     insertDown: saved.insertDown !== false,

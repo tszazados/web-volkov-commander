@@ -10,6 +10,7 @@ import { foundItems } from "./searching.js";
 import { toggleSetting } from "./settings.js";
 import { groupDigits, shorten } from "./text.js";
 import { DirTree, TreeDialog } from "./tree.js";
+import { remember } from "./visited.js";
 import { measureDirectories } from "./working.js";
 /*
  * A panelek tartalma: mappák, találatok, az átmeneti panel; belépés, rendezés, kijelölés, szűrés, újraolvasás.
@@ -27,13 +28,14 @@ export const sizeRequests = new WeakMap();
 
 // ------------------------------------------------------------------ Panelek
 
-/** @param {Panel} panel @param {string} path @param {string} [select] @returns {Promise<boolean>} */
-export async function open(panel, path, select) {
+/** @param {Panel} panel @param {string} path @param {string} [select] @param {boolean} [passing] csak átmegyünk rajta: az előzményekbe nem kerül be @returns {Promise<boolean>} */
+export async function open(panel, path, select, passing = false) {
   if (path === TEMP) return showTemporary(panel, select);
   const request = ++panel.request;
   try {
     const items = await listDirectory(path);
     if (request !== panel.request) return true; // közben már máshová léptünk
+    if (!passing && (path !== panel.path || !panel.allItems.length)) remember(path); // az újraolvasás nem számít
     panel.show(path, items, select);
     saveState();
     refreshInfo();
@@ -366,13 +368,13 @@ export async function chooseFilter(panel) {
   saveState();
 }
 
-/** A meghajtóválasztóból: a panel a választott helyre, fájllistaként. @param {Panel} panel @param {string} path */
+/** A meghajtóválasztóból: a panel a választott helyre, fájllistaként. @param {Panel} panel @param {string} path @returns {Promise<boolean>} sikerült-e */
 export async function goTo(panel, path) {
-  if (await open(panel, path)) {
-    panel.kind = "files";
-    showPanel(panel);
-    saveState();
-  }
+  if (!(await open(panel, path))) return false;
+  panel.kind = "files";
+  showPanel(panel);
+  saveState();
+  return true;
 }
 
 /** Alt+F10: mappaválasztó fa; a választott mappa az aktív panelbe kerül. */
@@ -406,7 +408,7 @@ export function followTree(panel) {
     const other = otherPanel(panel);
     if (other.path !== path) {
       other.kind = other.kind === "tree" ? "files" : other.kind;
-      open(other, path);
+      open(other, path, undefined, true);
     }
   }, TREE_FOLLOW_MS);
 }

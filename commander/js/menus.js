@@ -3,7 +3,7 @@ import { fileURL, isSingle } from "./address.js";
 import { server } from "./api.js";
 import { activePanel, keys, panels, state, tabs, tasks } from "./app.js";
 import { branchView, chooseDirectory, chooseFilter, collect, goTo, rereadNow, selectGroup, setInfo, setSort, setTree, setView, swapPanels, toggleBoth, togglePanel } from "./browsing.js";
-import { editConfigFile, EXTENSION_TEMPLATE, history, memoryInfo, MENU_TEMPLATE, userMenu, volumeLabel, windowsDrive } from "./commanding.js";
+import { editConfigFile, EXTENSION_TEMPLATE, history, memoryInfo, MENU_TEMPLATE, runOnEach, userMenu, volumeLabel, windowsDrive } from "./commanding.js";
 import { compareTwo } from "./comparing.js";
 import { chooseDrive } from "./drives.js";
 import { edit } from "./editing.js";
@@ -13,7 +13,7 @@ import { keyText } from "./keys.js";
 import { shareLink } from "./linking.js";
 import { Menu } from "./menu.js";
 import { copyForExplorer, copyNames, phoneClipboard } from "./pasting.js";
-import { closeTab, favorites, newTab } from "./places.js";
+import { closeTab, favorites, newTab, recentDirectories } from "./places.js";
 import { multiRename } from "./renaming.js";
 import { findDuplicates, findFile, markCopies } from "./searching.js";
 import { chooseColors, configuration, keyboard, nextDensity, nextMode, quit, saveSetup, showHelp, toggleReadOnly, toggleSetting } from "./settings.js";
@@ -91,6 +91,7 @@ function buildMenu() {
         { text: text("file Attributes", 18, "Ctrl+a"), action: onFiles(() => void attributes()) },
         { text: text(activePanel().currentItem?.dir && activePanel().currentItem?.fullName !== ".." ? "linK for others..." : "download linK...", 18, "#share"), action: onFiles(() => void shareLink()) },
         { text: text("shoW checksums...", 18, "#checksums"), action: onFiles(() => void checksums()) },
+        { text: text("eXecute on each", 18, "Ctrl+g"), action: onFiles(() => void runOnEach()) },
         null,
         { text: text("select Group", 18, "NumpadAdd"), action: onFiles(() => selectGroup("select")) },
         { text: text("uNselect group", 18, "NumpadSubtract"), action: onFiles(() => selectGroup("unselect")) },
@@ -112,6 +113,7 @@ function buildMenu() {
         { text: text("find dUplicates...", 22, "#duplicates"), action: onFiles(() => void findDuplicates()) },
         { text: text("all files Below", 22, "Ctrl+b"), checked: Boolean(activePanel().results?.reload), action: onFiles(() => void branchView(activePanel())) },
         { text: text("favoRites...", 22, "Ctrl+d"), action: () => void favorites() },
+        { text: text("receNt directories...", 22, "Alt+F12"), action: () => void recentDirectories() },
         { text: text("History", 22, "Alt+F8"), action: () => void history() },
         { text: text("EGA lines", 22, "Alt+F9"), action: nextMode },
         null,
@@ -144,6 +146,7 @@ function buildMenu() {
         { text: text(` more characTers${state.dense ? ` ${DENSITIES[state.dense]}x` : ""}`, 20, "#dense"), checked: state.dense > 0, action: nextDensity },
         { text: " auto Directory sizes", checked: state.autoSizes, action: toggleSetting("autoSizes") },
         { text: " View images, videos...", checked: state.viewImages, action: toggleSetting("viewImages") },
+        { text: text(" Highlight files", 20, "#highlight"), checked: state.highlight, action: toggleSetting("highlight") },
         { text: " miNi status", checked: state.miniStatus, action: toggleSetting("miniStatus") },
         { text: " cLock", checked: state.clock, action: toggleSetting("clock") },
         { text: text(" directorY tabs", 20, "#tabs"), checked: state.tabs, action: toggleSetting("tabs") },

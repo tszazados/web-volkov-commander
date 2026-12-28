@@ -1,5 +1,6 @@
 // @ts-check
 import { isClick } from "./screen.js";
+import { clamp } from "./text.js";
 /**
  * Az F9 legördülő menüje, a Volkov Commander kiosztásával (VCMENU.INC).
  * @typedef {import("./screen.js").Screen} Screen
@@ -22,8 +23,8 @@ export class Menu {
   /** A kiválasztott tétel, vagy -1, ha csak a felső sor aktív. */
   #item = -1;
   #build;
-  /** Az utoljára rajzolt lista helye. */
-  #box = { x: 0, width: 0 };
+  /** Az utoljára rajzolt lista helye; ha nem fér ki, a top az első látható tétele. */
+  #box = { x: 0, width: 0, top: 0, rows: 0 };
 
   /** @param {() => MenuColumn[]} build az aktuális állapotnak megfelelő menü */
   constructor(build) {
@@ -65,10 +66,11 @@ export class Menu {
     if (kind === "down" && mouse.button !== 0) return "Escape";
     if (y === 0) return this.#titleAt(x) || !isClick(mouse) ? "" : "Escape";
     const items = this.#build()[this.#column].items;
-    const inside = this.#item >= 0 && x >= this.#box.x && x < this.#box.x + this.#box.width && y >= 1 && y <= items.length + 2;
+    const inside = this.#item >= 0 && x >= this.#box.x && x < this.#box.x + this.#box.width && y >= 1 && y <= this.#box.rows + 2;
     if (!inside) return isClick(mouse) ? "Escape" : "";
-    if (!items[y - 2]?.action) return "";
-    this.#item = y - 2;
+    const index = y >= 2 && y < this.#box.rows + 2 ? this.#box.top + y - 2 : -1;
+    if (!items[index]?.action) return "";
+    this.#item = index;
     return kind === "up" ? "Enter" : ""; // felengedésre indul, addig odébb lehet húzni
   }
 
@@ -151,11 +153,15 @@ export class Menu {
   #drawBox(screen, x, items) {
     const inner = Math.max(...items.map((item) => item?.text.length ?? 0));
     const width = inner + 4;
-    this.#box = { x, width };
+    const rows = Math.min(items.length, screen.rows - 3);
+    const top = clamp(x === this.#box.x ? this.#box.top : 0, this.#item - rows + 1, Math.min(this.#item, items.length - rows));
+    this.#box = { x, width, top, rows };
     screen.attr(BORDER);
     screen.printAt(x, 1, `┌${"─".repeat(width - 2)}┐`);
-    items.forEach((item, i) => {
-      const y = i + 2;
+    if (top) screen.printAt(x + width - 3, 1, "↑");
+    items.slice(top, top + rows).forEach((item, at) => {
+      const i = top + at;
+      const y = at + 2;
       screen.attr(BORDER);
       screen.printAt(x, y, `│ ${(item ? "" : "─".repeat(inner)).padEnd(inner)} │`);
       screen.shadow(x + width, y, 2);
@@ -168,9 +174,10 @@ export class Menu {
       const hot = item.text.search(/[A-Z]/);
       screen.printAt(x + 2 + hot, y, item.text[hot]);
     });
-    const bottom = items.length + 2;
+    const bottom = rows + 2;
     screen.attr(BORDER);
     screen.printAt(x, bottom, `└${"─".repeat(width - 2)}┘`);
+    if (top + rows < items.length) screen.printAt(x + width - 3, bottom, "↓");
     screen.shadow(x + width, bottom, 2);
     screen.shadow(x + 2, bottom + 1, width);
   }

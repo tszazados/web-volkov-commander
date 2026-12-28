@@ -38,7 +38,7 @@ test("the windows of the commands", { skip }, async () => {
     ["F1", "Help: tszazados' web commander"], ["F2", "Could not find the menu file"], ["F3", "View: "], ["F4", "UTF-8 CRLF"], ["Shift+F4", "Edit"],
     ["F5", "in Background"], ["Shift+F5", "Pack"], ["F6", "Rename or move"], ["Ctrl+m", "Multi-rename"], ["F7", "Create the directory"], ["F8", "Do you wish to delete"],
     ["Ctrl+a", "attributes"], ["#share", "Download link"], ["#checksums", "SHA-256 checksums"], ["F9", "Commands"], ["Ctrl+f", "Filter"],
-    ["Alt+F1", "Choose left drive"], ["Alt+F2", "Choose right drive"], ["Alt+F5", "Memory Info"], ["Alt+F7", "Containing:"], ["Alt+F8", "history"], ["Alt+F10", "Choose Directory"],
+    ["Alt+F1", "Choose left drive"], ["Alt+F2", "Choose right drive"], ["Alt+F5", "Memory Info"], ["Alt+F7", "Containing:"], ["Alt+F8", "history"], ["Alt+F10", "Choose Directory"], ["Alt+F12", "Recent directories"], ["Ctrl+g", "Execute on each file"],
     ["Ctrl+d", "Favorite directories"], ["#sync", "Synchronize"], ["#trash", "Trash"], ["#jobs", "Nothing is running in the background"], ["#duplicates", "Files are the same if all of their content is."],
     ["#colors", "Colors"], ["#configuration", "Configuration"], ["#keys", "Panels and command line"],
   ];

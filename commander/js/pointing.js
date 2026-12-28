@@ -42,7 +42,7 @@ function useMouse(kind, event, wheel = 0) {
   const double = kind === "down" && event.detail > 0 && event.detail % 2 === 0 && x === lastDown.x && y === lastDown.y;
   if (kind === "down") lastDown = { x, y };
   /** @type {import("./screen.js").Mouse} */
-  const mouse = { kind, x, y, double, wheel, shift: event.shiftKey, button: kind === "drag" ? (event.buttons & 2 ? 2 : 0) : event.button };
+  const mouse = { kind, x, y, double, wheel, shift: event.shiftKey, alt: event.altKey, button: kind === "drag" ? (event.buttons & 2 ? 2 : 0) : event.button };
   let key = /** @type {string | void} */ (undefined);
   if (kind === "drag" || kind === "up") key = grabbed?.(mouse);
   else {

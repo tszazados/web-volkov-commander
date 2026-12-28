@@ -6,6 +6,7 @@ import { SCHEMES } from "./colors.js";
 import { diffOverlay } from "./comparing.js";
 import { DENSITIES } from "./grid.js";
 import { Help } from "./help.js";
+import { highlight } from "./highlight.js";
 import { KeyboardWindow } from "./keyboard.js";
 import { keyText } from "./keys.js";
 import { pdfOverlay } from "./paging.js";
@@ -67,6 +68,7 @@ export async function configuration() {
         { type: "check", name: "autoSizes", text: "auto Directory sizes", value: state.autoSizes }],
       [{ type: "check", name: "searchAnywhere", text: "seaRch in whole name", value: state.searchAnywhere },
         { type: "check", name: "searchFilters", text: "search filTers panel", value: state.searchFilters }],
+      [{ type: "check", name: "highlight", text: "cOlor files by their type", value: state.highlight }],
       [{ type: "label", text: "─" }],
       [{ type: "label", text: "Screen options", bright: true }],
       [{ type: "check", name: "keyBar", text: "Key bar", value: state.keyBar },
@@ -86,14 +88,14 @@ export async function configuration() {
   });
   if (!result || result.id === "cancel") return;
   const { values } = result;
-  for (const key of ["showHidden", "insertDown", "autoTree", "autoSizes", "keyBar", "miniStatus", "clock", "pathPrompt", "fullScreen", "autoMenus", "autoSave", "viewImages", "searchAnywhere", "searchFilters", "tabs", "trash", "syntax"]) {
+  for (const key of ["showHidden", "insertDown", "autoTree", "autoSizes", "keyBar", "miniStatus", "clock", "pathPrompt", "fullScreen", "autoMenus", "autoSave", "viewImages", "searchAnywhere", "searchFilters", "tabs", "trash", "syntax", "highlight"]) {
     /** @type {Record<string, unknown>} */ (state)[key] = values[key] === true;
   }
   state.blank = Number(values.blank ?? state.blank);
   applySettings();
 }
 
-/** @param {"autoMenus" | "pathPrompt" | "keyBar" | "fullScreen" | "autoSizes" | "viewImages" | "miniStatus" | "autoSave" | "clock" | "showHidden" | "searchAnywhere" | "searchFilters" | "tabs"} key */
+/** @param {"autoMenus" | "pathPrompt" | "keyBar" | "fullScreen" | "autoSizes" | "viewImages" | "miniStatus" | "autoSave" | "clock" | "showHidden" | "searchAnywhere" | "searchFilters" | "tabs" | "highlight"} key */
 export function toggleSetting(key) {
   return () => {
     state[key] = !state[key];
@@ -138,6 +140,7 @@ export async function keyboard() {
 function applySettings() {
   saver.minutes = state.blank;
   syntax.on = state.syntax;
+  highlight.on = state.highlight;
   saver.activity();
   for (const panel of tabs.flat()) {
     if (panel.showHidden !== state.showHidden) {

@@ -8,8 +8,9 @@ import { quick } from "./quickview.js";
 import { CLOCK_WIDTH } from "./saver.js";
 import { MAX_TABS, tabName, tabStrip } from "./tabs.js";
 import { shorten } from "./text.js";
+import { forget, visited } from "./visited.js";
 /*
- * A panelek fülei és a kedvenc mappák.
+ * A panelek fülei, a kedvenc és a legutóbbi mappák.
  */
 
 /** A kedvenc mappák gyorsbillentyűi a listában. */
@@ -153,3 +154,23 @@ export async function favorites() {
 
 /** @param {string} value */
 const favoriteName = async (value) => (await ask({ title: " Favorite directories ", text: ["Its name in the list".padEnd(40)], input: { value, width: 40 } }))?.value.trim() ?? "";
+
+// ------------------------------------------------------------------ Legutóbbi mappák
+
+/** Alt+F12: a legutóbb megnyitott mappák, a legújabb alul. A kurzor az előzőn áll, így az Alt+F12, Enter visszavisz oda. */
+export async function recentDirectories() {
+  const title = " Recent directories ";
+  let at = visited().findLastIndex((path) => path !== activePanel().path);
+  for (;;) {
+    const list = visited();
+    if (!list.length) return void (await ask({ title, text: ["The list is empty"], buttons: [" Ok "] }));
+    const result = await ask({
+      title, text: ["Enter Go   Del Remove from the list"], list: list.map((path) => shorten(shownPath(path), Math.min(100, screen.cols - 20))),
+      selected: Math.max(0, Math.min(at, list.length - 1)), keys: ["Delete"], hotkeys: false, minWidth: 40,
+    });
+    if (!result) return;
+    at = result.button;
+    if (result.key === "Delete") forget(list[at]);
+    else if (await goTo(activePanel(), list[at])) return; // ha már nincs meg, a listából ki lehet venni
+  }
+}

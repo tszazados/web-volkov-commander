@@ -1,7 +1,7 @@
 // @ts-check
 import { call, loadFile, server, stream } from "./api.js";
 import { activePanel, app, ask, commandLine, keyFor, messageOf, otherPanel, screen, SHOW_OUTPUT_MS, showError, showReadOnly, state, terminal } from "./app.js";
-import { open, refreshInfo, reread, showResultsOnly } from "./browsing.js";
+import { open, operation, refreshInfo, reread, showResultsOnly } from "./browsing.js";
 import { offerNewHelper } from "./drives.js";
 import { openEditor } from "./editing.js";
 import { archiveOf, isHelper, isLocal, isNetwork, isWindows, nativePath, quote, TEMP } from "./files.js";
@@ -35,18 +35,24 @@ py: python3 !.!
 
 // ------------------------------------------------------------------ Parancsok
 
-/** A menü- és kiterjesztésfájl változói (VC: !.! ! !\ !@ !!). @param {string} command @param {Panel} panel */
-export function substitute(command, panel) {
-  const item = panel.currentItem;
+const TOKENS = /!(\.!|\\|@|!|:)?/g;
+
+/**
+ * A menü- és kiterjesztésfájl változói (VC: !.! ! !\ !@ !!).
+ * @param {string} command @param {Panel} panel @param {Item | undefined} [item] erről a fájlról szól @param {Item[]} [items] a kijelöltek
+ */
+export function substitute(command, panel, item = panel.currentItem, items = panel.operands) {
+  // A mínusszal kezdődő név a parancsnak kapcsoló volna.
+  const quoted = (/** @type {string} */ name) => quote(name.startsWith("-") ? `./${name}` : name, panel.path);
   const name = item?.fullName ?? "";
   const plain = item && !item.dir && item.ext ? item.name : name;
-  return command.replace(/!(\.!|\\|@|!|:)?/g, (_, token) => {
-    if (token === ".!") return quote(name, panel.path);
+  return command.replace(TOKENS, (_, token) => {
+    if (token === ".!") return quoted(name);
     if (token === "\\") return quote(nativePath(panel.path), panel.path);
-    if (token === "@") return panel.operands.map((operand) => quote(operand.fullName, panel.path)).join(" ");
+    if (token === "@") return items.map((operand) => quoted(operand.fullName)).join(" ");
     if (token === "!") return "!";
     if (token === ":") return "";
-    return quote(plain, panel.path);
+    return quoted(plain);
   });
 }
 
@@ -56,19 +62,44 @@ export function runCommand(command) {
   void execute();
 }
 
-export async function execute() {
+/** Futhat-e parancs abban a mappában; ha nem, megmondja, miért. @param {string} path */
+function runsIn(path) {
+  if (path === TEMP) void showResultsOnly();
+  else if (isLocal(path) || isNetwork(path)) void showError("Commands can't run here.", `Change to a server drive or to this computer (${keyFor("Alt+F1")}).`);
+  else if (archiveOf(path)) void showError("Commands can't run inside an archive.", `Leave it (${keyFor("Ctrl+PageUp")}) to run them.`);
+  else if (server.readOnly && !isHelper(path)) void showReadOnly();
+  else return true;
+  return false;
+}
+
+/** A parancssor parancsa. */
+export const execute = () => run(() => [commandLine.take()]);
+
+const EACH_KEY = "commander.each";
+
+/** Ctrl+G: egy parancs a kijelölt fájlokra, mindegyikre külön, egymás után. A Ctrl+C a többit is leállítja. */
+export async function runOnEach() {
+  const { panel, items } = operation();
+  if (!items.length || !runsIn(panel.path)) return;
+  const width = 64;
+  const answer = await ask({
+    title: " Execute on each file ", input: { value: localStorage.getItem(EACH_KEY) ?? "", width }, buttons: ["Run", "Cancel"],
+    text: [items.length > 1 ? `The command to run on each of the ${items.length} selected files:` : `The command to run on ${shorten(items[0].fullName, 40)}:`,
+      "!.! is the name of the file, ! the name without extension.", "Without them the name goes to the end."],
+  });
+  const typed = answer?.button === 0 ? answer.value.trim() : "";
+  if (!typed) return;
+  localStorage.setItem(EACH_KEY, typed);
+  const named = [...typed.matchAll(TOKENS)].some(([, token]) => token === undefined || token === ".!" || token === "@");
+  const command = named ? typed : `${typed} !.!`;
+  await run(() => items.map((item) => substitute(command, panel, item, [item])));
+}
+
+/** Parancsok egymás után az aktív panel mappájában. @param {() => string[]} take csak akkor hívja, ha már biztosan futhatnak */
+async function run(take) {
   const panel = activePanel();
   const { path } = panel;
-  if (path === TEMP) return void showResultsOnly();
-  if (isLocal(path) || isNetwork(path)) {
-    showError("Commands can't run here.", `Change to a server drive or to this computer (${keyFor("Alt+F1")}).`);
-    return;
-  }
-  if (archiveOf(path)) {
-    showError("Commands can't run inside an archive.", `Leave it (${keyFor("Ctrl+PageUp")}) to run them.`);
-    return;
-  }
-  if (server.readOnly && !isHelper(path)) return void showReadOnly();
+  if (!runsIn(path)) return;
   /** @type {Job} */
   const job = { pid: 0, stops: 0, visible: false, path };
   app.running = job;
@@ -77,7 +108,7 @@ export async function execute() {
     screen.invalidate();
     return;
   }
-  const command = commandLine.take();
+  const commands = take();
   const timer = setTimeout(() => {
     job.visible = true;
     screen.invalidate();
@@ -85,18 +116,25 @@ export async function execute() {
 
   terminal.cols = screen.cols;
   terminal.rows = screen.rows;
-  terminal.reset();
-  terminal.write(`${shownPath(path)}>${command}\r\n`);
   terminal.running = true;
   let cwd = "";
   try {
-    for await (const message of stream({ action: "run", path, command, cols: screen.cols, rows: screen.rows })) {
-      if (message.pid) job.pid = message.pid;
-      if (message.out) {
-        terminal.writeBytes(Uint8Array.from(atob(message.out), (char) => char.charCodeAt(0)));
-        screen.invalidate();
+    for (const [at, command] of commands.entries()) {
+      terminal.reset();
+      if (job.halted) {
+        terminal.write(`Stopped after ${at} of ${commands.length} files\r\n`);
+        break;
       }
-      cwd = message.cwd || cwd;
+      terminal.write(`${shownPath(path)}>${command}\r\n`);
+      for await (const message of stream({ action: "run", path, command, cols: screen.cols, rows: screen.rows })) {
+        if (message.pid) job.pid = message.pid;
+        if (message.out) {
+          terminal.writeBytes(Uint8Array.from(atob(message.out), (char) => char.charCodeAt(0)));
+          screen.invalidate();
+        }
+        cwd = message.cwd || cwd;
+      }
+      job.pid = 0;
     }
   } catch (error) {
     showError("Can't run the command", messageOf(error));
@@ -107,7 +145,7 @@ export async function execute() {
     screen.invalidate();
   }
   // A parancs bármelyik mappát megváltoztathatta, a cd pedig át is léphetett máshová.
-  if (cwd && cwd !== path) open(panel, cwd);
+  if (cwd && cwd !== path && commands.length === 1) open(panel, cwd);
   else reread(panel);
   reread(otherPanel(panel));
   if (state.autoMenus) void userMenu();
@@ -146,7 +184,9 @@ export async function openWithProgram(path) {
 
 /** Ctrl+C: először szépen, másodszorra erővel. */
 export function stop() {
-  if (!app.running?.pid) return;
+  if (!app.running) return;
+  app.running.halted = true;
+  if (!app.running.pid) return;
   call({ action: "stop", path: app.running.path, pid: app.running.pid, force: app.running.stops++ ? 1 : 0 }).catch((error) =>
     showError("Can't stop the command", error.message));
 }

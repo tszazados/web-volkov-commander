@@ -32,6 +32,7 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Ctrl+D         Favorite directories        Ctrl+Up       New tab (see below)
   Alt+F1, F2     Drive (mounted filesystems) Alt+F9        Screen size
   Alt+F10        Directory tree              Alt+F6        Directory sizes
+  Alt+F12        Recent directories          Ctrl+G        Command on each file
   Shift+F11      More characters on the screen: 1.5 times, twice, and back
   Space          Size of the directory under the cursor, and down (when nothing
                  is typed; otherwise it is a space in the command line)
@@ -49,6 +50,11 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Enter goes to one, or press the number before it. Ins adds the directory of
   the panel, Del removes one, F4 renames it, F6 moves it up. They can be on
   any drive, network connection or in an archive.
+
+**Recent directories** (Alt+F12)
+  The last hundred directories opened, the newest at the bottom. The cursor
+  stands on the previous one, so Alt+F12, Enter goes back there. Del takes one
+  off the list. Only this browser remembers them.
 
 **Read-only**
   A red lock before the path: the files of the server can only be read, and it
@@ -216,9 +222,19 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   program, or the android-tools package on Linux. The first time, the phone
   asks whether to trust this computer.
 
+**Execute on each file** (Ctrl+G)
+  Runs a command on every selected file, one after the other: "gzip", or
+  "convert !.! !.png". !.! is the name of the file, ! the name without
+  extension, !\\ the directory, !! a "!". Without a name in the command the name
+  goes to its end. Ctrl+C stops it, the files left over too. Ctrl+O shows what
+  the commands have written.
+
 **Colors** (F9, Options)
   Blue is the original. The list shows each one at once: Enter keeps it, Esc
   goes back to the previous one. The output of the commands stays as it is.
+  The names of the files are colored by their type: directories, programs,
+  archives, pictures with music and videos, and the hidden and leftover files
+  (.bak, .tmp, ~) are faint. Turn it off: F9, Options, Highlight files.
 
 **Other**
   F1 Help   F2 User menu   F9 Menu   F10 Quit   F11 Full screen
@@ -250,6 +266,9 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   F7, Ctrl+F  Search     Shift+F7  Next             Ctrl+H  Replace
   Esc, F10    Quit       Insert  Insert / overwrite mode
   Shift+arrows select; Ctrl+C, Ctrl+X, Ctrl+V clipboard; Ctrl+A select all
+  Alt+Shift+arrows (or Alt and the mouse) select columns, also past the end of
+  the lines. What you type then goes into every line; Del, Backspace and the
+  clipboard work on the columns, and copied columns are pasted as columns.
   Ctrl+Z, Ctrl+U  Undo   Ctrl+Shift+Z  Redo
   Ctrl+Y  Delete line    Ctrl+K  Delete to end of line
   Ctrl+T  Delete word    Ctrl+W, Ctrl+Backspace  Delete word to the left

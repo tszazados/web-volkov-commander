@@ -13,7 +13,7 @@ const MOUSE = "#e07000";
 /**
  * Egy egéresemény, karakterhelyben. up: a gomb felengedése, drag: mozgás lenyomott gombbal; ezek ahhoz a területhez
  * mennek, ahol lenyomták. A wheel a görgetés sorokban, lefelé pozitív.
- * @typedef {{ kind: "down" | "drag" | "up" | "wheel", x: number, y: number, button: number, double: boolean, shift: boolean, wheel: number }} Mouse
+ * @typedef {{ kind: "down" | "drag" | "up" | "wheel", x: number, y: number, button: number, double: boolean, shift: boolean, alt: boolean, wheel: number }} Mouse
  * @typedef {(mouse: Mouse) => string | void} Zone a válasza egy billentyű, amit le kell nyomni, "" ha nincs több
  *   teendő; ha undefined, az alatta lévő terület is megkapja
  */

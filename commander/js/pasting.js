@@ -237,7 +237,7 @@ export async function pasteByKey(id) {
 /** @param {string} raw @param {string} id a Commanderben másolt fájloké @param {FileSystemHandle[]} files @returns {boolean} a miénk volt-e */
 export function pasteText(raw, id, files) {
   if (app.editor && !app.dialog && !app.overlay) {
-    app.editor.insert(raw);
+    app.editor.paste(raw);
     screen.invalidate();
     return true;
   }

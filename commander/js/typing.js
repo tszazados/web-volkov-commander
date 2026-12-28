@@ -2,7 +2,7 @@
 import { activePanel, app, canvas, commandLine, keys, messageOf, otherPanel, panels, saver, saveState, screen, showError, state, statsBox, tabs, tasks, terminal } from "./app.js";
 import { branchView, chooseDirectory, chooseFilter, collect, enter, followTree, goTo, open, openArchive, parent, rereadNow, selectGroup, showPanel, speedSearch, swapPanels, toggleBoth, toggleInfo, toggleKind, togglePanel, toggleSearch } from "./browsing.js";
 import { copiedId, pastedFiles } from "./clipboard.js";
-import { editConfigFile, execute, EXTENSION_TEMPLATE, history, insertFileName, memoryInfo, MENU_TEMPLATE, stop, userMenu, volumeLabel } from "./commanding.js";
+import { editConfigFile, execute, EXTENSION_TEMPLATE, history, insertFileName, memoryInfo, MENU_TEMPLATE, runOnEach, stop, userMenu, volumeLabel } from "./commanding.js";
 import { compareTwo } from "./comparing.js";
 import { promptRow } from "./drawing.js";
 import { chooseDrive } from "./drives.js";
@@ -12,7 +12,7 @@ import { KeyboardWindow } from "./keyboard.js";
 import { shareLink } from "./linking.js";
 import { menu } from "./menus.js";
 import { carriesFiles, copyByKey, copyFiles, copyForExplorer, copyNames, dropFiles, pasteByKey, pasteText, phoneClipboard } from "./pasting.js";
-import { closeTab, favorites, newTab, showTab, stepTab } from "./places.js";
+import { closeTab, favorites, newTab, recentDirectories, showTab, stepTab } from "./places.js";
 import { quick } from "./quickview.js";
 import { multiRename } from "./renaming.js";
 import { findDuplicates, findFile, markCopies } from "./searching.js";
@@ -93,6 +93,7 @@ export const actions = {
   "NumpadDivide": () => onPanel((panel) => panel.restoreSelection())(),
   "Ctrl+m": onPanel(() => void multiRename()),
   "Ctrl+a": () => void attributes(),
+  "Ctrl+g": onPanel(() => void runOnEach()),
   "Ctrl+f": () => { if (activePanel().visible) void chooseFilter(activePanel()); },
   "F1": () => void showHelp(),
   "F2": () => void userMenu(),
@@ -126,6 +127,7 @@ export const actions = {
   "Alt+F8": () => void history(),
   "Alt+F9": nextMode,
   "Alt+F10": () => void chooseDirectory(),
+  "Alt+F12": () => void recentDirectories(),
   "Shift+F1": () => { statsBox.hidden = !statsBox.hidden; },
   // Aminek alapból nincs billentyűje.
   "#compare": () => void compareDirectories(),
@@ -152,6 +154,7 @@ export const actions = {
   "#keyBar": toggleSetting("keyBar"),
   "#fullScreen": toggleSetting("fullScreen"),
   "#hidden": toggleSetting("showHidden"),
+  "#highlight": toggleSetting("highlight"),
   "#tabs": toggleSetting("tabs"),
 };
 
@@ -241,7 +244,7 @@ addEventListener("keydown", (event) => {
       return;
     }
     const action = editorActions[name];
-    const used = action ? (action(), true) : !name || (custom || typed || event.ctrlKey ? app.editor.key(name) : false);
+    const used = action ? (action(), true) : !name || (custom || typed || event.ctrlKey || name.startsWith("Alt+Shift+") ? app.editor.key(name) : false);
     if (used || functionKey) event.preventDefault();
     screen.invalidate();
     return;
@@ -367,7 +370,7 @@ for (const type of /** @type {const} */ (["copy", "cut"])) {
     const cut = type === "cut" || ["Ctrl+x", "Shift+Delete"].includes(app.clipboardKey);
     if (!app.editor && !busy() && !app.speed) return copyFiles(event, cut);
     if (!app.editor || app.dialog || app.overlay) return;
-    const text = cut ? app.editor.cut() : app.editor.selectedText;
+    const text = cut ? app.editor.cut() : app.editor.copy();
     if (!text) return;
     event.preventDefault();
     event.clipboardData?.setData("text/plain", text);

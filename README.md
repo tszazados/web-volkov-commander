@@ -18,7 +18,10 @@ behind it) · **[Download](https://github.com/tszazados/web-volkov-commander/rel
 - **Colored source code** in the viewer and the editor: PHP, JavaScript, TypeScript, JSON, HTML, XML, CSS, SQL, shell, Python, ini, YAML.
 - **Find**: by name, content (in documents and archives too), size, date; the results are a panel to work with. Duplicates. Several searches can go on in the background, each opens a tab when it is ready.
 - **Favorite directories** (Ctrl+D, then a digit) and **tabs** (Ctrl+Up, Ctrl+Left, Right), drawn into the top line of the panel;
-  the tabs can be turned off.
+  the tabs can be turned off. Alt+F12 lists the recent directories.
+- **File names colored by type**: directories, programs, archives, pictures and music, hidden files. It can be turned off.
+- **A command on every selected file** (Ctrl+G), like `convert !.! !.png`.
+- **Column selection** in the editor (Alt+Shift+arrows, or Alt and the mouse): type into many lines at once, cut and paste columns.
 - **Trash**: what F8 deletes can be restored (Shift+F8), on the server and on your own computer, where it is the Recycle Bin.
 - **Links for others** (Ctrl+K): to download a file or a whole directory from the server, or to upload into one of its directories. Whoever has the link needs no login, until it expires or you end it.
 - **Background jobs**: copying, moving, packing and deleting can go on in the background, one after the other in a queue, while you work (Shift+F2 shows them).
@@ -174,7 +177,7 @@ installing or operating it. There is no telemetry, no advertisement and no regis
 - **The page** talks only to the server you put it on, and to the helper on your own computer (127.0.0.1). New versions of the helper come
   from your server too.
 - **What it keeps**: the settings, with the open and the favorite directories, in your browser, and a copy on your server; the command
-  history, the last multi-rename, the temporary panel and the interrupted uploads only in the browser. The helper keeps the paired
+  history, the recent directories, the last multi-rename, the temporary panel and the interrupted uploads only in the browser. The helper keeps the paired
   browsers, the list of servers, the phone's connection, and the passwords you asked it to save, on your computer.
 - **The helper** connects only to the SFTP, FTPS and FTP servers you open, to adb on your own computer for the files of a phone, and, if you
   have set up the phone clipboard, to your own server: from then on the texts and pictures you copy on the computer (on Windows) go there,

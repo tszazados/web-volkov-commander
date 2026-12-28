@@ -18,7 +18,7 @@ export const COMMANDS = {
   panel: list([
     ["F1", "Help", "Help"], ["F2", "User menu", "Menu"], ["F3", "View", "View"], ["F4", "Edit", "Edit"], ["Shift+F4", "Edit a new file", "Edit"],
     ["F5", "Copy", "Copy"], ["Shift+F5", "Pack files", "Pack"], ["F6", "Rename or move", "RenMov"], ["Ctrl+F5", "Copy the file under the cursor", "Copy"], ["Ctrl+F6", "Rename the file under the cursor", "Rename"], ["Ctrl+F8", "Delete the file under the cursor", "Delete"],
-    ["Ctrl+m", "Multi-rename", "MulRen"], ["F7", "Make directory", "Mkdir"], ["F8", "Delete", "Delete"], ["Ctrl+a", "File attributes", "Attrib"], ["#share", "Download or upload link", "Link"], ["#checksums", "Checksums", "ChkSum"],
+    ["Ctrl+m", "Multi-rename", "MulRen"], ["F7", "Make directory", "Mkdir"], ["F8", "Delete", "Delete"], ["Ctrl+a", "File attributes", "Attrib"], ["Ctrl+g", "Execute on each file", "ExEach"], ["#share", "Download or upload link", "Link"], ["#checksums", "Checksums", "ChkSum"],
     ["F9", "Menu", "PullDn"], ["F10", "Quit", "Quit"], ["Tab", "Other panel", "Other"],
     ["Ctrl+ArrowUp", "New tab", "NewTab"], ["Ctrl+ArrowDown", "Close the tab", "ClsTab"], ["Ctrl+ArrowLeft", "Previous tab", "PrvTab"], ["Ctrl+ArrowRight", "Next tab", "NxtTab"],
     ["Ctrl+PageUp", "Parent directory", "Parent"], ["Ctrl+PageDown", "Open the archive or directory", "Open"],
@@ -29,7 +29,7 @@ export const COMMANDS = {
     ["Ctrl+p", "Other panel on/off", "OthPan"], ["Ctrl+F1", "Left panel on/off", "Left"], ["Ctrl+F2", "Right panel on/off", "Right"],
     ["Alt+F1", "Drive of the left panel", "Left"], ["Alt+F2", "Drive of the right panel", "Right"], ["Alt+F5", "Memory info", "Memory"],
     ["#label", "Volume label", "Label"], ["Alt+F6", "Directory sizes", "DirSiz"], ["Alt+F7", "Find file", "Find"], ["Alt+F8", "Command history", "Histry"],
-    ["Alt+F9", "Screen size", "EGA Ln"], ["Alt+F10", "Directory tree", "Tree"], ["Shift+F9", "Save setup", "SavSet"],
+    ["Alt+F9", "Screen size", "EGA Ln"], ["Alt+F10", "Directory tree", "Tree"], ["Alt+F12", "Recent directories", "Recent"], ["Shift+F9", "Save setup", "SavSet"],
     ["Ctrl+c", "Copy the files to the clipboard", "ClCopy"], ["Ctrl+x", "Cut the files; next command", "ClCut"], ["Ctrl+v", "Paste files or text", "Paste"],
     ["Ctrl+Insert", "File names to the clipboard", "Names"], ["Shift+Insert", "Paste text into the command line", "PasTxt"],
     ["Ctrl+Enter", "File name into the command line", "InsNam"], ["Ctrl+e", "Previous command", "PrvCmd"], ["Ctrl+y", "Clear the command line", "Clear"],
@@ -38,7 +38,7 @@ export const COMMANDS = {
     ["#copies", "Select copies", "Copies"], ["#fullNames", "Full paths to the clipboard", "Paths"], ["#explorer", "Copy files for Explorer", "Explor"],
     ["#phone", "Phone clipboard", "Phone"], ["#menuFile", "Menu file edit", "MnuFil"], ["#extensions", "Extension file edit", "ExtFil"],
     ["#configuration", "Configuration", "Config"], ["#keys", "Keyboard", "Keys"], ["#keyBar", "Key bar on/off", "KeyBar"],
-    ["#fullScreen", "Full height panels on/off", "Height"], ["#hidden", "Hidden files on/off", "Hidden"], ["#tabs", "Directory tabs on/off", "Tabs"],
+    ["#fullScreen", "Full height panels on/off", "Height"], ["#hidden", "Hidden files on/off", "Hidden"], ["#highlight", "Colors by file type on/off", "HiLite"], ["#tabs", "Directory tabs on/off", "Tabs"],
   ]),
   viewer: list([
     ["F1", "Help", "Help"], ["F2", "Wrap on/off", "Wrap"], ["F3", "Quit", "Quit"], ["F10", "Quit (second key)", "Quit"], ["F4", "Hex on/off", "Hex"],

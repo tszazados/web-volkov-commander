@@ -1,6 +1,7 @@
 // @ts-check
 import { maskToRegExp, sortItems, isHidden } from "./files.js";
 import { LOCK } from "./glyphs.js";
+import { highlight, toneOf } from "./highlight.js";
 import { baseName, shownPath } from "./paths.js";
 import { NAME, VERSION } from "./version.js";
 import { clamp, groupDigits, humanSize, printCentered, shorten } from "./text.js";
@@ -441,6 +442,10 @@ export class Panel {
       screen.printAt(starts[column], y, nameCell(item, widths[column]));
       if (!this.brief) printDetails(screen, starts, full, y, item);
       screen.colorize(starts[column], y, this.brief ? widths[column] : width - 2);
+      const tone = highlight.on && !cursor && !item.selected && item.group === undefined ? toneOf(item) : 0; // a csoportoknak saját színük van
+      if (!tone) continue;
+      screen.attr(tone);
+      screen.colorize(starts[column], y, widths[column]);
     }
 
     if (miniStatus) this.#drawStatus(screen, x, width, height - 2, full);

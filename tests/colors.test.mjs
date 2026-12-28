@@ -17,8 +17,8 @@ test("minden színösszeállítás olvasható", () => {
     for (const [ink, least] of [[0, 4.5], [15, 2.8], [14, 2.6]]) assert.ok(contrast(bar.paper, bar.inks[ink]) >= least, `${id} bar ${ink}: ${contrast(bar.paper, bar.inks[ink])}`);
     assert.ok(contrast(panel.paper, bar.paper) >= 2, `${id} cursor: ${contrast(panel.paper, bar.paper)}`); // a kurzor sora kitűnik
     assert.ok(apart(panel.inks[11], panel.inks[14]) >= 60, `${id}: a kijelölt fájl nem különbözik`);
-    // A forráskódok színei: olvashatók, és egymástól is különböznek.
-    const code = [11, 7, 10, 13, 15, 14].map((ink) => panel.inks[ink]);
+    // A forráskódok és a fájlnevek színei: olvashatók, és egymástól is különböznek.
+    const code = [11, 7, 10, 13, 15, 14, 6].map((ink) => panel.inks[ink]);
     code.forEach((ink, i) => {
       if (i > 1) assert.ok(contrast(panel.paper, ink) >= 4.5, `${id} code ${ink}: ${contrast(panel.paper, ink)}`);
       for (const other of code.slice(i + 1)) assert.ok(apart(ink, other) >= 40, `${id}: ${ink} és ${other} túl hasonló`);

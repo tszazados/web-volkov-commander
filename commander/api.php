@@ -45,6 +45,7 @@ declare(strict_types=1);
  *   action=unstage staged               az átmeneti mappa törlése
  *   action=clipcreate, clipoffer, clipremove   a telefonos vágólap csatornái (clip.php)
  *   action=share path hours             ideiglenes letöltési link egy fájlhoz (share.php)
+ *   action=sharefolder path hours       ideiglenes letöltési link egy mappához (give.php)
  *   action=shareupload path hours limit   ideiglenes feltöltési link egy mappához, legfeljebb limit bájtnak (receive.php)
  *   action=sharelist, action=shareend id   az érvényes linkek; egy link megszüntetése
  *
@@ -129,6 +130,7 @@ function diskSpace(string $path): array
 require __DIR__ . '/operations.php';
 require __DIR__ . '/trash.php';
 require __DIR__ . '/share.php';
+require __DIR__ . '/give.php';
 require __DIR__ . '/receive.php';
 require __DIR__ . '/tools.php';
 require __DIR__ . '/transfer.php';
@@ -437,6 +439,7 @@ try {
         'clipoffer' => clipOffer(),
         'clipremove' => clipRemove(),
         'share' => shareCreate(param('path'), (int) param('hours')),
+        'sharefolder' => shareFolder(param('path'), (int) param('hours')),
         'shareupload' => shareUpload(param('path'), (int) param('hours'), (int) param('limit')),
         'sharelist' => shareList(),
         'shareend' => shareRemove(param('id')),

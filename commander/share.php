@@ -6,7 +6,7 @@ declare(strict_types=1);
  * Csak az egyfájlos változatban van, mert az maga dönti el, mihez kell bejelentkezni (single-stub.php, sharedFile). A külön
  * fájlok elé a webszerver kér jelszót.
  * Egy link egy fájl a configDir()/links mappában, a neve a link véletlen kulcsa. A jelszó cseréjével mind megszűnik.
- * Ugyanitt vannak a feltöltési linkek is (receive.php).
+ * Ugyanitt vannak a mappák letöltési (give.php) és feltöltési linkjei is (receive.php).
  */
 
 const LINKS_MOST = 200;
@@ -63,7 +63,11 @@ function shareList(): array
 {
     $links = array_filter(array_map(fn(string $file) => sharedLink(basename($file)), glob(linkFolder() . '/*') ?: []));
     usort($links, fn(array $a, array $b) => $a['expires'] <=> $b['expires']);
-    $there = fn(array $link) => $link['kind'] === 'upload' ? is_dir($link['path']) && is_writable($link['path']) : is_file($link['path']) && is_readable($link['path']);
+    $there = fn(array $link) => match ($link['kind']) {
+        'upload' => is_dir($link['path']) && is_writable($link['path']),
+        'folder' => is_dir($link['path']) && is_readable($link['path']),
+        default => is_file($link['path']) && is_readable($link['path']),
+    };
 
     return ['links' => array_map(fn(array $link) => $link + ['missing' => !$there($link)], $links)];
 }
@@ -71,7 +75,11 @@ function shareList(): array
 /** @return array{id: string, kind: string, path: string, expires: int, count: int} */
 function shareCreate(string $path, int $hours): array
 {
+    linkFolder(); // ahol nincsenek linkek, ott ez legyen a hiba
     fclose(openFile($path)); // csak olyan fájl, amit le is lehet majd tölteni
+    if (ownFile((string) realpath($path))) {
+        throw new ApiError("This is the Commander's own file: whoever reads it could log in");
+    }
 
     return createLink('download', $path, $hours);
 }
@@ -138,12 +146,30 @@ function changeLink(string $id, Closure $change): mixed
     }
 }
 
-/** A megosztott fájl letöltése; a megszakadt letöltés folytatható, ha a fájl közben nem változott. @param resource $file */
+/** A megosztott fájl letöltése. @param resource $file */
 function sendShared($file, string $id, string $name): void
 {
     $stat = fstat($file);
-    $size = $stat['size'];
-    $tag = "\"{$stat['mtime']}-$size\"";
+    sendDownload($id, $name, $stat['size'], "{$stat['mtime']}-{$stat['size']}", function (int $from, int $length) use ($file): void {
+        fseek($file, $from);
+        for ($left = $length; $left > 0 && !connection_aborted(); $left -= strlen($data)) {
+            $data = (string) fread($file, min($left, 1 << 18));
+            if ($data === '') {
+                return;
+            }
+            echo $data;
+            flush();
+        }
+    });
+}
+
+/**
+ * Egy letöltés a linkről; ami megszakadt, folytatható, ha a tartalom közben nem változott.
+ * @param string $tag másik tartalomnak más @param Closure(int, int): void $write a tartalom egy része: honnan, mennyi
+ */
+function sendDownload(string $id, string $name, int $size, string $tag, Closure $write): void
+{
+    $tag = "\"$tag\"";
     $from = 0;
     $to = $size - 1;
     header('Content-Type: application/octet-stream'); // sosem jeleníti meg: egy idegen HTML-fájl itt a Commander nevében futna
@@ -173,13 +199,5 @@ function sendShared($file, string $id, string $name): void
         });
     }
     noTimeLimit();
-    fseek($file, $from);
-    for ($left = $to - $from + 1; $left > 0 && !connection_aborted(); $left -= strlen($data)) {
-        $data = (string) fread($file, min($left, 1 << 18));
-        if ($data === '') {
-            return;
-        }
-        echo $data;
-        flush();
-    }
+    $write($from, $to - $from + 1);
 }

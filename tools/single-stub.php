@@ -270,6 +270,10 @@ function simplePage(string $content, int $status, string $program = ''): never
             .error { background: #a80000; color: #fff; padding: .3em .6em; }
             ul { list-style: none; padding: 0; }
             li { margin-bottom: 1em; }
+            a { color: #0000a8; }
+            table { width: 100%; }
+            td { vertical-align: top; padding: .15em 0; }
+            td + td { text-align: right; white-space: nowrap; padding-left: 1.5em; }
             [hidden] { display: none; }
           </style>
           $script</head>
@@ -480,9 +484,12 @@ function sharedFile(string $path): never
 {
     header('X-Robots-Tag: noindex');
     [, $id, $what] = explode('/', $path, 3) + ['', '', ''];
-    $link = $what === '' || $what === 'file' ? sharedLink($id) : null;
+    $link = in_array($what, ['', 'file', 'zip'], true) ? sharedLink($id) : null;
+    if ($link && $link['kind'] === 'folder') {
+        givePage($link, $what);
+    }
     try {
-        $file = $link && $link['kind'] === 'download' ? openFile($link['path']) : null;
+        $file = $link && $link['kind'] === 'download' && $what !== 'zip' ? openFile($link['path']) : null;
     } catch (ApiError) {
         $file = null;
     }
@@ -503,6 +510,59 @@ function readableSize(int $size): string
     $unit = $size > 0 ? min(4, (int) floor(log($size, 1024))) : 0;
 
     return round($size / 1024 ** $unit, $unit ? 1 : 0) . ' ' . ['bytes', 'KB', 'MB', 'GB', 'TB'][$unit];
+}
+
+/**
+ * A directory shared for a while: get/<id> shows what is in it, get/<id>/file is one of its files, get/<id>/zip is all of it; the
+ * path parameter is the place inside. What strangers may see of a directory is decided in give.php.
+ * @param array{id: string, path: string, expires: int} $link
+ */
+function givePage(array $link, string $what): never
+{
+    noTimeLimit();
+    setting('memory_limit', '1G');
+    $id = $link['id'];
+    $items = [];
+    try {
+        $inside = param('path');
+        $folder = givenFolder($link['path']);
+        $place = givenPlace($folder, $inside);
+        if ($place !== null && $what === 'file') {
+            sendShared(openFile($place), $id, basename($place));
+            exit;
+        }
+        $whole = $place !== null && is_dir($place) && givenTree($place, basename($place) . '/', $items);
+        if ($what === 'zip' && $whole) {
+            sendZip($items, $id, basename($place));
+            exit;
+        }
+    } catch (ApiError) {
+        $place = null;
+    }
+    if ($place === null || !is_dir($place) || $what !== '') {
+        simplePage("  <p>This download link has expired, or what you look for is not there any more.</p>\n", 404);
+    }
+    $text = fn(string $name): string => htmlspecialchars($name, ENT_QUOTES | ENT_SUBSTITUTE);
+    $address = fn(string $what, string $path): string => "?f=get/$id$what" . ($path === '' ? '' : '&amp;path=' . rawurlencode($path));
+    $names = [basename($folder), ...($inside === '' ? [] : explode('/', $inside))];
+    $title = $text((string) array_pop($names));
+    foreach (array_reverse($names, true) as $i => $name) {
+        $title = "<a href=\"{$address('', implode('/', array_slice($names, 1, $i)))}\">{$text($name)}</a> / $title";
+    }
+    $rows = '';
+    foreach (givenItems($place) as ['name' => $name, 'dir' => $dir, 'size' => $size]) {
+        $path = ltrim("$inside/$name", '/');
+        $rows .= "    <tr><td><a href=\"{$address($dir ? '' : '/file', $path)}\">" . $text($name) . ($dir ? '/' : '') . '</a></td><td>' . ($dir ? '' : readableSize($size)) . "</td></tr>\n";
+    }
+    $files = count(array_filter($items, fn(array $item) => !$item['dir']));
+    $size = readableSize(array_sum(array_column($items, 'size')));
+    $about = ($whole ? $files . ($files === 1 ? ' file, ' : ' files, ') . "$size, " : '') . 'until ' . gmdate('Y-m-d H:i', $link['expires']) . ' UTC';
+    $all = match (true) {
+        !$whole => '  <p>There are too many files in it for one zip. Open its directories one by one.</p>',
+        $rows === '' => '  <p>There is nothing in it.</p>',
+        default => "  <p><a class=\"button\" href=\"{$address('/zip', $inside)}\">Download all in a zip</a></p>",
+    };
+    simplePage("  <p><b>$title</b></p>\n  <p>$about</p>\n$all\n  <table>\n$rows  </table>\n", 200);
 }
 
 /**

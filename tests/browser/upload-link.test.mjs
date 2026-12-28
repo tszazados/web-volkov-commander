@@ -33,8 +33,8 @@ const rows = () => t.run(`return [...document.querySelectorAll("#files li")].map
 test("Ctrl+K on a directory makes a link", { skip }, async () => {
   await t.open();
   await t.press("End", "Ctrl+k");
-  await t.see("Upload link");
-  await t.press("Enter");
+  await t.see("Link to a directory");
+  await t.press("u", "Enter"); // Upload into it
   await t.see("?f=put/");
   const { links } = await t.run(`const { call } = await import("./api.js"); return call({ action: "sharelist" })`);
   assert.deepEqual(links.map(({ kind, path }) => [kind, path]), [["upload", inbox]]);

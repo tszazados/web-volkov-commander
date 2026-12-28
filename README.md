@@ -20,7 +20,7 @@ behind it) · **[Download](https://github.com/tszazados/web-volkov-commander/rel
 - **Favorite directories** (Ctrl+D, then a digit) and **tabs** (Ctrl+Up, Ctrl+Left, Right), drawn into the top line of the panel;
   the tabs can be turned off.
 - **Trash**: what F8 deletes can be restored (Shift+F8), on the server and on your own computer, where it is the Recycle Bin.
-- **Links for others** (Ctrl+K): to download a file from the server, or to upload into one of its directories. Whoever has the link needs no login, until it expires or you end it.
+- **Links for others** (Ctrl+K): to download a file or a whole directory from the server, or to upload into one of its directories. Whoever has the link needs no login, until it expires or you end it.
 - **Background jobs**: copying, moving, packing and deleting can go on in the background, one after the other in a queue, while you work (Shift+F2 shows them).
 - **A lost connection** doesn't lose the copy: uploads and downloads go on where they stopped, large uploads even after the page was closed.
 - **Compare two files** side by side (Shift+F3), with the differing words marked, and copy the differences from one to the other; from any two places.
@@ -143,10 +143,12 @@ in `helper/update.pub`, then `UPDATE_KEY=key.pem tools/sign-update.sh` after bui
   server's password, answer only to the host names in `config.php`, and are read-only by default. Other web pages can't send requests in
   either case. Read-only mode for `commander.php`: F9, Options; the red lock on the panels shows it.
 - **Links for others** (only in `commander.php`): a link is 128 random bits, and ends in at most 31 days, or when the password
-  changes. The records are in the Commander's own private folder. A download link gives one file, only as a download. An upload link
-  takes files into one directory, up to the limit you choose, and at most 1000. It shows nothing of what is there, and overwrites
-  nothing. The directory can't be inside the website, the files get no right to run, and names that a web server would run (`x.php`,
-  `.htaccess`) are changed. What strangers send you is still theirs: open it with care.
+  changes. The records are in the Commander's own private folder. A download link gives one file, or what is in one directory, only
+  as downloads. Of a directory it leaves out the hidden files, the symbolic links and the Commander's own files; but if there are
+  programs of a website in it, others can read their source, with the passwords in it. An upload link takes files into one directory,
+  up to the limit you choose, and at most 1000. It shows nothing of what is there, and overwrites nothing. The directory can't be
+  inside the website, the files get no right to run, and names that a web server would run (`x.php`, `.htaccess`) are changed. What
+  strangers send you is still theirs: open it with care.
 - **The helper** listens only on 127.0.0.1, and a page gets in only with the code the helper shows. Running commands is off, and can
   be allowed only in the helper's own menu, never by a page. It downloads nothing, and accepts only upgrades signed with the
   release key.

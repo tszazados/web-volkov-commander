@@ -187,10 +187,74 @@ expect "it doesn't work any more" 404 "$(code "$url/?f=get/$link/file")"
 last=$(share "$files/$shared" 1)
 expect "the last one works" 200 "$(code "$url/?f=get/$last")"
 
+# ---------------- Mappák letöltési linkjei
+give="$files/képek & más"; mkdir -p "$give/al mappa/mély" "$give/.git" "$give/üres"
+printf 'one' > "$give/$odd"; head -c 3000000 /dev/urandom > "$give/al mappa/nagy.bin"; : > "$give/al mappa/mély/nulla"
+printf '#!/bin/sh\n' > "$give/run.sh"; chmod 755 "$give/run.sh"; echo '<b>' > "$give/<i>.html"
+echo secret > "$give/.env"; echo secret > "$give/.git/config"; echo secret > "$files/outside"
+ln -s "$files/outside" "$give/link"; ln -s "$files" "$give/linkdir"; mkfifo "$give/pipe"
+folder() { api -d action=sharefolder --data-urlencode "path=$1" -d hours=1; }
+idof() { sed -n 's/.*"id":"\([0-9a-f]*\)".*/\1/p'; }
+at() { printf '%s' "$url/?f=get/$dir$1&path=$(php -r 'echo rawurlencode($argv[1]);' -- "$2")"; } # mi, hol
+expect "logged out nobody can make a link to a directory" 401 "$(code -H 'X-Commander: 1' -d "action=sharefolder&path=/tmp&hours=1" "$url/?f=api.php")"
+contains "a file is not a directory" 'Directory not found' "$(folder "$files/outside")"
+contains "nor the whole server" 'whole server' "$(folder /)"
+own=$(dirname "$(dirname "$(find "$top" -path "*/links/$last")")")
+contains "nor the Commander's own directory" 'own files' "$(folder "$own/links")"
+contains "nor the file with the password" 'own file' "$(api -d action=share --data-urlencode "path=$work/commander.php" -d hours=1)"
+answer=$(folder "$give"); dir=$(echo "$answer" | idof)
+contains "a link to a directory" '"programs":false' "$answer"
+page=$(curl -s "$url/?f=get/$dir")
+contains "its page, without a login" 'képek &amp; más</b>' "$page"
+contains "says how much is in it" '5 files, 2.9 MB' "$page"
+contains "with the names made harmless" '>&lt;i&gt;.html</a>' "$page"
+case "$page" in *"$files"*|*.env*|*.git*|*link*|*pipe*) echo "FAILED: the page shows too much" >&2; exit 1 ;; esac
+sub=$(curl -s "$(at '' 'al mappa')")
+contains "a directory in it" 'nagy.bin</a></td><td>2.9 MB' "$sub"
+contains "and the way back" "<a href=\"?f=get/$dir\">képek &amp; más</a> / al mappa" "$sub"
+curl -s -D "$work/head" "$(at /file 'al mappa/nagy.bin')" | cmp - "$give/al mappa/nagy.bin" && echo "ok a file in it"
+contains "only as a download" 'attachment; filename="nagy.bin"' "$(cat "$work/head")"
+for path in .env .git/config .git link linkdir linkdir/outside pipe .. ../outside "al mappa/../../outside" "al mappa/../run.sh" "$files/outside" "al mappa//nagy.bin" "al mappa/" ./run.sh nothing; do
+  expect "not a file for others: $path" 404 "$(code "$(at /file "$path")")"
+  expect "nor a directory" 404 "$(code "$(at '' "$path")")$(code "$(at /zip "$path")" | sed 's/404//')"
+done
+expect "a zero byte" 404 "$(code "$url/?f=get/$dir/file&path=run.sh%00")"
+expect "it is not an upload link" 404 "$(code "$url/?f=put/$dir")"
+curl -s -D "$work/head" -o "$top/all.zip" "$(at /zip '')"
+contains "all of it in a zip" 'filename="k__pek _ m__s.zip"' "$(cat "$work/head")"
+expect "of the length it said" "$(sed -n 's/^Content-Length: \(.*\)\r$/\1/p' "$work/head")" "$(wc -c < "$top/all.zip")"
+unzip -tq "$top/all.zip" > /dev/null && echo "ok which is not broken"
+mkdir "$top/out"; unzip -q "$top/all.zip" -d "$top/out"
+rm -r "$give/.env" "$give/.git" "$give/link" "$give/linkdir" "$give/pipe"
+diff -r "$give" "$top/out/képek & más" && echo "ok and has everything but the hidden files and the links"
+expect "with the times and the rights" "$(cd "$give" && stat -c '%Y %a %n' run.sh "al mappa/nagy.bin")" "$(cd "$top/out/képek & más" && stat -c '%Y %a %n' run.sh "al mappa/nagy.bin")"
+tag=$(sed -n 's/^ETag: \(.*\)\r$/\1/p' "$work/head")
+for from in 1 40 2000000 $(($(wc -c < "$top/all.zip") - 5)); do
+  curl -s -H "Range: bytes=$from-" -H "If-Range: $tag" "$(at /zip '')" | cmp - "$top/all.zip" -i "0:$from" && echo "ok a broken download goes on from $from"
+done
+expect "a part from the middle" "$(tail -c +1001 "$top/all.zip" | head -c 2000 | sha256sum)" "$(curl -s -H 'Range: bytes=1000-2999' "$(at /zip '')" | sha256sum)"
+touch -d @1600000000 "$give/run.sh"
+expect "but starts again if something changed" 200 "$(code -H 'Range: bytes=40-' -H "If-Range: $tag" "$(at /zip '')")"
+expect "a zip of a directory in it" "al mappa/mély/ al mappa/mély/nulla al mappa/nagy.bin" "$(curl -s "$(at /zip 'al mappa')" > "$top/sub.zip"; unzip -Z1 "$top/sub.zip" | tr '\n' ' ' | sed 's/ $//')"
+contains "the downloads are counted" '"kind":"folder"' "$(api -d action=sharelist)"
+echo '<?php' > "$give/config.php"
+contains "programs in it: the owner is told" '"programs":true' "$(folder "$give")"
+site=$(folder "$work" | idof)
+page=$(curl -s "$url/?f=get/$site")
+case "$page" in *commander.php*) echo "FAILED: the page shows the file with the password" >&2; exit 1 ;; esac
+expect "the file with the password can't be reached" 404 "$(code "$url/?f=get/$site/file&path=commander.php")"
+above=$(folder "$top" | idof)
+expect "not from above either" 404 "$(code "$url/?f=get/$above/file&path=site/commander.php")"
+curl -s "$url/?f=get/$above/zip" > "$top/files/above.zip"
+expect "nor is it in the zip" 0 "$(unzip -Z1 "$top/files/above.zip" | grep -c 'site/commander.php\|\.commander-' || true)"
+rm -r "$top/files/above.zip" "$top/all.zip" "$top/sub.zip" "$top/out"
+api -d "action=shareend&id=$dir" > /dev/null
+expect "an ended link to a directory" "404 404 404" "$(code "$url/?f=get/$dir") $(code "$(at /file run.sh)") $(code "$(at /zip '')")"
+dir=$above
+
 # ---------------- Feltöltési linkek
 inbox="$files/be [érkező]"; mkdir "$inbox"; echo old > "$inbox/a.txt"
 upload() { api -d action=shareupload --data-urlencode "path=$1" -d hours=1 -d "limit=$2"; }
-idof() { sed -n 's/.*"id":"\([0-9a-f]*\)".*/\1/p'; }
 sendpart() { # link jel honnan last again név darab
   printf %s "$7" | curl -s -H 'X-Commander: 1' -H 'Content-Type: application/octet-stream' --data-binary @- \
     "$url/?f=put/$1/part&token=$2&offset=$3&last=$4&again=$5&time=1600000000&name=$(php -r 'echo rawurlencode($argv[1]);' -- "$6")"
@@ -200,7 +264,6 @@ one=0123456789abcdef01234567
 expect "logged out nobody can make an upload link" 401 "$(code -H 'X-Commander: 1' -d "action=shareupload&path=/tmp&hours=1&limit=9" "$url/?f=api.php")"
 contains "no upload link into the website" 'inside the website' "$(upload "$work" 1000)"
 ln -s "$work" "$files/sneaky"; contains "not even through a link" 'inside the website' "$(upload "$files/sneaky" 1000)"; rm "$files/sneaky"
-own=$(dirname "$(dirname "$(find "$top" -path "*/links/$last")")")
 contains "nor into the Commander's own directory" "own files" "$(upload "$own/links" 1000)"
 contains "nor without a limit" 'Invalid parameter' "$(upload "$inbox" 0)"
 in=$(upload "$inbox" 60 | idof)
@@ -251,6 +314,7 @@ expect "changing the password needs the present one" 200 "$(code -b "$work/jar" 
 expect "changing the password" 303 "$(code -b "$work/jar" -c "$work/jar2" -H "Origin: $url" --data-urlencode "password=$password" --data-urlencode "new=$new" --data-urlencode "again=$new" "$url/?f=password")"
 expect "the other browsers are logged out" 401 "$(code -b "$work/jar" "$url/?f=js/main.js")"
 expect "the download links ended too" 404 "$(code "$url/?f=get/$last")"
+expect "those to directories" 404 "$(code "$url/?f=get/$dir")"
 expect "and the upload links" 404 "$(code "$url/?f=put/$in")"
 expect "this one is not" 200 "$(code -b "$work/jar2" "$url/?f=js/main.js")"
 php dist/commander.php upgrade "$work/commander.php" > /dev/null

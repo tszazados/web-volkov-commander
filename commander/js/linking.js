@@ -10,20 +10,22 @@ import { humanSize, shorten, stamp } from "./text.js";
  * Ctrl+K: ideiglenes letöltő és feltöltő linkek másoknak.
  */
 
-/** @typedef {{ id: string, kind: "download" | "upload", path: string, expires: number, count: number, bytes?: number, limit?: number, missing?: boolean }} SharedLink */
+/** @typedef {{ id: string, kind: "download" | "folder" | "upload", path: string, expires: number, count: number, bytes?: number, limit?: number, missing?: boolean, programs?: boolean }} SharedLink */
 /** @type {[hours: string, text: string][]} */
 const LINK_TIMES = [["1", "1 Hour"], ["24", "1 Day"], ["168", "1 Week"], ["720", "30 days (Month)"]];
 /** @type {[megabytes: string, text: string][]} */
 const LINK_SIZES = [["100", "100 MB"], ["1024", "1 GB"], ["10240", "10 GB"], ["102400", "100 GB"]];
 let linkHours = "24";
 let linkSize = "1024";
+/** Mappánál: letölteni vagy feltölteni lehessen. */
+let linkUse = "folder";
 
 /** @param {SharedLink} link */
 const linkAddress = ({ kind, id }) => fileURL(`${kind === "upload" ? "put" : "get"}/${id}`);
 
 /**
- * Ctrl+K: egy cím, ahonnan a kurzor alatti fájl egy ideig belépés nélkül is letölthető, vagy ahol a kurzor alatti mappába fel
- * lehet tölteni; ahol egyik sincs, ott a meglévők.
+ * Ctrl+K: egy cím, ahonnan a kurzor alatti fájl vagy mappa egy ideig belépés nélkül is letölthető, vagy ahol a mappába fel lehet
+ * tölteni; ahol egyik sincs, ott a meglévők.
  */
 export async function shareLink() {
   if (server.demo) return void (await ask({ title: " Links ", text: ["The demo has no server others could reach.", "The installed Commander has."], buttons: [" Ok "] }));
@@ -34,28 +36,35 @@ export async function shareLink() {
   if (ownerOf(path) !== "server" || archiveOf(path)) return showError("Only what is on the server can have a link.", "Copy it there first.");
   const choice = (/** @type {string} */ name, /** @type {[string, string][]} */ list, /** @type {string} */ now) =>
     list.map(([value, text]) => /** @type {import("./form.js").Field} */ ({ type: "radio", name, text, value, checked: value === now }));
+  const label = (/** @type {string} */ words) => [/** @type {import("./form.js").Field} */ ({ type: "label", text: words })];
   const form = await askForm({
-    title: item.dir ? " Upload link " : " Download link ", minWidth: 60,
+    title: item.dir ? " Link to a directory " : " Download link ", minWidth: 60,
     rows: [
       [{ type: "label", text: shorten(path, 60), bright: true }],
-      [{ type: "label", text: item.dir ? "Whoever has the link can upload into this directory," : "Whoever has the link can download this file," }],
-      [{ type: "label", text: "without a login, for" }],
+      ...(item.dir ? [
+        label("Whoever has the link can, without a login,"),
+        choice("use", [["folder", "dowNload what is in it"], ["upload", "Upload into it"]], linkUse),
+        label("for"),
+      ] : [label("Whoever has the link can download this file,"), label("without a login, for")]),
       choice("hours", LINK_TIMES, linkHours),
       ...(item.dir ? [
-        [{ type: /** @type {const} */ ("label"), text: "at most" }],
+        label("when uploading, at most"),
         choice("size", LINK_SIZES, linkSize),
-        [{ type: /** @type {const} */ ("label"), text: "They don't see what is in it, and can't overwrite anything." }],
+        label("─"),
+        label("Downloading: hidden files and symbolic links are left out."),
+        label("Uploading: they don't see what is in it, overwrite nothing."),
       ] : []),
-      [{ type: "label", text: "─" }],
+      label("─"),
       [{ type: "button", text: "[ Create ]", id: "create" }, { type: "button", text: "[ Links... ]", id: "links" }, { type: "button", text: "[ Cancel ]", id: "cancel" }],
     ],
   });
   if (!form || form.id === "cancel") return;
   linkHours = String(form.values.hours);
-  if (item.dir) linkSize = String(form.values.size);
+  if (item.dir) [linkUse, linkSize] = [String(form.values.use), String(form.values.size)];
   if (form.id === "links") return showLinks();
   try {
-    await giveLink(await call(item.dir ? { action: "shareupload", path, hours: linkHours, limit: Number(linkSize) * 2 ** 20 } : { action: "share", path, hours: linkHours }));
+    const upload = item.dir && linkUse === "upload";
+    await giveLink(await call({ action: upload ? "shareupload" : item.dir ? "sharefolder" : "share", path, hours: linkHours, ...(upload ? { limit: Number(linkSize) * 2 ** 20 } : {}) }));
   } catch (error) {
     await showError("Can't make the link", messageOf(error));
   }
@@ -68,7 +77,8 @@ async function giveLink(link) {
     const copied = await navigator.clipboard?.writeText(address).then(() => true, () => false) ?? false;
     const answer = await ask({
       title: link.kind === "upload" ? " Upload link " : " Download link ", buttons: copied ? [" Ok ", "Links..."] : ["Copy", "Links...", "Close"],
-      text: [...(address.match(/.{1,60}/g) ?? []), "", copied ? "It is on the clipboard." : "The browser didn't let it on the clipboard.", `Valid until ${stamp(link.expires)}`],
+      text: [...(address.match(/.{1,60}/g) ?? []), "", copied ? "It is on the clipboard." : "The browser didn't let it on the clipboard.", `Valid until ${stamp(link.expires)}`,
+        ...(link.programs ? ["", "There are web programs (php or the like) in it. Others can", "read their source too, with the passwords in them."] : [])],
     });
     if (answer?.button === 1) return showLinks();
     if (copied || answer?.button !== 0) return;
@@ -93,7 +103,7 @@ async function showLinks() {
     const result = await ask({
       title: " Links ", text: ["▼ others can download it   ▲ others can upload into it", "Enter Copy the link   Del End it"], selected: Math.min(at, links.length - 1), keys: ["Delete", "F8"],
       list: links.map((link, i) =>
-        `${i < 9 ? i + 1 : " "}  ${link.kind === "upload" ? "▲" : "▼"} ${shorten(link.path, room).padEnd(room)}  ${used(link).padStart(16)}  until ${stamp(link.expires)}`),
+        `${i < 9 ? i + 1 : " "}  ${link.kind === "upload" ? "▲" : "▼"} ${shorten(link.kind === "folder" ? `${link.path}/` : link.path, room).padEnd(room)}  ${used(link).padStart(16)}  until ${stamp(link.expires)}`),
     });
     if (!result) return;
     at = result.button;

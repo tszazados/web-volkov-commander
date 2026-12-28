@@ -89,7 +89,7 @@ function buildMenu() {
         { text: text("Delete", 18, "F8"), action: onFiles(remove) },
         null,
         { text: text("file Attributes", 18, "Ctrl+a"), action: onFiles(() => void attributes()) },
-        { text: text(activePanel().currentItem?.dir && activePanel().currentItem?.fullName !== ".." ? "upload linK..." : "download linK...", 18, "#share"), action: onFiles(() => void shareLink()) },
+        { text: text(activePanel().currentItem?.dir && activePanel().currentItem?.fullName !== ".." ? "linK for others..." : "download linK...", 18, "#share"), action: onFiles(() => void shareLink()) },
         { text: text("shoW checksums...", 18, "#checksums"), action: onFiles(() => void checksums()) },
         null,
         { text: text("select Group", 18, "NumpadAdd"), action: onFiles(() => selectGroup("select")) },

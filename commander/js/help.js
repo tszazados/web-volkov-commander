@@ -261,17 +261,23 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   can't be read is never touched.
 
 **Links for others** (Ctrl+K)
-  On a file: an address from which anybody can download it, without logging in,
-  for an hour, a day, a week or 30 days. On a directory: an address where
-  anybody can upload files into it, as many as you allow (100 MB to 100 GB).
-  They don't see what is in the directory, and nothing is overwritten: a file
-  whose name is taken gets a number. Programs of a web server (php and the
-  like) get a harmless name, and a directory of the website can't have an
-  upload link. The address goes to the clipboard.
-  Only for what is on the server; to send a directory, pack it first. The
-  Links button, or Ctrl+K on the ".." line, shows the ones that still work and
-  how much they were used; Del ends one. Choosing a new password ends them all.
-  Only commander.php can do this, the separate files can't.
+  An address for others, which works without logging in for an hour, a day, a
+  week or 30 days. It goes to the clipboard. On a file: they can download it.
+  On a directory there are two kinds:
+    Download  They see what is in it and below it, and can download the files
+              one by one, or all of it in a zip. Always what is there at that
+              time. Hidden files (.name), symbolic links and the Commander's own
+              files are left out. If it has programs of a website in it, others
+              can read their source, with the passwords in it.
+    Upload    They can upload files into it, as many as you allow (100 MB to
+              100 GB). They don't see what is there, and nothing is overwritten:
+              a file whose name is taken gets a number. Programs of a web server
+              (php and the like) get a harmless name, and a directory of the
+              website can't have an upload link.
+  Only for what is on the server. The Links button, or Ctrl+K on the ".." line,
+  shows the ones that still work and how much they were used; Del ends one.
+  Choosing a new password ends them all. Only commander.php can do this, the
+  separate files can't.
 
 **Background jobs** (Shift+F2)
   Copying, moving, packing, deleting and synchronizing can go on in the

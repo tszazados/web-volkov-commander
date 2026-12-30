@@ -216,6 +216,7 @@ test("Linux: the command that unpacks and starts the helper", { skip }, async ()
   await t.press("Enter"); // Linuxon ez van kijelölve
   const { LINUX_INSTALL } = await import("../../commander/js/helper.js");
   for (const line of LINUX_INSTALL) await t.see(line);
+  await t.see("~/web-commander/start.sh -autostart on");
   assert.equal(await t.run("return downloaded"), "web-volkov-commander-helper-linux.tar.gz");
   await t.press("C");
   await t.see("It is on the clipboard.");

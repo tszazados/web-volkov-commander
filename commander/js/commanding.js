@@ -161,7 +161,7 @@ async function commandsHere() {
     title: " Commands on this computer ", buttons: [" Ok "],
     text: ["For safety, this page can't run programs on your computer", "until you allow it in the helper program itself:", "",
       "right click its icon in the system tray, and choose", '"Allow commands from the Commander".', ...(helper.os === "windows" ? ["(Windows may hide the icon behind the ^ arrow.)"] : []), "",
-      ...(helper.os === "linux" ? ["If there is no icon, exit it, start it once with", '"-commands on", then start it again.'] : ["It can be turned off there at any time."])],
+      ...(helper.os === "linux" ? ["If there is no icon, stop it (pkill web-volkov), start it once", 'with "-commands on", then start it again.'] : ["It can be turned off there at any time."])],
   });
   return false;
 }

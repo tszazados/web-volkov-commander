@@ -219,6 +219,9 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
     ~/web-commander/start.sh
   Next time only the last line is needed. Where the desktop has no tray (GNOME
   without an extension) keep the terminal open, Ctrl+C stops the program.
+  To run it in the background instead, now and at every sign-in:
+    ~/web-commander/start.sh -autostart on
+  "-autostart off" ends that, and "pkill web-volkov" stops the running one.
   Commands typed in its directories run on this computer (on Windows in cmd),
   and Enter opens a file with its own program, once you allow it: right click
   the icon, "Allow commands from the Commander". It is off by default, no page

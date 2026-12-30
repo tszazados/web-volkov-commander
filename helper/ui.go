@@ -70,7 +70,7 @@ func connectUI(update func(), notify func(title, text string)) {
 
 var upgraded bool // az előző változat indította, frissítés után
 
-var background bool // bejelentkezéskor, magától indult: nem kell róla értesítés
+var background bool // bejelentkezéskor vagy az -autostart kapcsolóval indult: nem kell róla értesítés
 
 // welcome: az indulás utáni értesítés; a place: hol található meg ezután a program.
 func welcome(place string) {
@@ -84,7 +84,7 @@ func welcome(place string) {
 		return
 	}
 	if background {
-		say("Started automatically at sign-in.")
+		say("Started in the background.")
 		return
 	}
 	text := place

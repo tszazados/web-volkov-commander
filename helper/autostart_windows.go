@@ -39,3 +39,6 @@ func setAutostart(on bool) error {
 	}
 	return key.SetStringValue(autostartValue, `"`+program+`" -background`)
 }
+
+// autostartSwitch: a -autostart kapcsoló; itt a tálcaikon menüje is ezt teszi.
+func autostartSwitch(on bool) error { return setAutostart(on) }

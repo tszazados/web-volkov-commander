@@ -76,7 +76,13 @@ tar -xzf "$(xdg-user-dir DOWNLOAD)"/web-*-helper-linux.tar.gz &&
 ```
 
 Next time only the last line is needed. It sits in the tray, and "Start at sign-in" is in its menu there. GNOME shows no tray icons
-without an extension: keep the terminal open, Ctrl+C stops it.
+without an extension: keep the terminal open, Ctrl+C stops it. Or run it in the background, now and at every sign-in:
+
+```sh
+~/web-commander/start.sh -autostart on
+```
+
+`-autostart off` ends that, and `pkill web-volkov` stops the running one.
 
 **Where things are kept.** Settings: in your browser, with a copy on the server, so another browser starts with the same. The copy, the
 user menu and the phone's mailbox are in `/var/lib/commander` if that exists and PHP can write it; otherwise the Commander makes a
@@ -89,9 +95,10 @@ hidden folder, `.commander-…`, above the website or next to itself. The trash 
 command line the password stays: `php new/commander.php upgrade /path/of/the/old/commander.php`.
 
 **Removing it.** On the server delete `commander.php`, `commander-login.php` if there is one, and the hidden `.commander-…` folder (or
-what is in `/var/lib/commander`). The helper: right click its icon, turn off "Start with Windows" (on Linux "Start at sign-in"), Exit,
-then delete the program (on Linux `~/web-commander`) and its settings, the folder `%AppData%\web-volkov-commander` (on Linux `~/.config/web-volkov-commander`). It
-has no installer and leaves nothing else, only temporary files. The phone's app is uninstalled like any other.
+what is in `/var/lib/commander`). The helper: right click its icon, turn off "Start with Windows" (on Linux "Start at sign-in"), Exit
+(without a tray: `start.sh -autostart off` and `pkill web-volkov`), then delete the program (on Linux `~/web-commander`) and its
+settings, the folder `%AppData%\web-volkov-commander` (on Linux `~/.config/web-volkov-commander`). It has no installer and leaves
+nothing else, only temporary files. The phone's app is uninstalled like any other.
 
 ### With a command line
 

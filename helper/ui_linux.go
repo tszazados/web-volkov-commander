@@ -68,7 +68,7 @@ func runUI() {
 	}
 	connectUI(nil, notifier(bus))
 	if !hasTray(bus) {
-		welcome("This desktop shows no tray icons: keep the terminal open while you use the Commander.")
+		welcome("This desktop shows no tray icons: keep the terminal open while you use the Commander. \"start.sh -autostart on\" runs it without one.")
 		select {}
 	}
 	signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE) // a terminál bezárása után is fut, az ikonjáról lehet kilépni

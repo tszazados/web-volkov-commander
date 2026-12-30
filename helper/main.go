@@ -73,6 +73,7 @@ func main() {
 	flag.IntVar(&port, "port", defaultPort, "the port to listen on (127.0.0.1 only)")
 	unpair := flag.Bool("unpair", false, "forget every paired browser and exit")
 	commands := flag.String("commands", "", "\"on\" or \"off\": let the paired browsers run commands on this computer, and exit")
+	autostart := flag.String("autostart", "", "\"on\" or \"off\": start in the background at every sign-in (on Linux right now too), and exit")
 	flag.BoolVar(&background, "background", false, "start without a notification (used by the automatic start)")
 	flag.BoolVar(&upgraded, "upgraded", false, "started by the previous version, after an upgrade")
 	showVersion := flag.Bool("version", false, "print the version and exit")
@@ -113,6 +114,18 @@ func main() {
 		}
 		allowCommands(*commands == "on")
 		fmt.Println("If the helper is running, exit it and start it again.")
+		return
+	}
+
+	if *autostart != "" {
+		if *autostart != "on" && *autostart != "off" {
+			fmt.Fprintln(os.Stderr, "Use -autostart on or -autostart off.")
+			os.Exit(2)
+		}
+		if err := autostartSwitch(*autostart == "on"); err != nil {
+			fmt.Fprintln(os.Stderr, explain(err))
+			os.Exit(1)
+		}
 		return
 	}
 

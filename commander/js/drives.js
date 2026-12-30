@@ -456,7 +456,8 @@ async function explainLinux(title) {
       title, buttons: ["Copy", "Started"],
       text: [
         "This unpacks the download and starts it. Paste it in a terminal:", "", ...LINUX_INSTALL.map((line) => line.padEnd(width)), "",
-        "Next time only the last line is needed. It stays in the tray;", "on a desktop without a tray (GNOME) keep the terminal open.", note,
+        "Next time only the last line is needed. It stays in the tray;", "without a tray (GNOME) keep the terminal open, or start it with",
+        `${LINUX_START} -autostart on`, "then it runs in the background, now and at every sign-in.", note,
       ],
     });
     if (answer?.button !== 0) return;

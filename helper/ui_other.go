@@ -8,6 +8,8 @@ func autostartEnabled() bool { return false }
 
 func setAutostart(bool) error { return nil }
 
+func autostartSwitch(bool) error { return fail("Not supported here") }
+
 func startProblem(string) {}
 
 func alreadyRunning() bool { return false }

@@ -182,20 +182,20 @@ function ownerOf(array $stat): string
     return accountName('passwd', $stat['uid']) . ':' . accountName('group', $stat['gid']);
 }
 
-/** A posix bővítmény nincs mindenhol telepítve; nélküle a rendszer listájából, ha azt olvashatjuk. */
+/** A posix bővítmény nincs mindenhol telepítve, vagy le van tiltva; nélküle a rendszer listájából, ha azt olvashatjuk. */
 function accountName(string $list, int $id): string
 {
     static $names = [];
+    $ask = $list === 'group' ? 'posix_getgrgid' : 'posix_getpwuid';
+    if (function_exists($ask)) {
+        return (string) ($names[$list][$id] ??= $ask($id)['name'] ?? $id);
+    }
     if (!isset($names[$list])) {
         $names[$list] = [];
-        foreach (function_exists('posix_getpwuid') ? [] : (@file("/etc/$list") ?: []) as $line) {
+        foreach (@file("/etc/$list") ?: [] as $line) {
             $fields = explode(':', $line);
             $names[$list][(int) ($fields[2] ?? -1)] ??= $fields[0];
         }
-    }
-    if (!isset($names[$list][$id]) && function_exists('posix_getpwuid')) {
-        $account = $list === 'group' ? posix_getgrgid($id) : posix_getpwuid($id);
-        $names[$list][$id] = $account['name'] ?? $id;
     }
 
     return (string) ($names[$list][$id] ?? $id);

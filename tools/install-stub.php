@@ -12,6 +12,8 @@ declare(strict_types=1);
 
 const INSTALLER_VERSION = '@VERSION@';
 
+/*@LINUX_PACKAGE@*/
+
 final class InstallError extends RuntimeException
 {
 }
@@ -46,6 +48,32 @@ function payload(): array
     return [$header, $data];
 }
 
+/** Makes the Linux package from the programs installed just now. False if this was packed without them. */
+function writeLinuxPackage(string $target): bool
+{
+    foreach (LINUX_PACKAGE_FILES as $path) {
+        if (!is_file("$target/$path")) {
+            return false;
+        }
+    }
+    $full = "$target/" . LINUX_PACKAGE;
+    $new = "$full.new";
+    $output = @gzopen($new, 'wb9');
+    $written = (bool) $output;
+    foreach ($output ? LINUX_PACKAGE_FILES : [] as $name => $path) {
+        $size = (int) filesize("$target/$path");
+        $written = $written && gzwrite($output, tarHeader($name, $size, time()))
+            && stream_copy_to_stream(fopen("$target/$path", 'rb'), $output) === $size && gzwrite($output, tarGap($size)) !== false;
+    }
+    if (!$written || !gzwrite($output, str_repeat("\0", 1024)) || !gzclose($output) || !@chmod($new, 0644) || !@rename($new, $full)) {
+        $reason = error_get_last()['message'] ?? 'unknown error';
+        @unlink($new);
+        throw new InstallError("Can't write $full: $reason");
+    }
+
+    return true;
+}
+
 /**
  * Unpacks the files; an existing config.php is kept, so this also upgrades.
  * @param list<string> $hosts @return array{0: int, 1: bool} the number of files, and whether config.php was kept
@@ -74,6 +102,7 @@ function install(string $target, array $hosts): array
             throw new InstallError("Can't write $full: $reason");
         }
     }
+    $made = writeLinuxPackage($target) ? 1 : 0;
 
     $config = "$target/config.php";
     $kept = is_file($config);
@@ -85,7 +114,7 @@ function install(string $target, array $hosts): array
         }
     }
 
-    return [count($header['files']), $kept];
+    return [count($header['files']) + $made, $kept];
 }
 
 /** @return list<string> */

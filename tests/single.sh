@@ -252,6 +252,30 @@ api -d "action=shareend&id=$dir" > /dev/null
 expect "an ended link to a directory" "404 404 404" "$(code "$url/?f=get/$dir") $(code "$(at /file run.sh)") $(code "$(at /zip '')")"
 dir=$above
 
+# ---------------- A linuxos segédprogram csomagja: a letöltésekor, illetve a telepítéskor áll össze a szerveres programokból
+package=web-volkov-commander-helper-linux.tar.gz
+if [ -f helper/dist/server-linux-amd64 ] && [ -f helper/dist/server-linux-arm64 ] && [ -f helper/dist/start.sh ]; then
+  same() { # leírás csomag
+    rm -rf "$top/linux"; mkdir "$top/linux"; gzip -t "$2"; tar -xzf "$2" -C "$top/linux"
+    expect "$1: what is in it" "644 licenses.txt 755 start.sh 755 web-volkov-commander-helper-linux-amd64 755 web-volkov-commander-helper-linux-arm64" \
+      "$(cd "$top/linux" && stat -c '%a %n' * | LC_ALL=C sort -k 2 | tr '\n' ' ' | sed 's/ $//')"
+    for file in licenses.txt start.sh; do cmp "helper/dist/$file" "$top/linux/$file"; done
+    for machine in amd64 arm64; do cmp "helper/dist/server-linux-$machine" "$top/linux/web-volkov-commander-helper-linux-$machine"; done
+    echo "ok $1: the same programs"
+  }
+  curl -s -b "$work/jar" -D "$work/head" -o "$top/$package" "$url/?f=helper/$package"
+  same "the Linux package" "$top/$package"
+  expect "of the length it said" "$(wc -c < "$top/$package")" "$(sed -n 's/^Content-Length: \(.*\)\r$/\1/p' "$work/head")"
+  contains "under its own name" "filename=\"$package\"" "$(cat "$work/head")"
+  expect "the page can ask whether it is there" "200 0" "$(curl -s -I -b "$work/jar" -o /dev/null -w '%{http_code} %{size_download}' "$url/?f=helper/$package")"
+  php -d memory_limit=64M dist/commander-install.php "$top/installed" example.com > /dev/null
+  same "the installed one" "$top/installed/helper/$package"
+  rm -r "$top/linux" "$top/installed" "$top/$package"
+else
+  expect "packed without the Linux programs there is no package" 404 "$(code -b "$work/jar" "$url/?f=helper/$package")"
+fi
+expect "nobody gets it without a login" 401 "$(code "$url/?f=helper/$package")"
+
 # ---------------- Feltöltési linkek
 inbox="$files/be [érkező]"; mkdir "$inbox"; echo old > "$inbox/a.txt"
 upload() { api -d action=shareupload --data-urlencode "path=$1" -d hours=1 -d "limit=$2"; }

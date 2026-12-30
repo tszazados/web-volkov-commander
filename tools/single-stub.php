@@ -24,6 +24,8 @@ const PASSWORD_LENGTH = 12;
 const FIRST_START = 30 * 60;
 const SINGLE_FILE = '@VERSION@';
 
+/*@LINUX_PACKAGE@*/
+
 /** The files inside: path => [offset, compressed size, size, sha256]. @return array<string, array{int, int, int, string}> */
 function singleIndex(): array
 {
@@ -613,12 +615,44 @@ function fileVersion(string $path): string
     return substr(singleIndex()[$path][3] ?? '', 0, 12);
 }
 
+function sendBody(string $data): never
+{
+    setting('zlib.output_compression', '0');
+    header('Content-Length: ' . strlen($data));
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'HEAD') {
+        echo $data;
+    }
+    exit;
+}
+
+/** The Linux package; the compressed files go into it as they are, since a gzip may have several parts after each other. */
+function linuxPackage(): ?string
+{
+    $package = $gap = '';
+    foreach (LINUX_PACKAGE_FILES as $name => $path) {
+        $entry = singleIndex()[$path] ?? null;
+        if ($entry === null) {
+            return null; // packed without it
+        }
+        $package .= gzencode($gap . tarHeader($name, $entry[2], (int) filemtime(__FILE__))) . singleRead($entry);
+        $gap = tarGap($entry[2]);
+    }
+
+    return $package . gzencode($gap . str_repeat("\0", 1024));
+}
+
 /** @param array<string, string> $changes in the text of the file */
 function singleFile(string $path, array $changes = []): never
 {
     $types = ['html' => 'text/html; charset=utf-8', 'js' => 'text/javascript; charset=utf-8', 'css' => 'text/css; charset=utf-8', 'txt' => 'text/plain; charset=utf-8',
         'woff2' => 'font/woff2', 'wasm' => 'application/wasm', 'apk' => 'application/vnd.android.package-archive'];
     $entry = singleIndex()[$path] ?? null;
+    if ($path === LINUX_PACKAGE && ($package = linuxPackage()) !== null) {
+        header('Content-Disposition: attachment; filename="' . basename($path) . '"');
+        header('Content-Type: application/octet-stream');
+        header('Cache-Control: no-cache');
+        sendBody($package);
+    }
     if ($entry === null) {
         http_response_code(404);
         exit;
@@ -635,18 +669,13 @@ function singleFile(string $path, array $changes = []): never
         http_response_code(304);
         exit;
     }
-    setting('zlib.output_compression', '0');
     $data = singleRead($entry);
     if (!$changes && str_contains($_SERVER['HTTP_ACCEPT_ENCODING'] ?? '', 'gzip') && !str_starts_with($path, 'helper/')) {
         header('Content-Encoding: gzip');
     } else {
         $data = strtr((string) gzdecode($data), $changes);
     }
-    header('Content-Length: ' . strlen($data));
-    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'HEAD') {
-        echo $data;
-    }
-    exit;
+    sendBody($data);
 }
 
 /**

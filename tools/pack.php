@@ -41,6 +41,8 @@ $files['LICENSE'] = "$root/LICENSE";
 if (is_file("$root/android/dist/web-commander.apk")) {
     $files['clip/web-commander.apk'] = "$root/android/dist/web-commander.apk";
 }
+require __DIR__ . '/linux-package.php';
+unset($files[LINUX_PACKAGE]); // a részei úgyis itt vannak: a letöltésekor, illetve a telepítéskor áll össze belőlük
 if (!isset($files['api.php'])) {
     fwrite(STDERR, "commander/api.php not found\n");
     exit(1);
@@ -62,7 +64,9 @@ $pack = function (string $name, string $stub, string $payload) use ($target, $ve
     file_put_contents($output, str_replace('@VERSION@', $version, rtrim($stub)) . $payload); // a csomag rögtön a pontosvessző után kezdődik
     printf("%s: %s bytes, version %s\n", $output, number_format(filesize($output)), $version);
 };
-$pack('commander-install.php', (string) file_get_contents(__DIR__ . '/install-stub.php'), $payload);
+$linuxPackage = trim(substr((string) file_get_contents(__DIR__ . '/linux-package.php'), 5));
+$stubOf = fn(string $name): string => str_replace('/*@LINUX_PACKAGE@*/', $linuxPackage, (string) file_get_contents(__DIR__ . "/$name"));
+$pack('commander-install.php', $stubOf('install-stub.php'), $payload);
 
 // ------------------------------------------------------------------ Az egyfájlos változat
 
@@ -123,7 +127,7 @@ function splitProgram(string $file): array
     return [$declared, $running, $names];
 }
 
-$stub = (string) file_get_contents(__DIR__ . '/single-stub.php');
+$stub = $stubOf('single-stub.php');
 preg_match_all('/^function (\w+)/m', $stub, $m);
 $names = array_map(strtolower(...), $m[1]);
 $code = '';

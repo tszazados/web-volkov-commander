@@ -45,6 +45,7 @@ jobs:
           for folder in commander helper/dist; do
             (cd "$folder" && find . -type f) | while read -r file; do
               target="$RUNNER_TEMP/installed/$file"; [ "$folder" = commander ] || target="$RUNNER_TEMP/installed/helper/$file"
+              case "$file" in *.tar.gz) continue ;; esac # the installer makes it; tests/single.sh looks into it
               cmp "$folder/$file" "$target"
             done
           done

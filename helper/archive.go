@@ -163,6 +163,7 @@ type archiveEntry struct {
 	Size   int64
 	Mode   os.FileMode // jogok, és ha nem közönséges fájl, a fajtája
 	Time   time.Time
+	Owner  string // "felhasználó:csoport", ha az archívum tárolja
 	Link   string // szimbolikus link célja
 	Target int    // másik tétel tartalma + 1 (kemény link); 0, ha saját
 	Locked bool   // jelszó kell hozzá
@@ -177,6 +178,7 @@ type node struct {
 	size     int64
 	mode     os.FileMode
 	stamp    time.Time
+	owner    string
 	link     string
 	index    int                           // a tétel sorszáma, vagy -1
 	added    int                           // az új tételek sorrendje
@@ -205,6 +207,7 @@ type nodeInfo struct {
 	mode  os.FileMode
 	stamp time.Time
 	order int
+	owner string
 }
 
 func (i nodeInfo) Name() string       { return i.name }
@@ -212,7 +215,7 @@ func (i nodeInfo) Size() int64        { return i.size }
 func (i nodeInfo) Mode() os.FileMode  { return i.mode }
 func (i nodeInfo) ModTime() time.Time { return i.stamp }
 func (i nodeInfo) IsDir() bool        { return i.mode.IsDir() }
-func (i nodeInfo) Sys() any           { return nil }
+func (i nodeInfo) Sys() any           { return ownerName(i.owner) }
 
 const afterAll = 1 << 40 // az új tételek a régiek után jönnek
 
@@ -228,7 +231,7 @@ func (n *node) stat() os.FileInfo {
 	if n.dir() {
 		mode |= os.ModeDir
 	}
-	return nodeInfo{n.name, n.size, mode, n.stamp, n.order()}
+	return nodeInfo{n.name, n.size, mode, n.stamp, n.order(), n.owner}
 }
 
 // cleanName: a tétel neve az archívumon belül. A .. nem vezethet ki belőle, és Windowson nem maradhat benne
@@ -262,7 +265,7 @@ func buildTree(entries []archiveEntry, stamp time.Time) *node {
 		}
 		if entry.Name == "" {
 			if entry.Dir {
-				root.index, root.mode, root.stamp = index, entry.Mode.Perm(), entry.Time
+				root.index, root.mode, root.stamp, root.owner = index, entry.Mode.Perm(), entry.Time, entry.Owner
 			}
 			continue
 		}
@@ -280,11 +283,11 @@ func buildTree(entries []archiveEntry, stamp time.Time) *node {
 		existing := parent.children[name]
 		if existing != nil && existing.dir() && (entry.Dir || len(existing.children) > 0) {
 			if entry.Dir {
-				existing.index, existing.mode, existing.stamp, existing.implied = index, entry.Mode.Perm(), entry.Time, false
+				existing.index, existing.mode, existing.stamp, existing.owner, existing.implied = index, entry.Mode.Perm(), entry.Time, entry.Owner, false
 			}
 			continue
 		}
-		item := &node{name: name, parent: parent, size: entry.Size, mode: entry.Mode, stamp: entry.Time, link: entry.Link, index: index}
+		item := &node{name: name, parent: parent, size: entry.Size, mode: entry.Mode, stamp: entry.Time, owner: entry.Owner, link: entry.Link, index: index}
 		if entry.Dir {
 			item.children, item.mode, item.size = map[string]*node{}, entry.Mode.Perm(), 0
 		}

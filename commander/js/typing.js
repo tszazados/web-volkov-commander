@@ -41,10 +41,10 @@ const panelOr = (onFiles, otherwise) => () => {
   else otherwise();
 };
 
-/** Balra-jobbra: Brief nézetben a panelé, máskor a parancssoré. @param {-1 | 1} step */
+/** Balra-jobbra: a több névoszlopos nézetekben a panelé, máskor a parancssoré. @param {-1 | 1} step */
 const sideways = (step) => () => {
   const panel = activePanel();
-  if (!panel.visible || panel.kind !== "files" || !panel.brief) commandLine.move(step);
+  if (!panel.visible || panel.kind !== "files" || panel.nameColumns < 2) commandLine.move(step);
   else if (step < 0) panel.left();
   else panel.right();
 };

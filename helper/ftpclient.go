@@ -577,7 +577,13 @@ func (c *ftpConn) features() error {
 	}
 	// A jogokat több kiszolgáló csak kérésre írja a listába.
 	if facts, known := found["MLST"]; known && strings.Contains(strings.ToLower(facts), "unix.mode") && !strings.Contains(strings.ToLower(facts), "unix.mode*") {
-		if err := c.do("OPTS MLST type;size;modify;perm;unix.mode;"); err != nil && !refused(err) {
+		wanted := "type;size;modify;perm;unix.mode;"
+		for _, fact := range []string{"unix.owner", "unix.group", "unix.ownername", "unix.groupname", "unix.uid", "unix.gid"} {
+			if strings.Contains(strings.ReplaceAll(strings.ToLower(facts), "*", "")+";", fact+";") {
+				wanted += fact + ";"
+			}
+		}
+		if err := c.do("OPTS MLST " + wanted); err != nil && !refused(err) {
 			return err
 		}
 	}

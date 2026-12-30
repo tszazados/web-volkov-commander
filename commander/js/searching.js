@@ -258,7 +258,7 @@ function startSearch(panel, query, label, again, show) {
 
 /** @param {string} path a keresés mappája @param {import("./finder.js").Found[]} found */
 export const foundItems = (path, found) => found.map((item, order) => makeItem({
-  name: item.path.slice(prefixOf(path).length), dir: item.dir, size: item.size ?? 0, time: item.time ?? 0, mode: item.mode ?? 0, attributes: item.attributes, group: item.group,
+  name: item.path.slice(prefixOf(path).length), dir: item.dir, size: item.size ?? 0, time: item.time ?? 0, mode: item.mode ?? 0, owner: item.owner, attributes: item.attributes, group: item.group,
 }, order));
 
 /** Commands / find dUplicates: azonos tartalmú fájlok a mappában és az almappáiban. */

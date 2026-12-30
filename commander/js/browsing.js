@@ -89,7 +89,7 @@ export async function rereadResults(panel, select, steps = []) {
       seen.add(name);
       if (item.fullName === select) selected = name;
       if (results?.groups && (found.size !== item.size || found.date.getTime() !== item.date.getTime())) return []; // megváltozott: már nem biztos, hogy azonos
-      return [makeItem({ name, dir: found.dir, size: found.size, time: found.date.getTime() / 1000, mode: found.mode, attributes: found.attributes, group: item.group }, item.order)];
+      return [makeItem({ name, dir: found.dir, size: found.size, time: found.date.getTime() / 1000, mode: found.mode, owner: found.owner, attributes: found.attributes, group: item.group }, item.order)];
     }
     return [];
   });
@@ -280,10 +280,10 @@ export function swapPanels() {
   state.active = 1 - state.active;
 }
 
-/** @param {Panel} panel @param {boolean} brief */
-export function setView(panel, brief) {
+/** @param {Panel} panel @param {import("./panel.js").View} view */
+export function setView(panel, view) {
   panel.kind = "files";
-  panel.brief = brief;
+  panel.view = view;
   showPanel(panel);
 }
 
@@ -507,7 +507,7 @@ async function showBranch(panel) {
     for await (const message of stream({ action: "findfiles", path, mask: "*.*", text: "", options: JSON.stringify({ bulk: true }) }, controller.signal)) {
       // A régi segédprogram a bulkot nem ismeri: egyenként küldi, a mappákat is.
       for (const file of message.found ? [/** @type {import("./api.js").FoundFile} */ (message)] : message.list ?? []) {
-        if (!file.dir) found.push({ path: file.found, dir: false, size: file.size, time: file.time, mode: file.mode });
+        if (!file.dir) found.push({ path: file.found, dir: false, size: file.size, time: file.time, mode: file.mode, owner: file.owner });
       }
       if (message.limit) limited = true;
       if (message.scan) scanning = message.scan;

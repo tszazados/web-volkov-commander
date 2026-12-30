@@ -30,7 +30,7 @@ import { attributes, backgroundJobs, compareDirectories, copy, createDirectory, 
 /** @typedef {import("./files.js").Sort} Sort */
 /** @typedef {import("./panel.js").Panel} Panel */
 
-export const menu = new Menu(buildMenu);
+export const menu = new Menu(buildMenu, saveState); // a nézet és a rendezés egy azonnali újratöltés után is megmarad
 
 // ------------------------------------------------------------------ Menü
 
@@ -49,8 +49,10 @@ function buildMenu() {
     const sortItem = (/** @type {string} */ label, /** @type {Sort} */ sort) =>
       ({ text: label, label: `${sort === "unsorted" ? "" : "sort by "}${label.trim()}`, checked: files && panel.sort === sort, action: () => setSort(panel, sort) });
     return [
-      { text: " Brief", label: "Brief view", checked: files && panel.brief, action: () => setView(panel, true) },
-      { text: " Full", label: "Full view", checked: files && !panel.brief, action: () => setView(panel, false) },
+      { text: " Brief", label: "Brief view", checked: files && panel.view === "brief", action: () => setView(panel, "brief") },
+      { text: " mEdium", label: "mEdium view", checked: files && panel.view === "medium", action: () => setView(panel, "medium") },
+      { text: " Full", label: "Full view", checked: files && panel.view === "full", action: () => setView(panel, "full") },
+      { text: " Permissions", label: "Permissions view", checked: files && panel.view === "rights", action: () => setView(panel, "rights") },
       { text: " Info", label: "Info panel", checked: panel.visible && panel.kind === "info", action: () => setInfo(panel) },
       { text: " Tree", label: "Tree panel", checked: panel.visible && panel.kind === "tree", action: () => void setTree(panel) },
       { ...item(" On/Off", 14, `Ctrl+F${n}`), label: "panel On/off", checked: !panel.visible, action: () => togglePanel(panel) },
@@ -160,6 +162,7 @@ function buildMenu() {
       ],
     },
     { title: "Right", items: side(panels[1], 2) },
+    { title: "Search", items: [], action: () => void palette() }, // nincs alatta lista: maga a parancs
   ];
 }
 

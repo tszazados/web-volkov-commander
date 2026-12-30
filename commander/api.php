@@ -137,7 +137,7 @@ require __DIR__ . '/transfer.php';
 require __DIR__ . '/archive.php';
 require __DIR__ . '/clip.php';
 
-/** @return list<array{name: string, dir: bool, size: int, time: int}> */
+/** @return list<array{name: string, dir: bool, size: int, time: int, mode: int, owner: string}> */
 function listDirectory(string $path): array
 {
     if (!is_dir($path)) {
@@ -169,10 +169,36 @@ function listDirectory(string $path): array
             'size' => $dir || !$stat ? 0 : $stat['size'],
             'time' => $stat ? $stat['mtime'] : 0,
             'mode' => $stat ? $stat['mode'] & 07777 : 0,
+            'owner' => $stat ? ownerOf($stat) : '',
         ];
     }
 
     return $items;
+}
+
+/** A fájl gazdája "felhasználó:csoport" alakban; akinek nincs neve, annak a száma. @param array<int|string, int> $stat */
+function ownerOf(array $stat): string
+{
+    return accountName('passwd', $stat['uid']) . ':' . accountName('group', $stat['gid']);
+}
+
+/** A posix bővítmény nincs mindenhol telepítve; nélküle a rendszer listájából, ha azt olvashatjuk. */
+function accountName(string $list, int $id): string
+{
+    static $names = [];
+    if (!isset($names[$list])) {
+        $names[$list] = [];
+        foreach (function_exists('posix_getpwuid') ? [] : (@file("/etc/$list") ?: []) as $line) {
+            $fields = explode(':', $line);
+            $names[$list][(int) ($fields[2] ?? -1)] ??= $fields[0];
+        }
+    }
+    if (!isset($names[$list][$id]) && function_exists('posix_getpwuid')) {
+        $account = $list === 'group' ? posix_getgrgid($id) : posix_getpwuid($id);
+        $names[$list][$id] = $account['name'] ?? $id;
+    }
+
+    return (string) ($names[$list][$id] ?? $id);
 }
 
 /** A csatolt fájlrendszerek. @return list<array{device: string, path: string, type: string}> */

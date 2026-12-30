@@ -600,6 +600,7 @@ type adbInfo struct {
 	mode   os.FileMode
 	time   time.Time
 	device uint64
+	owner  string
 }
 
 func (i adbInfo) Name() string       { return i.name }
@@ -607,7 +608,7 @@ func (i adbInfo) Size() int64        { return i.size }
 func (i adbInfo) Mode() os.FileMode  { return i.mode }
 func (i adbInfo) ModTime() time.Time { return i.time }
 func (i adbInfo) IsDir() bool        { return i.mode.IsDir() }
-func (i adbInfo) Sys() any           { return nil }
+func (i adbInfo) Sys() any           { return ownerName(i.owner) }
 
 const statLength = 72 // a fajtával együtt; a listában utána a név hossza és a név jön
 
@@ -625,7 +626,7 @@ func statInfo(raw []byte, name string) (adbInfo, error) {
 	default:
 		return adbInfo{}, fail("The phone can't read this (error " + strconv.Itoa(int(code)) + ")")
 	}
-	info := adbInfo{name: name, device: number.Uint64(raw[8:]), size: int64(number.Uint64(raw[40:])), time: time.Unix(int64(number.Uint64(raw[56:])), 0), mode: fromUnixMode(mode)}
+	info := adbInfo{name: name, device: number.Uint64(raw[8:]), size: int64(number.Uint64(raw[40:])), time: time.Unix(int64(number.Uint64(raw[56:])), 0), mode: fromUnixMode(mode), owner: androidOwner(number.Uint32(raw[32:]), number.Uint32(raw[36:]))}
 	switch mode & 0o170000 {
 	case 0o100000:
 	case 0o040000:

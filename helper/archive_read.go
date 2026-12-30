@@ -561,7 +561,7 @@ func (t *tarReader) entries() ([]archiveEntry, error) {
 		if err != nil && !errors.Is(err, tar.ErrInsecurePath) {
 			return nil, err
 		}
-		entry := archiveEntry{Name: cleanName(header.Name), Size: header.Size, Mode: header.FileInfo().Mode() &^ (os.ModeSetuid | os.ModeSetgid | os.ModeSticky), Time: header.ModTime}
+		entry := archiveEntry{Name: cleanName(header.Name), Size: header.Size, Mode: header.FileInfo().Mode() &^ (os.ModeSetuid | os.ModeSetgid | os.ModeSticky), Time: header.ModTime, Owner: tarOwner(header.Uname, header.Gname, header.Uid, header.Gid)}
 		switch header.Typeflag {
 		case tar.TypeDir:
 			entry.Dir, entry.Size = true, 0

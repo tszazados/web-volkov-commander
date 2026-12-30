@@ -2,7 +2,7 @@
 import { call } from "./api.js";
 import { baseName, openedArchives } from "./paths.js";
 /**
- * @typedef {{ fullName: string, name: string, ext: string, dir: boolean, size: number, date: Date, order: number, selected: boolean, mode: number, attributes?: number, sized?: boolean, group?: number }} Item
+ * @typedef {{ fullName: string, name: string, ext: string, dir: boolean, size: number, date: Date, order: number, selected: boolean, mode: number, owner?: string, attributes?: number, sized?: boolean, group?: number }} Item
  * @typedef {{ device: string, mount: string, total: number, free: number, memory: number, memoryFree: number, dirinfo: string | null, local?: boolean, helper?: string, network?: string }} Info
  * @typedef {{ device: string, path: string, type: string, total: number, free: number }} Drive
  * @typedef {"name" | "ext" | "time" | "size" | "unsorted"} Sort
@@ -25,7 +25,8 @@ export async function listDirectory(path) {
 }
 
 /**
- * @typedef {{ name: string, dir: boolean, size: number, time: number, mode: number, attributes?: number, group?: number }} RawItem
+ * @typedef {{ name: string, dir: boolean, size: number, time: number, mode: number, owner?: string, attributes?: number, group?: number }} RawItem
+ * Az owner "felhasználó:csoport" alakú; nincs, ha nem tudni.
  * A név a keresés találatainál mappával együtt van: "alma/körte.txt".
  * @param {RawItem} raw @param {number} order @returns {Item}
  */
@@ -42,6 +43,7 @@ export function makeItem(raw, order) {
     order,
     selected: false,
     mode: raw.mode ?? 0,
+    ...(raw.owner ? { owner: raw.owner } : {}),
     ...(raw.attributes === undefined ? {} : { attributes: raw.attributes }),
     group: raw.group,
   };

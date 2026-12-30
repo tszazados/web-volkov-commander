@@ -12,7 +12,8 @@ behind it) · **[Download](https://github.com/tszazados/web-volkov-commander/rel
 
 - The keys you remember: F3 view, F4 edit, F5 copy, F6 move, F7 mkdir, F8 delete, Alt+F7 find, Ctrl+O and a real shell.
   Every key can be changed, and a command can have more than one. The mouse works too.
-- **Look for a command**: press Shift twice (or Ctrl+F9) and type what you want, like "color" or "sort size". It finds the menu items, and tells their keys.
+- **Look for a command**: press Shift twice (or Ctrl+F9, or F9, Search) and type what you want, like "color" or "sort size". It finds the menu items, and tells their keys.
+- **Four views of a panel**: full (name, size, date), brief and medium (three or two columns of names), and permissions (rights and owner).
 - **Archives as folders**: zip, 7z, rar, iso, tar, gz, bz2, xz, zst, with passwords. zip and tar can be changed in place, 7z
   and rar with 7-Zip or WinRAR installed. No UDF images.
 - **Viewer** (F3, quick view Ctrl+Q): text, hex, pictures, PDF, the text of docx, xlsx, pptx, odt, ods, odp, videos and music.

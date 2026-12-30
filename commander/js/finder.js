@@ -7,7 +7,7 @@ import { clamp, humanSize, printCentered, shorten } from "./text.js";
  * Alt+F7: a Find File eredményablaka (VCFIND.INC), és az azonos fájlok keresőjéé. A keresés a szerveren fut,
  * a találatok menet közben jönnek. A "tab" keresés közben a háttérbe küldi, a végén új fülre teszi, amit talált.
  * @typedef {import("./screen.js").Screen} Screen
- * @typedef {{ path: string, dir: boolean, size?: number, time?: number, mode?: number, attributes?: number, group?: number }} Found
+ * @typedef {{ path: string, dir: boolean, size?: number, time?: number, mode?: number, owner?: string, attributes?: number, group?: number }} Found
  * @typedef {{ action: "findfiles" | "duplicates", title: string, path: string, mask: string, text: string, options: import("./api.js").FindOptions }} Query
  * @typedef {"new" | "tab" | "goto" | "panel" | "quit"} Choice
  */
@@ -61,8 +61,8 @@ export class FindWindow {
       for await (const message of stream({ action, path, mask, text: btoa(String.fromCharCode(...bytes)), options: JSON.stringify(options) }, this.#controller.signal)) {
         if (message.version) version = message.version;
         if (version < needed) throw new Error("the helper program is too old for these options");
-        for (const { found, dir, size, time, mode, group } of message.found ? [/** @type {import("./api.js").FoundFile} */ (message)] : message.list ?? []) {
-          this.found.push({ path: found, dir: Boolean(dir), size, time, mode, group });
+        for (const { found, dir, size, time, mode, owner, group } of message.found ? [/** @type {import("./api.js").FoundFile} */ (message)] : message.list ?? []) {
+          this.found.push({ path: found, dir: Boolean(dir), size, time, mode, owner, group });
         }
         if (message.list) {
           this.#groups++;

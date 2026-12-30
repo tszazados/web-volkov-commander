@@ -6,7 +6,8 @@ import { clamp } from "./text.js";
  * @typedef {import("./screen.js").Screen} Screen
  * @typedef {{ text: string, action?: () => void, checked?: boolean, id?: string, label?: string }} MenuItem akció nélkül a tétel
  *   kikapcsolt; az id a parancsé (keys.js), a label a felirat a billentyű nélkül, és ahol a menün kívül is érthető
- * @typedef {{ title: string, items: (MenuItem | null)[] }} MenuColumn a null elválasztó vonal
+ * @typedef {{ title: string, items: (MenuItem | null)[], action?: () => void }} MenuColumn a null elválasztó vonal; akció csak annak
+ *   a címnek van, amelyik alatt nincs lista: ez maga a parancs
  */
 
 const BAR = 0x30;
@@ -23,13 +24,17 @@ export class Menu {
   #column = 0;
   /** A kiválasztott tétel, vagy -1, ha csak a felső sor aktív. */
   #item = -1;
+  /** Nyitott listáról léptek egy olyan címre, amelyik alatt nincs: a következőnél megint lenyílik. */
+  #passing = false;
   #build;
+  #done;
   /** Az utoljára rajzolt lista helye; ha nem fér ki, a top az első látható tétele. */
   #box = { x: 0, width: 0, top: 0, rows: 0 };
 
-  /** @param {() => MenuColumn[]} build az aktuális állapotnak megfelelő menü */
-  constructor(build) {
+  /** @param {() => MenuColumn[]} build az aktuális állapotnak megfelelő menü @param {() => void} done minden parancs után lefut */
+  constructor(build, done) {
     this.#build = build;
+    this.#done = done;
   }
 
   /** @param {number} column */
@@ -37,6 +42,7 @@ export class Menu {
     this.active = true;
     this.#column = column;
     this.#item = -1;
+    this.#passing = false;
   }
 
   /** Az egérrel megnyitott menü: a cím alatti lista azonnal lenyílik. @param {number} x @param {number} column ha nem egy címre mutat */
@@ -65,7 +71,10 @@ export class Menu {
     const { kind, x, y } = mouse;
     if (kind === "wheel") return this.#item >= 0 ? (mouse.wheel > 0 ? "ArrowDown" : "ArrowUp") : "";
     if (kind === "down" && mouse.button !== 0) return "Escape";
-    if (y === 0) return this.#titleAt(x) || !isClick(mouse) ? "" : "Escape";
+    if (y === 0) {
+      if (!this.#titleAt(x)) return isClick(mouse) ? "Escape" : "";
+      return kind === "up" && this.#build()[this.#column].action ? "Enter" : "";
+    }
     const items = this.#build()[this.#column].items;
     const inside = this.#item >= 0 && x >= this.#box.x && x < this.#box.x + this.#box.width && y >= 1 && y <= this.#box.rows + 2;
     if (!inside) return isClick(mouse) ? "Escape" : "";
@@ -78,7 +87,7 @@ export class Menu {
   /** @param {string} key */
   key(key) {
     const columns = this.#build();
-    const items = columns[this.#column].items;
+    const { items, action } = columns[this.#column];
     const opened = this.#item >= 0;
 
     switch (key) {
@@ -86,10 +95,12 @@ export class Menu {
       case "ArrowRight": {
         const step = key === "ArrowLeft" ? columns.length - 1 : 1;
         this.#column = (this.#column + step) % columns.length;
-        if (opened) this.#item = next(columns[this.#column].items, -1, 1);
+        if (opened || this.#passing) this.#item = next(columns[this.#column].items, -1, 1);
+        this.#passing = (opened || this.#passing) && this.#item < 0;
         return;
       }
       case "ArrowDown":
+        if (action) return this.#run({ text: "", action });
         this.#item = next(items, this.#item, 1);
         return;
       case "ArrowUp":
@@ -104,7 +115,8 @@ export class Menu {
         if (opened) this.#item = next(items, items.length, -1);
         return;
       case "Enter":
-        if (opened) this.#run(items[this.#item]);
+        if (action) this.#run({ text: "", action });
+        else if (opened) this.#run(items[this.#item]);
         else this.#item = next(items, -1, 1);
         return;
       case "Escape":
@@ -122,8 +134,10 @@ export class Menu {
     } else {
       const column = columns.findIndex(({ title }) => title[0] === letter);
       if (column < 0) return;
+      const { items: list, action: command } = columns[column];
+      if (command) return this.#run({ text: "", action: command });
       this.#column = column;
-      this.#item = next(columns[column].items, -1, 1);
+      this.#item = next(list, -1, 1);
     }
   }
 
@@ -131,6 +145,7 @@ export class Menu {
   #run(item) {
     this.active = false;
     item?.action?.();
+    this.#done();
   }
 
   /** @param {Screen} screen */
@@ -187,11 +202,11 @@ export class Menu {
 /** @param {string} text */
 const hotLetter = (text) => text.match(/[A-Z]/)?.[0];
 
-/** A következő választható tétel körbeforgással. @param {(MenuItem | null)[]} items @param {number} from @param {1 | -1} step */
+/** A következő választható tétel körbeforgással; -1, ha a lista üres. @param {(MenuItem | null)[]} items @param {number} from @param {1 | -1} step */
 function next(items, from, step) {
   for (let i = 1; i <= items.length; i++) {
     const index = (from + step * i + items.length * 2) % items.length;
     if (items[index]?.action) return index;
   }
-  return 0;
+  return items.length ? 0 : -1;
 }

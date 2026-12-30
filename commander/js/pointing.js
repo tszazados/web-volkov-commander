@@ -81,7 +81,8 @@ export function panelMouse(panel, mouse) {
     app.speed = null;
     state.active = panels.indexOf(panel);
     if (panel.kind === "tree") followTree(panel);
-    if (panel.kind === "files" && !panel.brief && y === 1 && button === 0) setSort(panel, /** @type {const} */ (["name", "size", "time", "time"])[panel.columnAt(x)]);
+    const sort = panel.kind === "files" && y === 1 && button === 0 ? panel.sortAt(x) : null;
+    if (sort) setSort(panel, sort);
   }
   const index = panel.indexAt(x, y);
   if (index >= 0) {

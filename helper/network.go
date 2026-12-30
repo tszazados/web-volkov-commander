@@ -379,7 +379,7 @@ func (s *session) dial(target site, accept string) error {
 		close(closed)
 	}()
 	go keepSession(client, closed)
-	s.use(client, sftpFiles{target.Name, files}, func() bool {
+	s.use(client, sftpFiles{target.Name, files, &sftpAccounts{}}, func() bool {
 		select {
 		case <-closed:
 			return false

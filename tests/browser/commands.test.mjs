@@ -71,13 +71,15 @@ test("no command throws, whatever is under the cursor", { skip }, async () => {
 
 test("every item of the menus", { skip }, async () => {
   await t.open();
-  const count = await t.run(`const { menu } = await import("./menus.js"); menu.open(0); const found = menu.menus?.length ?? 5; return found`);
+  const count = await t.run(`const { menu } = await import("./menus.js"); menu.open(0); const found = menu.menus?.length ?? 6; return found`);
   await t.press("Escape");
   await close();
   for (let column = 0; column < count; column++) {
     await t.press("F9");
     for (let i = 0; i < column; i++) await t.press("ArrowRight");
-    await t.press("ArrowDown", "Escape", "Escape");
+    await t.press("ArrowDown");
+    if (column === count - 1) await t.see("Look for a command"); // a Search alatt nincs lista
+    await t.press("Escape", "Escape");
     await close();
   }
   assert.deepEqual(t.errors, []);

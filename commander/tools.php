@@ -237,7 +237,8 @@ function findFiles(string $path, FindOptions $options): void
                     || ($options->text !== '' && fileContains($full, $options, $last) !== !$options->without)) {
                     continue;
                 }
-                send(['found' => $full, 'dir' => $isDir, 'size' => $isDir ? 0 : $stat['size'], 'time' => $stat['mtime'], 'mode' => $stat['mode'] & 07777]);
+                send(['found' => $full, 'dir' => $isDir, 'size' => $isDir ? 0 : $stat['size'], 'time' => $stat['mtime'], 'mode' => $stat['mode'] & 07777,
+                    'owner' => ownerOf($stat)]);
                 if (++$found >= FOUND_LIMIT) {
                     send(['done' => true, 'limit' => true]);
                     return;

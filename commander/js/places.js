@@ -64,7 +64,7 @@ async function renew(panel) {
 export function resultsTab(side) {
   if (!state.tabs || tabs[side].length >= MAX_TABS) return null;
   const next = new Panel();
-  Object.assign(next, { brief: panels[side].brief, sort: panels[side].sort, showHidden: panels[side].showHidden });
+  Object.assign(next, { view: panels[side].view, sort: panels[side].sort, showHidden: panels[side].showHidden });
   tabs[side].push(next);
   return next;
 }
@@ -76,7 +76,7 @@ export async function newTab(panel) {
   const item = panel.currentItem;
   const inside = item?.dir && item.fullName !== "..";
   const next = new Panel();
-  Object.assign(next, { brief: panel.brief, sort: panel.sort, showHidden: panel.showHidden, filter: { ...panel.filter } });
+  Object.assign(next, { view: panel.view, sort: panel.sort, showHidden: panel.showHidden, filter: { ...panel.filter } });
   if (!(await open(next, inside ? joinPath(panel.path, item.fullName) : panel.path, inside ? undefined : item?.fullName))) return;
   const side = sideOf(panel); // közben felcserélhették vagy be is zárhatták
   if (side < 0 || tabs[side].length >= MAX_TABS) return;

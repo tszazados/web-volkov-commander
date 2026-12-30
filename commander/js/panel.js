@@ -1,8 +1,8 @@
 // @ts-check
-import { maskToRegExp, sortItems, isHidden } from "./files.js";
+import { ARCHIVE, HIDDEN, maskToRegExp, READONLY, sortItems, SYSTEM, isHidden } from "./files.js";
 import { LOCK } from "./glyphs.js";
 import { highlight, toneOf } from "./highlight.js";
-import { baseName, placedPath, placeOf } from "./paths.js";
+import { baseName, isLocal, placedPath, placeOf } from "./paths.js";
 import { NAME, VERSION } from "./version.js";
 import { clamp, groupDigits, humanSize, printCentered, shorten } from "./text.js";
 /**
@@ -16,7 +16,11 @@ import { clamp, groupDigits, humanSize, printCentered, shorten } from "./text.js
  * @typedef {import("./files.js").Item} Item
  * @typedef {import("./files.js").Info} Info
  * @typedef {import("./files.js").Sort} Sort
+ * @typedef {"brief" | "medium" | "full" | "rights"} View brief: három, medium: két névoszlop; a rights a jogokat és a tulajdonost mutatja
  */
+
+/** @type {View[]} */
+export const VIEWS = ["brief", "medium", "full", "rights"];
 
 // A Volkov Commander színbájtjai (VC.ASM, Palets).
 const NORMAL = 0x1b;
@@ -45,7 +49,7 @@ export class Panel {
   /** A gyorskereső szűrése: amíg él, csak a neki megfelelő nevek látszanak. @type {Search | null} */
   narrow = null;
   showHidden = true;
-  brief = false;
+  view = /** @type {View} */ ("full");
   /** Csak olvasható helyen áll: lakat van a címében. */
   locked = false;
   visible = true;
@@ -66,6 +70,7 @@ export class Panel {
   request = 0;
 
   #starts = /** @type {number[]} */ ([]); // az oszlopok kezdete az utolsó rajzoláskor
+  #columns = /** @type {Column[]} */ ([]); // és hogy mik azok
   #rows = 1; // egy oszlop magassága az utolsó rajzoláskor
   /** Nem ezen a panelen állunk, és a kerékkel elgörgették: amíg a kurzor ezen a tételen marad, nem kell látszania. -1: nincs ilyen. */
   #parked = -1;
@@ -173,18 +178,25 @@ export class Panel {
     this.#selectionChanged();
   }
 
+  /** Hány oszlopban állnak a nevek. */
+  get nameColumns() {
+    return this.view === "brief" ? 3 : this.view === "medium" ? 2 : 1;
+  }
+
   /** Az utolsó rajzolás szerint a hely tétele, vagy -1. @param {number} x @param {number} y */
   indexAt(x, y) {
     const row = y - 2;
     if (this.kind !== "files" || row < 0 || row >= this.#rows) return -1;
-    const column = this.brief ? this.#starts.findLastIndex((start) => x >= start) : 0;
+    const column = this.nameColumns > 1 ? this.#starts.findLastIndex((start) => x >= start) : 0;
     const index = this.top + Math.max(0, column) * this.#rows + row;
     return index < this.items.length ? index : -1;
   }
 
-  /** Az oszlopa a Full nézetben: 0 név, 1 méret, 2 dátum, 3 idő. @param {number} x */
-  columnAt(x) {
-    return Math.max(0, this.#starts.findLastIndex((start) => x >= start));
+  /** Ami szerint az itt lévő oszlopcím rendez; null, ha semmi szerint. @param {number} x @returns {Sort | null} */
+  sortAt(x) {
+    if (this.nameColumns > 1) return null;
+    const column = this.#columns[Math.max(0, this.#starts.findLastIndex((start) => x >= start))];
+    return column ? SORT_OF[column] ?? null : null;
   }
 
   /**
@@ -193,7 +205,7 @@ export class Panel {
    */
   scrollBy(rows, active) {
     if (active && this.items.length <= this.#page) return this.move(rows);
-    this.top = clamp(this.top + rows * (this.brief ? 3 : 1), 0, Math.max(0, this.items.length - this.#page));
+    this.top = clamp(this.top + rows * this.nameColumns, 0, Math.max(0, this.items.length - this.#page));
     if (active) this.current = clamp(this.current, this.top, this.top + this.#page - 1);
     else this.#parked = this.current;
     this.#scroll();
@@ -305,7 +317,7 @@ export class Panel {
   // --------------------------------------------------------------- Mozgás
 
   get #page() {
-    return this.brief ? this.#rows * 3 : this.#rows;
+    return this.#rows * this.nameColumns;
   }
 
   #scroll() {
@@ -348,9 +360,9 @@ export class Panel {
     this.#scroll();
   }
 
-  /** Brief nézetben egy oszloppal balra. */
+  /** Ha több névoszlop van, eggyel balra. */
   left() {
-    if (!this.brief) return;
+    if (this.nameColumns < 2) return;
     if (this.current - this.top < this.#rows) {
       if (this.top < this.#rows) return this.home();
       this.top -= this.#rows;
@@ -358,10 +370,10 @@ export class Panel {
     this.move(-this.#rows);
   }
 
-  /** Brief nézetben egy oszloppal jobbra. */
+  /** Ha több névoszlop van, eggyel jobbra. */
   right() {
-    if (!this.brief) return;
-    if (this.current - this.top >= 2 * this.#rows) this.top += this.#rows;
+    if (this.nameColumns < 2) return;
+    if (this.current - this.top >= (this.nameColumns - 1) * this.#rows) this.top += this.#rows;
     this.move(this.#rows);
   }
 
@@ -414,9 +426,11 @@ export class Panel {
 
   /** @param {Screen} screen @param {number} x @param {number} width @param {number} height @param {boolean} active @param {boolean} miniStatus */
   #drawFiles(screen, x, width, height, active, miniStatus) {
+    const names = this.nameColumns;
     const full = fullColumns(width);
-    const widths = this.brief ? briefColumns(width) : full;
+    const [columns, widths] = names > 1 ? nameColumns(width, names) : this.view === "rights" ? rightsColumns(width) : [FULL, full];
     const starts = columnStarts(x, widths);
+    this.#columns = columns;
     this.#starts = starts;
     this.#rows = height - (miniStatus ? 5 : 3);
     if (active) this.#parked = -1;
@@ -431,19 +445,19 @@ export class Panel {
     for (const start of starts.slice(1)) screen.printAt(start - 1, bottom, miniStatus ? "┴" : "╧");
 
     screen.attr(TITLE);
-    const titles = this.brief ? ["Name", "Name", "Name"] : ["Name", "Size", "Date", "Time"];
-    titles.forEach((title, i) => screen.printAt(starts[i] + Math.ceil(widths[i] / 2) - 2, 1, title));
+    columns.forEach((title, i) => screen.printAt(starts[i] + Math.ceil((widths[i] - title.length) / 2), 1, title));
 
     for (let i = 0; i < this.#page; i++) {
       const item = this.items[this.top + i];
       if (!item) break;
-      const column = this.brief ? Math.floor(i / this.#rows) : 0;
+      const column = Math.floor(i / this.#rows);
       const y = 2 + (i % this.#rows);
       const cursor = active && this.top + i === this.current;
       screen.attr(cursor ? (item.selected ? CURSOR_SELECTED : CURSOR) : item.selected ? SELECTED : (item.group ?? 0) % 2 ? OTHER_GROUP : NORMAL);
       screen.printAt(starts[column], y, nameCell(item, widths[column]));
-      if (!this.brief) printDetails(screen, starts, full, y, item);
-      screen.colorize(starts[column], y, this.brief ? widths[column] : width - 2);
+      if (this.view === "rights") this.#printRights(screen, starts, widths, y, item);
+      else if (names < 2) printDetails(screen, starts, full, y, item);
+      screen.colorize(starts[column], y, names > 1 ? widths[column] : width - 2);
       const tone = highlight.on && !cursor && !item.selected && item.group === undefined ? toneOf(item) : 0; // a csoportoknak saját színük van
       if (!tone) continue;
       screen.attr(tone);
@@ -451,6 +465,16 @@ export class Panel {
     }
 
     if (miniStatus) this.#drawStatus(screen, x, width, height - 2, full);
+  }
+
+  /** A méret (ha elfér), a jogok és a tulajdonos. @param {Screen} screen @param {number[]} starts @param {number[]} widths @param {number} y @param {Item} item */
+  #printRights(screen, starts, widths, y, item) {
+    // A böngésző a helyi mappák fájljainak jogait nem árulja el, a pótlásukra írt számot ne higgye el senki.
+    const unknown = isLocal(this.path) || isLocal(item.fullName) || (!item.mode && !item.owner && item.attributes === undefined);
+    const texts = { Size: sizeCell(item, widths[1]), Rights: unknown ? "" : rightsText(item), Owner: item.owner ?? "" };
+    this.#columns.forEach((column, i) => {
+      if (column in texts) screen.printAt(starts[i], y, shorten(texts[/** @type {keyof typeof texts} */ (column)], widths[i]).padEnd(widths[i]));
+    });
   }
 
   /** @param {Screen} screen @param {number} x @param {number} width @param {number} y @param {number[]} full */
@@ -567,6 +591,13 @@ export class Panel {
   }
 }
 
+/** @typedef {"Name" | "Size" | "Date" | "Time" | "Rights" | "Owner"} Column */
+
+/** @type {Column[]} */
+const FULL = ["Name", "Size", "Date", "Time"];
+/** Az oszlop címére kattintva ez lesz a rendezés. @type {Partial<Record<Column, Sort>>} */
+const SORT_OF = { Name: "name", Size: "size", Date: "time", Time: "time" };
+
 /** @param {Item[]} items */
 const sum = (items) => ({ count: items.length, bytes: items.reduce((total, item) => total + item.size, 0) });
 
@@ -576,10 +607,28 @@ function fullColumns(width) {
   return [width - 5 - size - 8 - 6, size, 8, 6];
 }
 
-/** Három névoszlop; 40 szélesnél 12/12/12. @param {number} width */
-function briefColumns(width) {
-  const base = Math.floor((width - 4) / 3);
-  return [base, base, width - 4 - 2 * base];
+/** Csupa név; 40 szélesnél 12/12/12 vagy 18/19. @param {number} width @param {number} count @returns {[Column[], number[]]} */
+function nameColumns(width, count) {
+  const room = width - 1 - count;
+  const base = Math.floor(room / count);
+  return [Array(count).fill("Name"), [...Array(count - 1).fill(base), room - (count - 1) * base]];
+}
+
+/** Keskeny panelen a méret csak az állapotsorban látszik. @param {number} width @returns {[Column[], number[]]} */
+function rightsColumns(width) {
+  if (width < 60) return [["Name", "Rights", "Owner"], [width - 4 - 9 - 13, 9, 13]];
+  return [["Name", "Size", "Rights", "Owner"], [width - 5 - 12 - 9 - 17, 12, 9, 17]];
+}
+
+/** Mint az ls-ben: rwxr-xr-x; Windowson, ahol ilyen nincs, az attribútumok betűi. @param {Item} item */
+export function rightsText({ mode, attributes }) {
+  if (attributes !== undefined) return /** @type {const} */ ([[READONLY, "R"], [HIDDEN, "H"], [SYSTEM, "S"], [ARCHIVE, "A"]]).map(([bit, letter]) => (attributes & bit ? letter : "-")).join("");
+  return [6, 3, 0].map((shift, i) => {
+    const special = mode & (0o4000 >> i);
+    const run = mode & (1 << shift);
+    const mark = i < 2 ? "s" : "t";
+    return `${mode & (4 << shift) ? "r" : "-"}${mode & (2 << shift) ? "w" : "-"}${special ? (run ? mark : mark.toUpperCase()) : run ? "x" : "-"}`;
+  }).join("");
 }
 
 /** @param {number} x @param {number[]} widths */
@@ -593,13 +642,16 @@ function nameCell(item, width) {
 
 /** Méret, dátum, idő. @param {Screen} screen @param {number[]} starts @param {number[]} widths @param {number} y @param {Item} item */
 function printDetails(screen, starts, widths, y, item) {
-  const size = item.dir && !item.sized ? (item.fullName === ".." ? "▶UP--DIR◀" : "▶SUB-DIR◀") : formatSize(item.size, widths[1]);
-  screen.printAt(starts[1], y, size.padStart(widths[1]));
+  screen.printAt(starts[1], y, sizeCell(item, widths[1]));
   // A helyi mappáknak nincs ideje; az üres marad.
   const known = item.date.getTime() !== 0;
   screen.printAt(starts[2], y, known ? formatDate(item.date) : " ".repeat(8));
   screen.printAt(starts[3], y, (known ? formatTime(item.date) : "").padStart(widths[3]));
 }
+
+/** @param {Item} item @param {number} width */
+const sizeCell = (item, width) =>
+  (item.dir && !item.sized ? (item.fullName === ".." ? "▶UP--DIR◀" : "▶SUB-DIR◀") : formatSize(item.size, width)).padStart(width);
 
 /** @param {number} size @param {number} width */
 function formatSize(size, width) {

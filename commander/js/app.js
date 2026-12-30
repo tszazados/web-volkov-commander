@@ -6,7 +6,7 @@ import { Dialog } from "./dialog.js";
 import { Form } from "./form.js";
 import { highlight } from "./highlight.js";
 import { KeyMap, keyText } from "./keys.js";
-import { Panel } from "./panel.js";
+import { Panel, VIEWS } from "./panel.js";
 import { Saver } from "./saver.js";
 import { Screen } from "./screen.js";
 import { syntax } from "./syntax.js";
@@ -239,7 +239,7 @@ function loadState() {
   };
   const load = (/** @type {Panel} */ panel, /** @type {any} */ from) => {
     if (typeof from.path === "string") panel.path = from.path;
-    panel.brief = from.brief === true;
+    panel.view = VIEWS.includes(from.view) ? from.view : from.brief === true ? "brief" : "full"; // a 0.33-ig csak a brief volt
     if (SORTS.includes(from.sort)) panel.sort = from.sort;
     if (["all", "exec", "custom"].includes(from.filter?.mode) && typeof from.filter.mask === "string") panel.filter = from.filter;
     panel.showHidden = settings.showHidden;
@@ -260,9 +260,9 @@ function loadState() {
 /** @param {boolean} [everything] kérésre akkor is, ha az automatikus mentés ki van kapcsolva */
 export function saveState(everything = state.autoSave) {
   const saved = panels.map((panel, i) => {
-    const { path, brief, kind, visible, sort, filter } = panel;
-    const others = tabs[i].length < 2 ? {} : { tab: tabs[i].indexOf(panel), tabs: tabs[i].map((tab) => ({ path: tab.path, brief: tab.brief, sort: tab.sort, filter: tab.filter })) };
-    return { path, brief, kind, visible, sort, filter, ...others };
+    const { path, view, kind, visible, sort, filter } = panel;
+    const others = tabs[i].length < 2 ? {} : { tab: tabs[i].indexOf(panel), tabs: tabs[i].map((tab) => ({ path: tab.path, view: tab.view, sort: tab.sort, filter: tab.filter })) };
+    return { path, view, kind, visible, sort, filter, ...others };
   });
   let setup = { ...state, panels: saved, keys: keys.save() };
   if (!everything) { // a külön elmentett dolgok (kedvencek, sablonok, billentyűk) és maga a kapcsoló ilyenkor is megmaradnak

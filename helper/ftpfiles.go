@@ -35,6 +35,7 @@ type ftpInfo struct {
 	mode   os.FileMode
 	time   time.Time
 	target string // a link célja, ha tudjuk
+	owner  string // "felhasználó:csoport", ha a lista elárulja
 	rough  bool   // az idő csak percre vagy napra pontos
 	locked bool   // a kiszolgáló szerint nem írható
 }
@@ -44,7 +45,7 @@ func (i ftpInfo) Size() int64        { return i.size }
 func (i ftpInfo) Mode() os.FileMode  { return i.mode }
 func (i ftpInfo) ModTime() time.Time { return i.time }
 func (i ftpInfo) IsDir() bool        { return i.mode.IsDir() }
-func (i ftpInfo) Sys() any           { return nil }
+func (i ftpInfo) Sys() any           { return ownerName(i.owner) }
 
 type ftpListing struct {
 	at      time.Time
@@ -61,6 +62,7 @@ func factsInfo(line string) (info ftpInfo, name string, ok bool) {
 	}
 	info.time = time.Unix(0, 0)
 	kind, mode, dir := "", os.FileMode(0), false
+	owner, group := "", ""
 	for _, fact := range strings.Split(facts, ";") {
 		key, value, _ := strings.Cut(fact, "=")
 		switch strings.ToLower(key) {
@@ -76,9 +78,24 @@ func factsInfo(line string) (info ftpInfo, name string, ok bool) {
 			if bits, err := strconv.ParseUint(strings.TrimPrefix(value, "0o"), 8, 32); err == nil {
 				mode = fromUnixMode(uint32(bits))
 			}
+		case "unix.ownername":
+			owner = value
+		case "unix.owner", "unix.uid": // ha név is van, az a fontosabb
+			if owner == "" {
+				owner = value
+			}
+		case "unix.groupname":
+			group = value
+		case "unix.group", "unix.gid":
+			if group == "" {
+				group = value
+			}
 		case "perm":
 			info.locked = !strings.Contains(strings.ToLower(value), "w")
 		}
+	}
+	if owner != "" {
+		info.owner = joinOwner(owner, group)
 	}
 	lower := strings.ToLower(kind)
 	switch {
@@ -126,7 +143,7 @@ func fromUnixMode(bits uint32) os.FileMode {
 }
 
 var (
-	unixLine = regexp.MustCompile(`^([-dlbcpsD])([-rwxsStTlL]{9})[+.@]?\s*\d*\s+(?:\S.*?\s+)??(?:\d+,\s*)?(\d+)\s+` +
+	unixLine = regexp.MustCompile(`^([-dlbcpsD])([-rwxsStTlL]{9})[+.@]?\s*\d*\s+(\S.*?\s+)??(?:\d+,\s*)?(\d+)\s+` +
 		`([A-Za-z]{3}\s+\d{1,2}|\d{1,2}\s+[A-Za-z]{3}|\d{4}-\d\d-\d\d)\s+(\d{1,2}:\d\d|\d{4}) (.+)$`)
 	dosLine = regexp.MustCompile(`^(\d\d)-(\d\d)-(\d{2,4})\s+(\d\d):(\d\d)\s*([AaPp][Mm])?\s+(<DIR>|<JUNCTION>|<SYMLINKD?>|[\d,.]+)\s+(.+)$`)
 )
@@ -134,8 +151,11 @@ var (
 // listLine: a LIST egy sora; az idő a kiszolgáló órája szerint, UTC-nek véve.
 func listLine(line string, now time.Time) (ftpInfo, bool) {
 	if match := unixLine.FindStringSubmatch(line); match != nil {
-		info := ftpInfo{name: match[6], time: listTime(match[4], match[5], now), rough: true}
-		info.size, _ = strconv.ParseInt(match[3], 10, 64)
+		info := ftpInfo{name: match[7], time: listTime(match[5], match[6], now), rough: true}
+		info.size, _ = strconv.ParseInt(match[4], 10, 64)
+		if owner := strings.Fields(match[3]); len(owner) == 1 || len(owner) == 2 {
+			info.owner = strings.Join(owner, ":")
+		}
 		for i, char := range match[2] {
 			if char != '-' && char != 'S' && char != 'T' {
 				info.mode |= 1 << (8 - i)

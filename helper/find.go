@@ -407,6 +407,9 @@ func describe(fs filesystem, path string, info os.FileInfo) map[string]any {
 		size = 0
 	}
 	found := map[string]any{"found": fs.client(path), "dir": info.IsDir(), "size": size, "time": info.ModTime().Unix(), "mode": unixMode(info)}
+	if owner := ownerOf(fs, info); owner != "" {
+		found["owner"] = owner
+	}
 	if attributes := fileAttributes(info); attributes != nil {
 		found["attributes"] = *attributes
 	}

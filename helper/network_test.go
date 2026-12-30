@@ -395,6 +395,11 @@ func testFiles(t *testing.T, native string) {
 	if len(items) != 5 || items["link"]["dir"] != true || items["broken"]["dir"] != false || items[".."] == nil || items["run.sh"]["mode"] != float64(0o755) {
 		t.Fatalf("list: %v", items)
 	}
+	if local := call(t, map[string]string{"action": "list", "path": toClient(root) + "/a"})["items"].([]any); runtime.GOOS != "windows" {
+		if owner := local[0].(map[string]any)["owner"]; owner == nil || items[".."]["owner"] != owner {
+			t.Fatalf("owner: %v, over SFTP %v", owner, items[".."]["owner"])
+		}
+	}
 	for _, item := range call(t, map[string]string{"action": "list", "path": "net:work/"})["items"].([]any) {
 		if item.(map[string]any)["name"] == ".." {
 			t.Fatal("the root has a parent")

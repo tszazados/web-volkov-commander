@@ -16,6 +16,8 @@ import (
 type sftpFiles struct {
 	site string
 	conn *sftp.Client
+	// A kapcsolat elején olvasott nevek a tulajdonosokhoz.
+	accounts *sftpAccounts
 }
 
 func (f sftpFiles) Lstat(name string) (os.FileInfo, error)     { return f.conn.Lstat(name) }

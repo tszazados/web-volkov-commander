@@ -41,7 +41,14 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   of the server. pc: is this computer, net:name a network connection (SFTP,
   FTPS, FTP) or a phone, L: a local folder.
 
-**Look for a command** (Shift twice, or Ctrl+F9)
+**Views of a panel** (F9, Left and Right)
+  Brief          Three columns of names      Full          Name, size, date, time
+  Medium         Two columns, longer names   Permissions   Name, size, rights, owner
+  In Permissions the rights are like rwxr-xr-x, the owner is user:group. On
+  Windows there are the letters of read-only, hidden, system and archive.
+  Clicking on the title of a column sorts by it (name, size, date, time).
+
+**Look for a command** (Shift twice, or Ctrl+F9, or F9, Search)
   Type some letters of what you want: "color", "sort size", "zip". It looks
   through the menus of F9, and the commands that have only a key. The row tells
   the menu, the letter there (yellow) and the keys. Enter does it. Faint ones

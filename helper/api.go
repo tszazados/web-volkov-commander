@@ -253,6 +253,8 @@ type listItem struct {
 	Size int64   `json:"size"`
 	Time float64 `json:"time"`
 	Mode uint32  `json:"mode"`
+	// "felhasználó:csoport"; üres, ha nem tudni.
+	Owner string `json:"owner,omitempty"`
 	// A Windows attribútumai (írásvédett, rejtett, rendszer, archiválandó); másutt nincs.
 	Attributes *uint32 `json:"attributes,omitempty"`
 }
@@ -291,10 +293,10 @@ func listAction(q request) (any, error) {
 	}
 	_, archived := fs.(*archiveFiles)
 	if remoteRoot := strings.HasPrefix(value, networkPrefix) && path == "/" && !archived; !remoteRoot && !isRootPath(value) {
-		items = append(items, listItem{Name: "..", Dir: true, Time: float64(info.ModTime().Unix()), Mode: uint32(info.Mode().Perm())})
+		items = append(items, listItem{Name: "..", Dir: true, Time: float64(info.ModTime().Unix()), Mode: uint32(info.Mode().Perm()), Owner: ownerOf(fs, info)})
 	}
 	for _, info := range fs.follow(path, entries) {
-		item := listItem{Name: info.Name(), Dir: info.IsDir(), Time: float64(info.ModTime().Unix()), Mode: unixMode(info), Attributes: fileAttributes(info)}
+		item := listItem{Name: info.Name(), Dir: info.IsDir(), Time: float64(info.ModTime().Unix()), Mode: unixMode(info), Owner: ownerOf(fs, info), Attributes: fileAttributes(info)}
 		if !item.Dir {
 			item.Size = info.Size()
 		}

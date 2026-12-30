@@ -139,3 +139,44 @@ test("the top line of a panel tells the server", { skip }, async () => {
   await t.see(`All files in 127.0.0.1:${t.files}`);
   assert.deepEqual(t.errors, []);
 });
+
+test("Search in the menu bar has no list: it is the command itself", { skip }, async () => {
+  await t.open();
+  await t.press("F9");
+  await t.see(/Right +Search/);
+  await t.press("S");
+  await t.see(TITLE);
+  await t.press("Escape", "F9", "ArrowLeft", "Enter");
+  await t.see(TITLE);
+  await t.press("Escape", "F9", "ArrowDown", "ArrowLeft"); // nyitott listáról: csak áll rajta, és a következő lista megint nyílik
+  await t.see(/Right +Search/);
+  await t.see(TITLE, false);
+  await t.see("On/Off", false);
+  await t.press("ArrowLeft");
+  await t.see("On/Off");
+  await t.press("Escape");
+
+  const click = async (/** @type {string[]} */ ...types) => {
+    const at = await t.run(`const { screen } = await import("./app.js"); const { left, top, width, height } = screen.cellBox(55, 0, 1, 1); return { x: left + width / 2, y: top + height / 2 }`);
+    for (const type of types) await t.page("Input.dispatchMouseEvent", { type, ...at, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+  };
+  await t.press("F9");
+  await click("mousePressed", "mouseReleased");
+  await t.see(TITLE);
+  await t.press("Escape");
+  await t.see(TITLE, false);
+  assert.deepEqual(t.errors, []);
+});
+
+test("the permissions view shows the owner, and it is remembered", { skip }, async () => {
+  await t.open();
+  await t.press("F9", "L", "P");
+  await t.see(/║b +txt│.*rw-r--r--│\w+:\w+/);
+  await until(async () => (await saved()).panels[0].view === "rights", "the view is saved");
+  await t.press("Ctrl+b"); // az almappák fájljainál is
+  await t.see(/║sub\/a +txt│.*rw-r--r--│\w+:\w+/);
+  await t.press("Escape", "F9", "L", "E");
+  await until(async () => (await saved()).panels[0].view === "medium", "two columns of names");
+  assert.equal((await t.text()).split("\n")[1].match(/Name/g)?.length, 3); // a jobb panelé a harmadik
+  assert.deepEqual(t.errors, []);
+});

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { after, before, test } from "node:test";
-import { COMMANDS, defaultKey } from "../../commander/js/keys.js";
+import { COMMANDS, defaultKeys } from "../../commander/js/keys.js";
 import { skip, start, until } from "./browser.mjs";
 
 /** @type {Awaited<ReturnType<typeof start>>} */
@@ -15,6 +15,8 @@ before(async () => {
 });
 after(() => t?.stop());
 
+/** Az utolsó: a kétszeri Shift helyett is legyen egy. @param {string} id */
+const defaultKey = (id) => defaultKeys("panel", id).at(-1) ?? "";
 /** Aminek alapból nincs billentyűje, az itt kap egyet. */
 const free = [..."bcdeghijklmnopqrstuvwxyz0123456789"];
 const keys = Object.fromEntries(COMMANDS.panel.filter(({ id }) => !defaultKey(id)).map(({ id }) => [id, `Alt+${free.shift()}`]));
@@ -40,7 +42,7 @@ test("the windows of the commands", { skip }, async () => {
     ["Ctrl+a", "attributes"], ["#share", "Download link"], ["#checksums", "SHA-256 checksums"], ["F9", "Commands"], ["Ctrl+f", "Filter"],
     ["Alt+F1", "Choose left drive"], ["Alt+F2", "Choose right drive"], ["Alt+F5", "Memory Info"], ["Alt+F7", "Containing:"], ["Alt+F8", "history"], ["Alt+F10", "Choose Directory"], ["Alt+F12", "Recent directories"], ["Ctrl+g", "Execute on each file"],
     ["Ctrl+d", "Favorite directories"], ["#sync", "Synchronize"], ["#trash", "Trash"], ["#jobs", "Nothing is running in the background"], ["#duplicates", "Files are the same if all of their content is."],
-    ["#colors", "Colors"], ["#configuration", "Configuration"], ["#keys", "Panels and command line"],
+    ["#colors", "Colors"], ["#configuration", "Configuration"], ["#keys", "Panels and command line"], ["#palette", "Look for a command"],
   ];
   for (const [id, text] of windows) {
     await t.press("End", keys[id] ?? defaultKey(id));

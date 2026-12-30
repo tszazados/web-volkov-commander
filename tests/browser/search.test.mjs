@@ -29,7 +29,7 @@ test("the results go into the panel", { skip }, async () => {
   await t.see("3 files found.");
   await t.press("p");
   await t.see(/^║a\/b\/two +txt│/m);
-  assert.deepEqual(await tabs(), [[`>Found: *.txt in ${t.files}`], [">"]]);
+  assert.deepEqual(await tabs(), [[`>Found: *.txt in 127.0.0.1:${t.files}`], [">"]]);
 });
 
 test("a search that is ready can go on a new tab", { skip }, async () => {
@@ -38,7 +38,7 @@ test("a search that is ready can go on a new tab", { skip }, async () => {
   await t.see("[ new Tab ]");
   await t.press("t");
   await t.see(`2:Found: *.txt in`);
-  assert.deepEqual(await tabs(), [["", `>Found: *.txt in ${t.files}`], [">"]]);
+  assert.deepEqual(await tabs(), [["", `>Found: *.txt in 127.0.0.1:${t.files}`], [">"]]);
 });
 
 test("searches go on in the background, beside each other, and open a tab at the end", { skip }, async () => {
@@ -63,7 +63,7 @@ test("searches go on in the background, beside each other, and open a tab at the
   await t.see(/^║three +txt│/m); // a panel maradt, ahol volt
   first();
   await t.see(" 3:*.txt ");
-  assert.deepEqual(await tabs(), [[">", `Found: *.md in ${t.files}`, `Found: *.txt in ${t.files}`], [">"]]);
+  assert.deepEqual(await tabs(), [[">", `Found: *.md in 127.0.0.1:${t.files}`, `Found: *.txt in 127.0.0.1:${t.files}`], [">"]]);
   await t.see("Find File: 3 found");
   await t.press("Ctrl+3");
   await t.see(/^║a\/b\/two +txt│/m);
@@ -91,7 +91,7 @@ test("the window of a search in the background", { skip }, async () => {
   assert.deepEqual(await tabs(), [[">"], [">"]]); // nézik: nem kell fül
   await t.press("p");
   await t.see(/^║a\/b\/two +txt│/m);
-  assert.deepEqual(await tabs(), [[`>Found: *.txt in ${t.files}`], [">"]]);
+  assert.deepEqual(await tabs(), [[`>Found: *.txt in 127.0.0.1:${t.files}`], [">"]]);
 });
 
 test("without tabs the results wait among the jobs", { skip }, async () => {

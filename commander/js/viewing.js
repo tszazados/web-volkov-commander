@@ -236,7 +236,6 @@ async function search(next) {
 export const viewerActions = {
   "Escape": () => { app.viewer = null; },
   "F3": () => { app.viewer = null; },
-  "F10": () => { app.viewer = null; },
   "F2": () => app.viewer?.toggleWrap(),
   "F4": viewRaw,
   "Enter": viewRaw,

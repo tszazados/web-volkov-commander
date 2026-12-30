@@ -239,7 +239,7 @@ export async function start({ rate = 0 } = {}) {
     return last;
   };
 
-  const CODES = { Enter: 13, Escape: 27, Tab: 9, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34, Insert: 45, Delete: 46, Backspace: 8 };
+  const CODES = { Enter: 13, Escape: 27, Tab: 9, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34, Insert: 45, Delete: 46, Backspace: 8, Shift: 16 };
   /** @param {string[]} names pl. "F5", "Shift+F3", "Ctrl+k" */
   const press = async (...names) => {
     for (const name of names) {

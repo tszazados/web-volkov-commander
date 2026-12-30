@@ -120,10 +120,8 @@ async function editorReplace() {
 /** @type {Record<string, (() => void) | undefined>} */
 export const editorActions = {
   "F2": () => void app.editor?.save(),
-  "Ctrl+s": () => void app.editor?.save(),
   "Shift+F2": () => void saveEditorAs(),
   "F7": () => void editorSearch(false),
-  "Ctrl+f": () => void editorSearch(false),
   "Shift+F7": () => void editorSearch(true),
   "Ctrl+h": () => void editorReplace(),
   "Escape": () => void closeEditor(),

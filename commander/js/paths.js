@@ -1,4 +1,5 @@
 // @ts-check
+import { shorten } from "./text.js";
 /**
  * Útvonalak. A szerver útvonalai /-rel kezdődnek; a böngészőben felvett helyi mappák meghajtóbetűvel:
  * "L:/alma/körte"; a segédprogram (a böngésző gépe) "pc:" előtaggal: "pc:/home/tib", "pc:/C:/Users";
@@ -70,6 +71,25 @@ export const nativePath = (path) => (isWindows(path) ? path.slice(4).replaceAll(
 
 /** Ahogyan a panelek tetején és a parancssorban látszik: a Windows mappái a saját írásmódjukkal. @param {string} path */
 export const shownPath = (path) => (isWindows(path) ? nativePath(path) : path);
+
+/** A szerver neve a panelek tetején: ahogy a címsorban van, akár IP-cím. A main.js átírhatja. */
+export const place = { host: globalThis.location?.hostname ?? "" };
+
+/** Ahol az útvonal van: "example.com:", "pc:", "net:munka", "L:". @param {string} path */
+export const placeOf = (path) => splitDrive(path).drive || (path !== TEMP && place.host ? `${place.host}:` : "");
+
+/**
+ * A panel tetejére: hogy hol van, és az útvonal; ha nem fér ki, a gép neve a hely felénél többet csak a rövid útvonaltól kap, és egészen szűk helyen kimarad.
+ * @param {string} path @param {number} [room]
+ */
+export function placedPath(path, room = Infinity) {
+  if (ownerOf(path) !== "server" || path === TEMP) return shorten(isWindows(path) ? `pc:${nativePath(path)}` : path, room);
+  const host = placeOf(path);
+  if (host.length + path.length <= room) return host + path;
+  if (room < 20) return shorten(path, room);
+  const name = shorten(host, Math.max(Math.floor(room / 2), room - path.length));
+  return name + shorten(path, room - name.length);
+}
 
 /** Parancssorba írva: ha kell, idézőjelek közt, a bash vagy (a Windows mappáiban) a cmd szabályai szerint. @param {string} text @param {string} folder ahol a parancs fut */
 export function quote(text, folder) {

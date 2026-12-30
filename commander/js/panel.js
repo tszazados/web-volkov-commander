@@ -2,7 +2,7 @@
 import { maskToRegExp, sortItems, isHidden } from "./files.js";
 import { LOCK } from "./glyphs.js";
 import { highlight, toneOf } from "./highlight.js";
-import { baseName, shownPath } from "./paths.js";
+import { baseName, placedPath, placeOf } from "./paths.js";
 import { NAME, VERSION } from "./version.js";
 import { clamp, groupDigits, humanSize, printCentered, shorten } from "./text.js";
 /**
@@ -394,7 +394,8 @@ export class Panel {
       lock(attr, x + 1 + at, text);
     }
     if (tabs.length) return;
-    const title = this.kind === "info" ? " Info " : this.kind === "view" ? " Quick view " : this.kind === "tree" ? " Tree " : ` ${this.title(width - 4)} `;
+    const title = this.kind === "info" ? " Info " : this.kind === "view" ? " Quick view "
+      : this.kind === "tree" ? ` ${shorten(`Tree ${placeOf(this.tree?.path ?? this.path)}`.trim(), width - 4)} ` : ` ${this.title(width - 4)} `;
     screen.attr(active ? CURSOR : NORMAL);
     printCentered(screen, x + width / 2, 0, title);
     lock(active ? CURSOR : NORMAL, x + width / 2 - Math.floor((title.length + 1) / 2), title);
@@ -407,7 +408,8 @@ export class Panel {
       ...(this.narrow ? [`${this.narrow.anywhere ? "*" : ""}${shorten(this.narrow.text, 12)}*`] : []),
     ];
     const filtered = (this.locked ? `${LOCK} ` : "") + masks.map((mask) => `${mask}  `).join("");
-    return shorten(filtered + shorten(this.results?.label ?? shownPath(this.path), Math.max(1, room - filtered.length)), room);
+    const left = Math.max(1, room - filtered.length);
+    return shorten(filtered + (this.results ? shorten(this.results.label, left) : placedPath(this.path, left)), room);
   }
 
   /** @param {Screen} screen @param {number} x @param {number} width @param {number} height @param {boolean} active @param {boolean} miniStatus */
@@ -556,7 +558,7 @@ export class Panel {
     if (other.kind === "files") {
       const { count, bytes } = other.#files;
       line(8, groupDigits(count), count === 1 ? " file uses " : " files use ", groupDigits(bytes), bytes === 1 ? " byte in" : " bytes in");
-      line(9, "", shorten(shownPath(other.path), width - 4));
+      line(9, "", placedPath(other.path, width - 4));
     }
     screen.attr(NORMAL);
     if (info.dirinfo === null) printCentered(screen, center, 12, "No `dirinfo' file in this directory");

@@ -37,6 +37,28 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Space          Size of the directory under the cursor, and down (when nothing
                  is typed; otherwise it is a space in the command line)
 
+  The top line tells where the panel is: it begins with the name or the address
+  of the server. pc: is this computer, net:name a network connection (SFTP,
+  FTPS, FTP) or a phone, L: a local folder.
+
+**Look for a command** (Shift twice, or Ctrl+F9)
+  Type some letters of what you want: "color", "sort size", "zip". It looks
+  through the menus of F9, and the commands that have only a key. The row tells
+  the menu, the letter there (yellow) and the keys. Enter does it. Faint ones
+  can't be used at the moment. It opens from the menu too.
+
+**Keys** (F9, Options, keyBoard)
+  Every command can have another key, or more than one: Enter changes a key,
+  Ins adds one more, Del takes it off, Backspace brings the original ones back.
+  The menus show the first one. Hold down Shift, Ctrl or Alt, and the bottom
+  line shows what the F keys do with it. Some commands are there a second time,
+  or have only that key:
+    Shift+F6   Multi-rename (Ctrl+M)       Ctrl+F3   Quick view (Ctrl+Q)
+    Shift+F7   All files below (Ctrl+B)    Ctrl+F7   Find duplicates
+    Shift+F10  Configuration               Ctrl+F11  Colors
+    Shift+F12  Compare directories         Ctrl+F12  Favorites (Ctrl+D)
+    Alt+F11    Hidden files on/off
+
 **Quick search** (Alt+letter, then go on typing)
   Up, Down steps between the files found, Enter opens one. In its window:
     Ctrl+A  anywhere: the text can be anywhere in the name, not only at its
@@ -46,7 +68,7 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   and shows every file again. Any other key works on the filtered list: Gray +
   selects, F5 copies from it. Then Esc brings the other files back.
 
-**Favorite directories** (Ctrl+D, when nothing is typed)
+**Favorite directories** (Ctrl+F12, or Ctrl+D when nothing is typed)
   Enter goes to one, or press the number before it. Ins adds the directory of
   the panel, Del removes one, F4 renames it, F6 moves it up. They can be on
   any drive, network connection or in an archive.
@@ -103,7 +125,7 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   drives have none: there F8 deletes permanently, after asking. If you never
   want the trash, turn it off in Configuration (F9, Options).
 
-**Multi-rename** (Ctrl+M, on the selected files)
+**Multi-rename** (Ctrl+M or Shift+F6, on the selected files)
   The new name is made of signs and your own text; the list shows the result.
   [N] name   [N2-5] its 2nd to 5th letter   [N-3-] its last three letters
   [E] extension   [P] directory's name   [C] counter   [C10+5:3] 010, 015, 020
@@ -135,11 +157,11 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   the list or to delete the files. Ctrl+PgUp goes to the directory of the file,
   Enter on .. leaves the panel. The browser remembers the list.
 
-**All files below** (Ctrl+B)
+**All files below** (Ctrl+B or Shift+F7)
   Shows the files of all subdirectories in one panel. Ctrl+B again goes back,
   Ctrl+R lists them again. At most 50 000 files are shown.
 
-**Find duplicates** (F9, Commands)
+**Find duplicates** (Ctrl+F7)
   Finds the files whose whole content is the same, whatever their names are.
   Empty files and links don't count. In the panel every second group has another
   color. "select Copies" (F9, Files) selects all but one of each group: the
@@ -229,7 +251,7 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   goes to its end. Ctrl+C stops it, the files left over too. Ctrl+O shows what
   the commands have written.
 
-**Colors** (F9, Options)
+**Colors** (Ctrl+F11)
   Blue is the original. The list shows each one at once: Enter keeps it, Esc
   goes back to the previous one. The output of the commands stays as it is.
   The names of the files are colored by their type: directories, programs,

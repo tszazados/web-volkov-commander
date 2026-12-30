@@ -530,8 +530,6 @@ export class Editor {
       "Delete": () => this.#selection ? this.insert("") : this.#change(this.#cursor, this.#stepped(1), ""),
       "Ctrl+g": () => edits.Delete(),
       "Ctrl+Backspace": () => this.#change(this.#word(-1), this.#cursor, ""),
-      "Ctrl+w": () => this.#change(this.#word(-1), this.#cursor, ""),
-      "Ctrl+t": () => this.#change(this.#cursor, this.#word(1), ""),
       "Ctrl+Delete": () => this.#change(this.#cursor, this.#word(1), ""),
       "Ctrl+k": () => this.#change(this.#cursor, { row, col: this.lines[row].length }, ""),
       "Ctrl+y": () => {
@@ -540,7 +538,6 @@ export class Editor {
         else this.#change({ row, col: 0 }, last ? { row, col: this.lines[row].length } : { row: row + 1, col: 0 }, "");
         this.#cursor = { row: Math.min(row, this.lines.length - 1), col: 0 };
       },
-      "Ctrl+u": () => this.undo(),
       "Ctrl+z": () => this.undo(),
       "Ctrl+Shift+z": () => this.redo(),
       "Ctrl+a": () => this.selectAll(),

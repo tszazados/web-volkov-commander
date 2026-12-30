@@ -3,6 +3,7 @@ import { activePanel, app, ask, askForm, keyFor, messageOf, saveState, screen, s
 import { open, rereadResults, showPanel, showResults, showResultsOnly } from "./browsing.js";
 import { baseName, dirName, isLocal, isNetwork, makeItem, prefixOf, TEMP } from "./files.js";
 import { FindWindow } from "./finder.js";
+import { placedPath } from "./paths.js";
 import { resultsTab, showTab, sideOf } from "./places.js";
 import { shorten } from "./text.js";
 /*
@@ -169,9 +170,9 @@ export async function findFile() {
   }
   const { mask, text } = findQuery;
   const path = panel.path;
-  const what = `${mask}${text ? ` "${shorten(text, 20)}"` : ""} in ${path}`;
-  startSearch(panel, { action: "findfiles", title: " Find File ", path, mask, text, options }, what, findFile, async (target, all, select) => {
-    showResults(target, path, foundItems(path, all), { label: `Found: ${what}`, tab: text ? `"${text}"` : mask }, select);
+  const wanted = `${mask}${text ? ` "${shorten(text, 20)}"` : ""}`;
+  startSearch(panel, { action: "findfiles", title: " Find File ", path, mask, text, options }, `${wanted} in ${path}`, findFile, async (target, all, select) => {
+    showResults(target, path, foundItems(path, all), { label: `Found: ${wanted} in ${placedPath(path)}`, tab: text ? `"${text}"` : mask }, select);
     if (all.some((item) => item.time === undefined)) await rereadResults(target, select ?? ""); // régi segédprogram: a többi adat a mappákból
   });
 }
@@ -296,7 +297,7 @@ export async function findDuplicates() {
     return findDuplicates();
   }
   startSearch(panel, { action: "duplicates", title: " Find duplicates ", path, mask: duplicateQuery.mask, text: "", options }, path, findDuplicates, (target, all, select) =>
-    showResults(target, path, foundItems(path, all), { label: `Duplicates in ${path}`, tab: "duplicates", groups: true }, select));
+    showResults(target, path, foundItems(path, all), { label: `Duplicates in ${placedPath(path)}`, tab: "duplicates", groups: true }, select));
 }
 
 /** Az azonos fájlok közül csoportonként egy kivételével mindet kijelöli. */

@@ -30,3 +30,18 @@ test("a Windows mappái a saját írásmódjukkal látszanak, és úgy be is ír
   for (const [path, shown] of [["pc:/C:", "C:\\"], ["pc:/C:/Users/én", "C:\\Users\\én"], ["pc:/home/tib", "pc:/home/tib"], ["/var/www", "/var/www"], ["L:/a", "L:/a"]]) assert.equal(shownPath(path), shown);
   for (const [base, input, want] of [["/var", "C:\\Users\\x", "pc:/C:/Users/x"], ["pc:/C:/a", "d:/b", "pc:/D:/b"], ["pc:/C:/a", "b\\c", "pc:/C:/a/b/c"], ["pc:/C:/a", "L:/b", "L:/b"], ["pc:/C:/a", "/etc", "/etc"], ["/var", "a\\b", "/var/a\\b"], ["pc:/C:/a", "C:\\", "pc:/C:"]]) assert.equal(resolvePath(base, input), want, input);
 });
+
+test("a panel tetején ott van, hogy hol van a mappa", async () => {
+  const { place, placedPath, placeOf } = await import("../commander/js/paths.js");
+  assert.equal(placedPath("/var/www"), "/var/www"); // a lap címe nélkül
+  place.host = "files.example.com";
+  for (const [path, shown] of [["/var/www", "files.example.com:/var/www"], ["/", "files.example.com:/"], ["pc:/home/tib", "pc:/home/tib"], ["pc:/C:/Users", "pc:C:\\Users"],
+    ["net:nas/a", "net:nas/a"], ["L:/a", "L:/a"], [TEMP, TEMP]]) assert.equal(placedPath(path), shown);
+  assert.deepEqual(["/a", "pc:/a", "net:nas/a", "L:/a", TEMP].map(placeOf), ["files.example.com:", "pc:", "net:nas", "L:", ""]);
+  assert.equal(placedPath("/var/www", 26), "files.example.com:/var/www");
+  assert.equal(placedPath("/var/www", 25), "files.ex…ple.com:/var/www");
+  assert.equal(placedPath("/srv/a/very/long/path/of/a/project", 36), "files.example.com:/srv/a/ve…/project");
+  assert.equal(placedPath("/srv/a/very/long/path/of/a/project", 16), "/srv/a/v…project"); // szűk helyen a mappa a fontosabb
+  for (let room = 1; room < 60; room++) assert.ok(placedPath("/srv/a/very/long/path", room).length <= room);
+  place.host = "";
+});

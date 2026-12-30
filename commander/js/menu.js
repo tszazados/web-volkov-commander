@@ -4,7 +4,8 @@ import { clamp } from "./text.js";
 /**
  * Az F9 legördülő menüje, a Volkov Commander kiosztásával (VCMENU.INC).
  * @typedef {import("./screen.js").Screen} Screen
- * @typedef {{ text: string, action?: () => void, checked?: boolean }} MenuItem akció nélkül a tétel kikapcsolt
+ * @typedef {{ text: string, action?: () => void, checked?: boolean, id?: string, label?: string }} MenuItem akció nélkül a tétel
+ *   kikapcsolt; az id a parancsé (keys.js), a label a felirat a billentyű nélkül, és ahol a menün kívül is érthető
  * @typedef {{ title: string, items: (MenuItem | null)[] }} MenuColumn a null elválasztó vonal
  */
 

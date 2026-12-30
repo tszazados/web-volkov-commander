@@ -7,6 +7,7 @@ import { connectSite, fetchDrives, offerHelperUpdate } from "./drives.js";
 import { networkHooks } from "./helper.js";
 import { menu } from "./menus.js";
 import { passwordHooks } from "./passwords.js";
+import { place } from "./paths.js";
 import { shorten } from "./text.js";
 import "./drawing.js";
 import "./pointing.js";
@@ -30,6 +31,7 @@ try {
   server.readOnly = setup.readonly === true;
   server.fixed = setup.fixed === true;
   server.demo = setup.demo === true;
+  if (server.demo) place.host = "demo"; // a lap címe itt nem mond semmit
   server.start = setup.start ?? "/";
   if (!localStorage.getItem(STORAGE_KEY)) {
     const text = await readConfigFile("setup.json");

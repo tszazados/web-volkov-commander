@@ -194,7 +194,7 @@ export async function showHelp() {
     app.overlay = new Help(() => {
       app.overlay = under;
       resolve(null);
-    }, placeLink, keys.changes.map(({ context, label, key }) => ({ context, label, key: key ? keyText(key) : "-" })));
+    }, placeLink, keys.changes.map(({ context, label, keys: own }) => ({ context, label, key: own.map((key) => keyText(key)).join(", ") || "-" })));
     screen.invalidate();
   });
 }

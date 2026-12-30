@@ -9,8 +9,9 @@ import { chooseDrive } from "./drives.js";
 import { edit, editNamed, editorActions } from "./editing.js";
 import { TEMP } from "./files.js";
 import { KeyboardWindow } from "./keyboard.js";
+import { DOUBLE_SHIFT } from "./keys.js";
 import { shareLink } from "./linking.js";
-import { menu } from "./menus.js";
+import { menu, palette } from "./menus.js";
 import { carriesFiles, copyByKey, copyFiles, copyForExplorer, copyNames, dropFiles, pasteByKey, pasteText, phoneClipboard } from "./pasting.js";
 import { closeTab, favorites, newTab, recentDirectories, showTab, stepTab } from "./places.js";
 import { quick } from "./quickview.js";
@@ -77,7 +78,7 @@ export const actions = {
   },
   "Ctrl+y": () => { commandLine.text = ""; },
   "Ctrl+s": () => commandLine.move(-1),
-  "Ctrl+d": () => (commandLine.text ? commandLine.move(1) : void favorites()),
+  "Ctrl+d": () => (commandLine.text && !/F\d+$/.test(app.clipboardKey) ? commandLine.move(1) : void favorites()), // funkcióbillentyűről mindig a kedvencek
   "Ctrl+e": () => commandLine.recall(-1),
   "Ctrl+x": () => commandLine.recall(1),
   "Insert": onPanel((panel) => {
@@ -129,7 +130,7 @@ export const actions = {
   "Alt+F10": () => void chooseDirectory(),
   "Alt+F12": () => void recentDirectories(),
   "Shift+F1": () => { statsBox.hidden = !statsBox.hidden; },
-  // Aminek alapból nincs billentyűje.
+  "#palette": () => void palette(),
   "#compare": () => void compareDirectories(),
   "#sync": () => void synchronize(),
   "#trash": () => void trash(),
@@ -175,6 +176,28 @@ function keyName(event) {
   return (event.ctrlKey ? "Ctrl+" : "") + (event.altKey ? "Alt+" : "") + shift + key;
 }
 
+/** Ennyi ideje van egy leütésnek, és utána a következőnek. */
+const TAP_MS = 400;
+/** A magában lenyomott Shift: mikor nyomták le, és mikor engedték fel az előzőt; 0, ha közben más történt. */
+const tap = { down: 0, last: 0 };
+addEventListener("keydown", (event) => {
+  const alone = event.key === "Shift" && !event.ctrlKey && !event.altKey && !event.metaKey && !saver.active;
+  if (!alone) tap.down = tap.last = 0;
+  else if (!event.repeat) tap.down = event.timeStamp;
+});
+addEventListener("mousedown", () => { tap.down = tap.last = 0; });
+addEventListener("blur", () => { tap.down = tap.last = 0; });
+addEventListener("keyup", (event) => {
+  if (event.key !== "Shift" || !tap.down) return;
+  const quick = event.timeStamp - tap.down < TAP_MS;
+  const second = quick && tap.last > 0 && tap.down - tap.last < TAP_MS;
+  tap.down = 0;
+  tap.last = quick && !second ? event.timeStamp : 0;
+  const asked = app.overlay instanceof KeyboardWindow && app.overlay.waiting; // épp ezt állítják be
+  if (!second || app.dialog || app.progress || (app.overlay && !asked)) return; // egy ablakban semmit se zavarjon
+  dispatchEvent(new KeyboardEvent("keydown", { key: DOUBLE_SHIFT, cancelable: true }));
+});
+
 /** Az egymás után érkező billentyűk sorban futnak, ha egy ablak lassan (a szerverre várva) dolgozza fel őket. */
 let modalQueue = Promise.resolve();
 
@@ -219,6 +242,11 @@ addEventListener("keydown", (event) => {
 
   const modal = app.dialog ?? app.overlay ?? app.progress ?? (menu.active ? menu : null);
   app.clipboardKey = pressed;
+  if (modal === menu && keys.lookup("panel", pressed) === "#palette") { // aki a menüben nem találja
+    event.preventDefault();
+    void palette();
+    return;
+  }
   if (app.running && !app.dialog) {
     if (event.ctrlKey && event.key.toLowerCase() === "c") stop();
     else if (!typed && !functionKey) return;
@@ -236,10 +264,10 @@ addEventListener("keydown", (event) => {
   }
   if (app.editor) {
     const name = keys.lookup("editor", pressed);
-    if (["Ctrl+c", "Ctrl+x", "Ctrl+v", "Ctrl+Insert", "Shift+Insert", "Shift+Delete"].includes(name)) {
+    if (["Ctrl+c", "Ctrl+x", "Ctrl+v"].includes(name)) {
       if (!custom) return; // a vágólap a böngésző copy/cut/paste eseményein át megy, ezeket nem szabad elnyelni
       event.preventDefault();
-      if (["Ctrl+v", "Shift+Insert"].includes(name)) void pasteByKey(name);
+      if (name === "Ctrl+v") void pasteByKey(name);
       else copyByKey(name);
       return;
     }
@@ -299,7 +327,7 @@ addEventListener("keydown", (event) => {
 
   // A Tree panel a saját billentyűit kezeli, és a másik panel követi.
   const panel = activePanel();
-  if (panel.visible && panel.kind === "tree" && panel.tree && !commandLine.text) {
+  if (panel.visible && panel.kind === "tree" && panel.tree && !commandLine.text && pressed !== DOUBLE_SHIFT) {
     if (event.key === "Enter") {
       event.preventDefault();
       const other = otherPanel(panel);

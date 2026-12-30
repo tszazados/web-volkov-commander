@@ -4,6 +4,7 @@ import { activePanel, app, ask, askForm, keyFor, messageOf, otherPanel, panels, 
 import { extensionCommand, openHere, runCommand, substitute } from "./commanding.js";
 import { Dialog } from "./dialog.js";
 import { archiveOf, baseName, dirName, folderOf, isArchive, isHelper, isLocal, isNetwork, isRoot, joinPath, listDirectory, loadInfo, makeItem, maskToRegExp, maybeInArchive, opensOnEnter, prefixOf, quote, TEMP } from "./files.js";
+import { placedPath } from "./paths.js";
 import { quick } from "./quickview.js";
 import { follow } from "./rename.js";
 import { foundItems } from "./searching.js";
@@ -97,7 +98,7 @@ export async function rereadResults(panel, select, steps = []) {
   for (const { group } of items) members.set(group, (members.get(group) ?? 0) + 1);
   const kept = results?.groups ? items.filter(({ group }) => (members.get(group) ?? 0) > 1) : items; // akinek nem maradt párja, kikerül
   if (path === TEMP) return setTemporary(kept, panel, selected);
-  showResults(panel, path, kept, results ?? { label: path }, selected);
+  showResults(panel, path, kept, results ?? { label: placedPath(path) }, selected);
 }
 
 // ------------------------------------------------------------------ Átmeneti panel: több helyről összegyűjtött fájlok
@@ -521,7 +522,7 @@ async function showBranch(panel) {
   }
   if (controller.signal.aborted || request !== panel.request) return;
   const select = panel.items[panel.current]?.fullName;
-  const label = `All files in ${path}${limited ? ` (the first ${groupDigits(found.length)})` : ""}`;
+  const label = `All files in ${placedPath(path)}${limited ? ` (the first ${groupDigits(found.length)})` : ""}`;
   showResults(panel, path, foundItems(path, found), { label, reload: () => void showBranch(panel) }, select);
   if (found.some((item) => item.time === undefined)) await rereadResults(panel, select);
 }

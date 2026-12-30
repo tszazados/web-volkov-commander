@@ -191,3 +191,35 @@ test("Android phone with an older helper", { skip }, async () => {
   await t.press("Escape");
   assert.deepEqual(t.errors, []);
 });
+
+test("Linux: the command that unpacks and starts the helper", { skip }, async () => {
+  await t.go("/?f=style.css");
+  const { identifier } = await t.page("Page.addScriptToEvaluateOnNewDocument", { source: `{
+    const real = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = String(input?.url ?? input);
+      if (url.startsWith("http://127.0.0.1:36715/")) throw new TypeError("Failed to fetch"); // nem fut
+      return init?.method === "HEAD" ? new Response("") : real(input, init);
+    };
+    HTMLAnchorElement.prototype.click = function () { globalThis.downloaded = this.download; };
+    navigator.clipboard.writeText = async (text) => { globalThis.copied = text; };
+  }` });
+  await t.open(t.files, t.files, { mode: 1 }); // 80×25: a parancs ott is egészben látszik
+  await t.page("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+  await t.press("Alt+F1");
+  await t.see("Choose left drive:"); // a lista a szerverre vár
+  await t.press("*");
+  await t.see("isn't running on this computer");
+  await t.see("Downloaded already? ~/web-commander/start.sh starts it.");
+  await t.press("D");
+  await t.see("Download the helper program for");
+  await t.press("Enter"); // Linuxon ez van kijelölve
+  const { LINUX_INSTALL } = await import("../../commander/js/helper.js");
+  for (const line of LINUX_INSTALL) await t.see(line);
+  assert.equal(await t.run("return downloaded"), "web-volkov-commander-helper-linux.tar.gz");
+  await t.press("C");
+  await t.see("It is on the clipboard.");
+  assert.equal(await t.run("return copied"), LINUX_INSTALL.join("\n"));
+  await t.press("Escape", "Escape");
+  assert.deepEqual(t.errors, []);
+});

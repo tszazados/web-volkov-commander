@@ -4,7 +4,7 @@ import { call, server } from "./api.js";
 import { app, ask, askForm, messageOf, panels, screen, showError, tabs, withProgress } from "./app.js";
 import { goTo, open } from "./browsing.js";
 import { isHelper, isInside, isNetwork, isPhone, loadDrives, networkName, TEMP } from "./files.js";
-import { confirmPairing, DOWNLOADS, handOverUpdate, helperBlocked, HelperTooOld, installUpdate, knowsHelper, networkCall, newerHelper, probeHelper, startPairing } from "./helper.js";
+import { confirmPairing, DOWNLOADS, handOverUpdate, helperBlocked, HelperTooOld, installUpdate, knowsHelper, LINUX_INSTALL, LINUX_START, networkCall, newerHelper, onLinux, probeHelper, startPairing } from "./helper.js";
 import { addLocalDrive, hooks as localHooks, localDrives, removeLocalDrive } from "./local.js";
 import { menu } from "./menus.js";
 import { humanSize, shorten } from "./text.js";
@@ -429,7 +429,7 @@ export async function offerHelperUpdate() {
 
 /** A segédprogram letöltése; false, ha nem sikerült, vagy meggondolta magát. @param {string} title */
 async function downloadHelper(title) {
-  const chosen = await ask({ title, text: ["Download the helper program for"], list: DOWNLOADS.map(({ label }, i) => `${i + 1}  ${label}`) });
+  const chosen = await ask({ title, text: ["Download the helper program for"], list: DOWNLOADS.map(({ label }, i) => `${i + 1}  ${label}`), selected: onLinux() ? DOWNLOADS.findIndex(({ label }) => label === "Linux") : 0 });
   const download = chosen && DOWNLOADS[chosen.button];
   if (!download) return false;
   // Előbb megnézzük, hogy fent van-e: a hiányzó fájl helyett a böngésző egy hibaoldalt mentene.
@@ -442,11 +442,27 @@ async function downloadHelper(title) {
   link.href = fileURL(`helper/${download.file}`);
   link.download = download.file;
   link.click();
-  await ask({
-    title, buttons: ["Started"],
-    text: download.file.endsWith(".exe") ? ["Start the downloaded program.", "It stays in the system tray, as an icon."] : ["Unpack the download, and run ./start.sh in a terminal.", "It stays in the tray, or in the terminal if there is no tray."],
-  });
+  if (download.file.endsWith(".exe")) await ask({ title, buttons: ["Started"], text: ["Start the downloaded program.", "It stays in the system tray, as an icon."] });
+  else await explainLinux(title);
   return true;
+}
+
+/** Linuxon nincs mire kattintani: a parancs, amelyik a letöltött csomagot kibontja és elindítja. @param {string} title */
+async function explainLinux(title) {
+  const width = Math.max(...LINUX_INSTALL.map((line) => line.length));
+  let note = "If the browser saved it elsewhere, correct the second line.";
+  for (;;) {
+    const answer = await ask({
+      title, buttons: ["Copy", "Started"],
+      text: [
+        "This unpacks the download and starts it. Paste it in a terminal:", "", ...LINUX_INSTALL.map((line) => line.padEnd(width)), "",
+        "Next time only the last line is needed. It stays in the tray;", "on a desktop without a tray (GNOME) keep the terminal open.", note,
+      ],
+    });
+    if (answer?.button !== 0) return;
+    note = (await navigator.clipboard?.writeText(LINUX_INSTALL.join("\n")).then(() => true, () => false))
+      ? "It is on the clipboard." : "The browser didn't let it on the clipboard.";
+  }
 }
 
 /** A böngésző gépének meghajtói és a már elérhető telefonok, ha a segédprogram fut, és ez a böngésző párosítva van vele. */
@@ -492,7 +508,8 @@ async function connectHelper() {
       title, buttons: ["Try again", "Download", "Cancel"],
       text: (await helperBlocked())
         ? ["The browser doesn't let this page reach programs on this computer.", "Click the icon to the left of the address, allow access to", "apps on this device (or the local network), then try again."]
-        : ["The helper program isn't running on this computer.", "Start it, or download it. If the browser asks, allow access", "to apps on this device (the local network)."],
+        : ["The helper program isn't running on this computer.", "Start it, or download it. If the browser asks, allow access", "to apps on this device (the local network).",
+          ...(onLinux() ? [`Downloaded already? ${LINUX_START} starts it.`] : [])],
     });
     if (!answer || answer.button === 2) return false;
     if (answer.button === 1 && !(await downloadHelper(title))) return false;

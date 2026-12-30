@@ -213,6 +213,12 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Linux. While it runs, every drive of this computer is in the list, with
   paths starting with pc:/. The first time, type the code it shows. It sits
   in the system tray: click its icon for its messages, right click to exit.
+  On Linux unpack and start the download in a terminal:
+    mkdir -p ~/web-commander && cd ~/web-commander &&
+    tar -xzf "$(xdg-user-dir DOWNLOAD)"/web-*-helper-linux.tar.gz &&
+    ~/web-commander/start.sh
+  Next time only the last line is needed. Where the desktop has no tray (GNOME
+  without an extension) keep the terminal open, Ctrl+C stops the program.
   Commands typed in its directories run on this computer (on Windows in cmd),
   and Enter opens a file with its own program, once you allow it: right click
   the icon, "Allow commands from the Commander". It is off by default, no page

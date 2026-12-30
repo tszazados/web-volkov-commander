@@ -191,3 +191,13 @@ export const DOWNLOADS = [
   { label: "Windows on ARM", file: "web-volkov-commander-helper-windows-arm64.exe" },
   { label: "Linux", file: "web-volkov-commander-helper-linux.tar.gz" },
 ];
+
+/** Linuxon fut-e a böngésző; a telefon nem számít annak. */
+export const onLinux = () => /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
+export const LINUX_START = "~/web-commander/start.sh";
+/** A letöltött csomag kibontása és indítása: terminálba illesztve egyetlen parancs. Egy sor legfeljebb 64 betű, ennyi fér ki 80 oszlopon. */
+export const LINUX_INSTALL = [
+  "mkdir -p ~/web-commander && cd ~/web-commander &&",
+  'tar -xzf "$(xdg-user-dir DOWNLOAD)"/web-*-helper-linux.tar.gz &&', // a letöltések mappája nyelvenként más
+  LINUX_START,
+];

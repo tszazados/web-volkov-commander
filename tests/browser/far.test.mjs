@@ -98,6 +98,7 @@ test("Ctrl+G: a command on each file", { skip }, async () => {
   await t.press("Enter");
   await until(() => readFileSync(`${folder}/left.txt`, "utf8") === "left.txt\nfound\n", "the command has run");
   await idle();
+  await t.see(/^║left +txt│ +15│/m); // az újraolvasás a kurzort is visszateszi: előtte ne lépjünk
 
   // A Ctrl+C a többit sem indítja el.
   await t.press("Home", "ArrowDown", "Insert", "Insert", "Insert", "Ctrl+g");

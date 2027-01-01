@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -24,7 +25,7 @@ func prepareConsole() {}
 
 func startProblem(text string) {
 	if bus, err := dbus.ConnectSessionBus(); err == nil {
-		notifier(bus)(programName, text)
+		notifier(bus)(programName, text, false)
 	}
 }
 
@@ -46,11 +47,46 @@ func restart(program string) error {
 	return nil
 }
 
-func notifier(bus *dbus.Conn) func(title, text string) {
-	return func(title, text string) {
-		service := bus.Object("org.freedesktop.Notifications", "/org/freedesktop/Notifications")
-		service.Go("org.freedesktop.Notifications.Notify", 0, nil,
-			programName, uint32(0), "folder-remote", title, text, []string{}, map[string]dbus.Variant{}, int32(-1))
+// notifier: a sürgős értesítést a GNOME teljes képernyős ablak fölött is megmutatja, és kint hagyja. A következő
+// értesítés a helyére lép; ha nem jön, a kód lejártakor eltűnik.
+func notifier(bus *dbus.Conn) func(title, text string, urgent bool) {
+	const service = "org.freedesktop.Notifications"
+	desktop := bus.Object(service, "/org/freedesktop/Notifications")
+	var lock sync.Mutex
+	var left uint32 // a kint lévő sürgős értesítés
+	var turn int    // hányadik értesítésnél tartunk
+	return func(title, text string, urgent bool) {
+		lock.Lock()
+		defer lock.Unlock()
+		hints := map[string]dbus.Variant{}
+		if urgent {
+			hints["urgency"] = dbus.MakeVariant(byte(2))
+		}
+		call := desktop.Go(service+".Notify", 0, nil, programName, left, "folder-remote", title, text, []string{}, hints, int32(-1))
+		left = 0
+		turn++
+		if !urgent || call.Done == nil { // nil: megszakadt a kapcsolat
+			return
+		}
+		own := turn
+		go func() {
+			var id uint32
+			if (<-call.Done).Store(&id) != nil {
+				return
+			}
+			lock.Lock()
+			if turn == own {
+				left = id
+			}
+			lock.Unlock()
+			time.Sleep(codeLife)
+			lock.Lock()
+			defer lock.Unlock()
+			if turn == own {
+				desktop.Go(service+".CloseNotification", 0, nil, id)
+				left = 0
+			}
+		}()
 	}
 }
 

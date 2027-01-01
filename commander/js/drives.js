@@ -517,10 +517,14 @@ async function connectHelper() {
     found = await probeHelper(30000);
   }
   if (found.authorized) return true;
+  // Linuxon lehet, hogy nincs tálca (GNOME), a háttérben futó programnak pedig terminálja sincs.
+  const missed = found.os === "linux"
+    ? ["Missed it? It is in the desktop's list of notifications (GNOME:", "click the clock), and at the program's tray icon or terminal."]
+    : ["Missed it? Click the program's icon in the system tray."];
   try {
     await startPairing();
     for (;;) {
-      const answer = await ask({ title, text: ["Type the code from the helper program's notification.", "Missed it? Click the program's icon in the system tray."], input: { value: "", width: 12 }, buttons: ["Connect", "Cancel"] });
+      const answer = await ask({ title, text: ["Type the code from the helper program's notification.", ...missed], input: { value: "", width: 12 }, buttons: ["Connect", "Cancel"] });
       if (!answer || answer.button === 1) return false;
       try {
         await confirmPairing(answer.value);

@@ -82,7 +82,8 @@ without an extension: keep the terminal open, Ctrl+C stops it. Or run it in the 
 ~/web-commander/start.sh -autostart on
 ```
 
-`-autostart off` ends that, and `pkill web-volkov` stops the running one.
+`-autostart off` ends that, and `pkill web-volkov` stops the running one. The code for the pairing comes in a notification; GNOME lists
+those under the clock.
 
 **Where things are kept.** Settings: in your browser, with a copy on the server, so another browser starts with the same. The copy, the
 user menu and the phone's mailbox are in `/var/lib/commander` if that exists and PHP can write it; otherwise the Commander makes a

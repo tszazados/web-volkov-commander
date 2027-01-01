@@ -65,6 +65,9 @@ func autostartSwitch(on bool) error {
 		return nil
 	}
 	fmt.Println("From now on it starts when you sign in, in the background.")
+	if len(state.Pairings) == 0 {
+		fmt.Println("When you choose \"This computer\" in the Commander, the code for it comes in a notification (on GNOME click the clock to find it again).")
+	}
 	if running {
 		fmt.Println("It is already running. If that is in a terminal, stop it there with Ctrl+C, then give this command again: it goes on without the terminal.")
 		return nil

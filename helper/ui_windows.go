@@ -243,7 +243,7 @@ func runUI() {
 
 	addClipboardListener.Call(window)
 	trayIcon(nimAdd, nil)
-	connectUI(func() { postMessage.Call(window, wmRefresh, 0, 0) }, func(title, text string) {
+	connectUI(func() { postMessage.Call(window, wmRefresh, 0, 0) }, func(title, text string, _ bool) { // a kód az ikonra kattintva is megvan
 		ui.lock.Lock()
 		ui.balloons = append(ui.balloons, balloon{title, text})
 		ui.lock.Unlock()

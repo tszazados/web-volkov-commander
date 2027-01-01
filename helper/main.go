@@ -65,6 +65,8 @@ var (
 
 const maxWrongCodes = 10
 
+var codeLife = 3 * time.Minute // eddig érvényes egy kód
+
 func main() {
 	if runDemo() {
 		return
@@ -303,8 +305,8 @@ func handlePairing(w http.ResponseWriter, r *http.Request) {
 		lastStart = time.Now()
 		number, _ := rand.Int(rand.Reader, big.NewInt(1_000_000))
 		code := fmt.Sprintf("%06d", number.Int64())
-		pending = &pendingPairing{origin: origin, code: code, expires: time.Now().Add(3 * time.Minute)}
-		announce("Code: "+code[:3]+" "+code[3:], origin+" wants to use this computer's files. If that is you, type this code into the Commander.")
+		pending = &pendingPairing{origin: origin, code: code, expires: time.Now().Add(codeLife)}
+		announceCode("Code: "+code[:3]+" "+code[3:], origin+" wants to use this computer's files. If that is you, type this code into the Commander.")
 		writeJSON(w, http.StatusOK, map[string]bool{"started": true})
 	case "confirm":
 		code := strings.ReplaceAll(r.FormValue("code"), " ", "")

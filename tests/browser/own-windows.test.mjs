@@ -224,3 +224,27 @@ test("Linux: the command that unpacks and starts the helper", { skip }, async ()
   await t.press("Escape", "Escape");
   assert.deepEqual(t.errors, []);
 });
+
+test("where the code of the helper is, with a tray and without", { skip }, async () => {
+  for (const [os, hint] of [["linux", "list of notifications (GNOME:"], ["windows", "Click the program's icon in the system tray."]]) {
+    await t.go("/?f=style.css");
+    await t.run(`localStorage.removeItem("commander-helper-token")`);
+    const { identifier } = await t.page("Page.addScriptToEvaluateOnNewDocument", { source: `{
+      const real = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const url = String(input?.url ?? input);
+        if (!url.startsWith("http://127.0.0.1:36715/")) return real(input, init);
+        return Response.json(url.endsWith("/hello") ? { app: "web-volkov-commander-helper", version: "dev", os: "${os}", authorized: false } : { started: true });
+      };
+    }` });
+    await t.open();
+    await t.page("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    await t.press("Alt+F1");
+    await t.see("*  This computer...");
+    await t.press("*");
+    await t.see("Type the code from the helper program's notification.");
+    await t.see(hint);
+    await t.press("Escape");
+  }
+  assert.deepEqual(t.errors, []);
+});

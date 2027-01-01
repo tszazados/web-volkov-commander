@@ -211,8 +211,9 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
 **This computer** (the helper program)
   "This computer" in the drive list offers a small program for Windows and
   Linux. While it runs, every drive of this computer is in the list, with
-  paths starting with pc:/. The first time, type the code it shows. It sits
-  in the system tray: click its icon for its messages, right click to exit.
+  paths starting with pc:/. The first time, type the code from its
+  notification (GNOME lists those under the clock). It sits in the system
+  tray: click its icon for its messages, right click to exit.
   On Linux unpack and start the download in a terminal:
     mkdir -p ~/web-commander && cd ~/web-commander &&
     tar -xzf "$(xdg-user-dir DOWNLOAD)"/web-*-helper-linux.tar.gz &&

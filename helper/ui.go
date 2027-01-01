@@ -19,8 +19,8 @@ const (
 var journal struct {
 	lock   sync.Mutex
 	lines  []string
-	update func()                   // az ablak frissítése
-	notify func(title, text string) // értesítés
+	update func()                                // az ablak frissítése
+	notify func(title, text string, urgent bool) // értesítés
 }
 
 // say: egy üzenet az ablakba, és ha terminálból indították, oda is.
@@ -45,13 +45,18 @@ func say(text string) {
 }
 
 // announce: üzenet az ablakba és értesítésben is.
-func announce(title, text string) {
+func announce(title, text string) { tell(title, text, false) }
+
+// announceCode: a párosítás kódja. Értesítése sürgős, mert ahol nincs se tálca, se terminál, ott csak ebben látszik.
+func announceCode(title, text string) { tell(title, text, true) }
+
+func tell(title, text string, urgent bool) {
 	say(title + "\n" + text)
 	journal.lock.Lock()
 	notify := journal.notify
 	journal.lock.Unlock()
 	if notify != nil {
-		notify(title, text)
+		notify(title, text, urgent)
 	}
 }
 
@@ -62,7 +67,7 @@ func journalText(newline string) string {
 }
 
 // connectUI: a felület elkészült; ettől kezdve kapja az üzeneteket.
-func connectUI(update func(), notify func(title, text string)) {
+func connectUI(update func(), notify func(title, text string, urgent bool)) {
 	journal.lock.Lock()
 	journal.update, journal.notify = update, notify
 	journal.lock.Unlock()

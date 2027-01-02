@@ -352,7 +352,7 @@ addEventListener("keydown", (event) => {
 
   const inQuickView = activePanel().visible && activePanel().kind === "view" && !commandLine.text;
   const viewName = (event.ctrlKey ? "Ctrl+" : "") + event.key;
-  if (inQuickView && !event.altKey && quick.viewer?.key(viewName)) {
+  if (inQuickView && !event.altKey && (quick.viewer ? quick.viewer.key(viewName) : quick.turn?.(viewName))) {
     event.preventDefault();
     return;
   }

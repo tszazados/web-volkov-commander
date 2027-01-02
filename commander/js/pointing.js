@@ -2,6 +2,7 @@
 import { app, panels, saver, saveState, screen, state, terminal } from "./app.js";
 import { enter, followTree, setSort } from "./browsing.js";
 import { closeTab, showTab } from "./places.js";
+import { quick } from "./quickview.js";
 /*
  * Az egér.
  */
@@ -74,6 +75,7 @@ export function panelMouse(panel, mouse) {
     const active = panels.indexOf(panel) === state.active;
     if (panel.kind === "files") panel.scrollBy(mouse.wheel, active);
     else if (panel.kind === "tree" && active) followTree(panel);
+    else if (panel.kind === "view") quick.turn?.(mouse.wheel > 0 ? "PageDown" : "PageUp", true);
     return "";
   }
   if (kind === "up" || button === 1) return "";

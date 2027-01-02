@@ -78,11 +78,12 @@ async function openDocument(path, password, signal) {
   }
 }
 
-/** A gyorsnézethez: az első oldal képként. @param {string} path @param {number} width @param {number} height képernyőpontban @param {AbortSignal} signal */
-export async function firstPage(path, width, height, signal) {
+/** A gyorsnézethez: az oldalak képként. A signal zárja be. @param {string} path @param {AbortSignal} signal */
+export async function openPages(path, signal) {
   const { pdf, failure } = await openDocument(path, async () => null, signal);
-  try {
-    const page = await Promise.race([pdf.getPage(1), failure]);
+  /** @param {number} number @param {number} width @param {number} height képernyőpontban */
+  const paint = async (number, width, height) => {
+    const page = await Promise.race([pdf.getPage(number), failure]);
     const plain = page.getViewport({ scale: 1 });
     const viewport = page.getViewport({ scale: Math.min(width / plain.width, height / plain.height) });
     const canvas = document.createElement("canvas");
@@ -92,10 +93,9 @@ export async function firstPage(path, width, height, signal) {
     signal.throwIfAborted();
     const blob = await new Promise((/** @type {(blob: Blob | null) => void} */ resolve) => canvas.toBlob(resolve));
     if (!blob) throw new Error("The page can't be displayed");
-    return { blob, width: canvas.width, height: canvas.height, pages: Number(pdf.numPages) };
-  } finally {
-    void pdf.loadingTask.destroy();
-  }
+    return { blob, width: canvas.width, height: canvas.height };
+  };
+  return { pages: Number(pdf.numPages), paint };
 }
 
 export class PdfView {

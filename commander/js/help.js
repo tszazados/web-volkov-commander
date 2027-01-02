@@ -284,9 +284,10 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   The setup is saved by itself in the browser and on the server, where a new
   browser finds it. With Options / auto save setUp off, only Shift+F9 saves it.
   Options / read-only serveR: nothing can be changed on the server, and no
-  command runs there. It is for everyone who uses this Commander. Ctrl+Q on a directory counts its
-  files and size, on an image it shows the picture,
-  on a PDF the first page, on a document (docx, xlsx...) its text.
+  command runs there. It is for everyone who uses this Commander.
+  Ctrl+Q on a directory counts its files and size, on an image it shows the
+  picture, on a PDF the pages, on a document (docx, xlsx...) its text. Tab goes
+  there: PgUp, PgDn, arrows, Home, End move in it, like the mouse wheel.
 
 **Viewer (F3)**
   F2  Wrap / unwrap      F4, Enter  Hex / text      F7  Search

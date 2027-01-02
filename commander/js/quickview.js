@@ -17,7 +17,8 @@ picture.hidden = true;
 document.body.append(picture);
 /**
  * Ctrl+Q: a gyorsnézet, és a fájl, amelyikhez tartozik.
- * @type {import("./panel.js").Quick & { file: string, timer: number, controller: AbortController | null, url: string }}
+ * A turn egy PDF-ben lapoz: a nézőke billentyűivel, vagy a kerékkel. Hamis, ha ez a billentyű nem az övé.
+ * @type {import("./panel.js").Quick & { file: string, timer: number, controller: AbortController | null, url: string, turn?: (key: string, wheel?: boolean) => boolean }}
  */
 export let quick = { viewer: null, error: "", summary: null, image: null, file: "", timer: 0, controller: null, url: "" };
 
@@ -79,13 +80,40 @@ async function quickImage(request, path, signal) {
 
 /** @param {typeof quick} request @param {string} path @param {AbortSignal} signal */
 async function quickPdf(request, path, signal) {
-  const { firstPage } = await import("./pdf.js");
-  const box = screen.cellBox(0, 1, screen.cols / 2 - 2, screen.rows - 6);
-  const { blob, width, height, pages } = await firstPage(path, box.width * devicePixelRatio, box.height * devicePixelRatio, signal);
-  if (signal.aborted) return;
-  request.url = URL.createObjectURL(blob);
-  request.image = { width, height, pages };
-  if (!app.shownImage) picture.src = request.url;
+  const { openPages } = await import("./pdf.js");
+  const { pages, paint } = await openPages(path, signal);
+  let wanted = 1;
+  let busy = false;
+  const show = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      while (!signal.aborted && request.image?.page !== wanted) { // amin közben túllapoztak, az kimarad
+        const page = wanted;
+        const box = screen.cellBox(0, 1, screen.cols / 2 - 2, screen.rows - 6);
+        const { blob, width, height } = await paint(page, box.width * devicePixelRatio, box.height * devicePixelRatio);
+        if (signal.aborted) return;
+        const before = request.url;
+        request.url = URL.createObjectURL(blob);
+        request.image = { width, height, pages, page };
+        if (!app.shownImage) picture.src = request.url;
+        if (before) URL.revokeObjectURL(before);
+      }
+    } finally {
+      busy = false;
+    }
+  };
+  request.turn = (key, wheel = false) => {
+    const step = { PageDown: 1, " ": 1, ArrowDown: 1, ArrowRight: 1, PageUp: -1, Backspace: -1, ArrowUp: -1, ArrowLeft: -1, Home: -pages, End: pages }[key];
+    if (!step) return false;
+    if (wheel && busy) return true; // egy érintőpad sok aprót gurít: ne szaladjon végig rajta
+    wanted = Math.max(1, Math.min(pages, wanted + step));
+    show().catch((error) => {
+      if (!signal.aborted) request.error = messageOf(error);
+    }).finally(() => screen.invalidate());
+    return true;
+  };
+  await show();
 }
 
 /**

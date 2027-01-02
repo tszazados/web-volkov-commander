@@ -11,7 +11,7 @@ import { clamp, groupDigits, humanSize, printCentered, shorten } from "./text.js
  * @typedef {{ label: string, tab?: string, groups?: boolean, reload?: () => void }} Results tab: a fül neve
  * @typedef {import("./tabs.js").Tab} Tab
  * @typedef {{ files: number, dirs: number, bytes: number, denied: number, done: boolean }} Summary
- * @typedef {{ viewer: import("./viewer.js").Viewer | null, error: string, summary: Summary | null, image: { width: number, height: number, pages?: number } | null }} Quick
+ * @typedef {{ viewer: import("./viewer.js").Viewer | null, error: string, summary: Summary | null, image: { width: number, height: number, pages?: number, page?: number } | null }} Quick
  * @typedef {import("./screen.js").Screen} Screen
  * @typedef {import("./files.js").Item} Item
  * @typedef {import("./files.js").Info} Info
@@ -516,8 +516,8 @@ export class Panel {
       screen.attr(NORMAL);
     }
     if (quick.image) {
-      const { width: w, height: h, pages } = quick.image;
-      const size = pages ? ` ${pages} ${pages === 1 ? "page" : "pages"} ` : ` ${w} × ${h} `;
+      const { width: w, height: h, pages, page } = quick.image;
+      const size = pages ? ` Page ${page} of ${pages} ` : ` ${w} × ${h} `;
       printCentered(screen, center, height - 3, size);
     }
     const item = other.currentItem;

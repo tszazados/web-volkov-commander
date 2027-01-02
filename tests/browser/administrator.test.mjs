@@ -270,7 +270,11 @@ test("looking around where we can't: one password for the directories and the fi
   await t.see("Can't copy the file");
   await t.press("d");
   await there(`${t.files}/dot.gif`);
-  await t.see("Can't copy", false);
+  await t.see(/║║dot +gif/); // az újraolvasott panel: a másolásnak vége
+  await t.press("Enter"); // más programot nem indítunk rendszergazdaként
+  await t.see("F3 can show it");
+  await t.press("Escape");
+  await t.see("F3 can show it", false);
   await t.press("F7");
   await t.type("made");
   await t.press("Enter");
@@ -281,8 +285,9 @@ test("looking around where we can't: one password for the directories and the fi
   await t.see(/Edit:? .*deep\.txt/);
   await t.press("1", "F2");
   await t.see("There was an error writing the file");
+  await t.see("Read-only");
   await t.press("d");
-  await t.see("There was an error", false);
+  await t.see("Read-only", false); // elmentette
   await t.press("Escape");
   await t.see(/║deep +txt[ │]+5/);
   await t.press("Ctrl+a");
@@ -354,7 +359,9 @@ test("a saved directory that we can't read asks once at the start", { skip }, as
 test("from the server over a file that we can't even see", { skip }, async () => {
   await open({ left: `${t.files}/many`, right: `pc:${closed}` });
   writeFileSync(`${t.files}/many/deep.txt`, "new");
-  await t.press("Ctrl+r", "End", "F5");
+  await t.press("Ctrl+r");
+  await t.see(/║deep +txt/);
+  await t.press("End", "F5");
   await t.see('Copy "deep.txt"');
   await t.type(`pc:${closed}/hidden/`);
   await t.press("Enter");
@@ -369,5 +376,23 @@ test("from the server over a file that we can't even see", { skip }, async () =>
     return read(`${closed}/hidden/deep.txt`) === "new";
   }, "the file is overwritten");
   assert.deepEqual(prompts(), ["-admin copy"]);
+  assert.deepEqual(t.errors, []);
+});
+
+test("the other panel shows a directory that we can't read: that is where a copy goes", { skip }, async () => {
+  for (const left of ["pc:", ""]) {
+    await open({ left: `${left}${t.files}/many`, right: `pc:${closed}` });
+    await t.press("Tab", "ArrowDown", "Enter");
+    await t.see("Can't open the directory");
+    await t.press("d");
+    await t.see(/║║deep +txt/);
+    await t.press("Tab", "ArrowDown", "F5");
+    await t.see('Copy "a.txt"');
+    await t.press("Enter"); // a mappa neve perjel nélkül áll ott: látni kell, hogy mappa
+    await t.see("Can't copy the file");
+    await t.press("d");
+    await t.see(/║║a +txt/);
+    assert.deepEqual(prompts(), ["-admin look", "-admin copy"]);
+  }
   assert.deepEqual(t.errors, []);
 });

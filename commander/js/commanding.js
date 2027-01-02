@@ -175,7 +175,9 @@ export async function openWithProgram(path) {
   try {
     await call({ action: "open", path });
   } catch (error) {
-    showError("Can't open the file", path, messageOf(error));
+    const message = messageOf(error);
+    // Más programot rendszergazdaként nem indítunk.
+    showError("Can't open the file", path, message, ...(message === "Permission denied" ? [`Its program has only your rights. ${keyFor("F3")} can show it.`] : []));
   }
 }
 

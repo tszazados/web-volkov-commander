@@ -773,11 +773,17 @@ export const checksums = (path, names, signal) => sumsOf(path, names, async (fil
 /**
  * Egy útvonal állapota, akár helyi, akár a szerveren van.
  * Archívumban lévőnél az archívum, a rajta belüli hely, és ha nem írható, annak az oka.
- * @param {string} path @returns {Promise<{ exists: boolean, dir: boolean, size: number, archive?: string, inner?: string, readonly?: string }>}
+ * @param {string} path @param {Record<string, string>} [rights] a rendszergazda engedélye, ha van
+ * @returns {Promise<{ exists: boolean, dir: boolean, size: number, archive?: string, inner?: string, readonly?: string }>}
  */
-export async function stat(path) {
-  // A target miatt a még nem létező archívumba szánt fájlról is kiderül, hogy oda való.
-  if (!isLocal(path)) return remoteCall(path, { action: "stat", path, target: 1 });
+export async function stat(path, rights = {}) {
+  if (!isLocal(path)) {
+    const question = { action: "stat", path, target: 1 }; // a target miatt a még nem létező archívumba szánt fájlról is kiderül, hogy oda való
+    return remoteCall(path, question).catch((error) => {
+      if (!(error instanceof PermitNeeded) || !rights.permit) throw error;
+      return remoteCall(path, { ...question, ...rights });
+    });
+  }
   const found = await entryAt(path);
   if (!found) return { exists: false, dir: false, size: 0 };
   if (found.kind === "directory") return { exists: true, dir: true, size: 0 };
@@ -1068,7 +1074,7 @@ async function finished(messages, send) {
 /** @param {Entry} entry @param {string} mode @param {(bytes: number) => void} report @param {AbortSignal} signal @param {Patient} patient @param {ArchiveQueue} queue */
 async function copyEntry(entry, mode, report, signal, patient, queue) {
   const to = /** @type {string} */ (entry.to);
-  const target = entry.dir && !(maybeInArchive(to) && !isLocal(to)) ? null : await patient(() => stat(to));
+  const target = entry.dir && !(maybeInArchive(to) && !isLocal(to)) ? null : await patient(() => stat(to, patient.rights(to)));
   const staged = target && queue.place(target);
   if (entry.dir) return makeDirectories(staged ?? to, patient);
   if (target?.dir) throw new Error("A directory with this name already exists");

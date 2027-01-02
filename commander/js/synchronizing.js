@@ -1,10 +1,11 @@
 // @ts-check
 import { stream } from "./api.js";
-import { activePanel, app, ask, askForm, messageOf, panels, screen, showError, withProgress } from "./app.js";
+import { activePanel, app, ask, askForm, messageOf, panels, screen, showError, ui, withProgress } from "./app.js";
 import { refresh } from "./browsing.js";
 import { compareFiles } from "./comparing.js";
 import { isInside, isLocal, joinPath, prefixOf } from "./files.js";
 import { syncFiles } from "./operations.js";
+import { stillOpen } from "./permits.js";
 import { decide, pairUp, plan, settle } from "./sync.js";
 import { SyncWindow } from "./syncer.js";
 import { groupDigits, humanSize, shorten } from "./text.js";
@@ -107,6 +108,7 @@ export async function synchronize() {
     ],
   });
   if (!form || form.id === "cancel") return;
+  for (const root of roots) if (!(await stillOpen(ui, " Synchronize ", root))) return;
   syncQuery = { ...syncQuery, ...form.values };
   syncQuery.mask = syncQuery.mask.trim() || "*.*";
   if (syncQuery.way === "both" && syncQuery.mirror) {

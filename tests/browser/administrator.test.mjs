@@ -61,27 +61,37 @@ after(async () => {
 /** A bal panel a zárt mappában, a jobb a mi mappánkban. @param {{ left?: string, right?: string }} [places] */
 async function open({ left = `pc:${closed}`, right = `pc:${t.files}` } = {}) {
   for (const folder of [closed, `${closed}/hidden`]) if (existsSync(folder)) chmodSync(folder, 0o700);
+  endPermits();
   for (const folder of [closed, t.files]) rmSync(folder, { recursive: true, force: true });
   rmSync(answer, { force: true });
   writeFileSync(asked, "");
-  mkdirSync(`${closed}/hidden`, { recursive: true });
+  mkdirSync(`${closed}/hidden/sub`, { recursive: true });
   mkdirSync(`${t.files}/many`, { recursive: true });
   for (const name of ["a.txt", "b.txt"]) {
     writeFileSync(`${closed}/${name}`, `old ${name}`, { mode: 0o444 });
     writeFileSync(`${t.files}/many/${name}`, `new ${name}`);
   }
   writeFileSync(`${closed}/hidden/deep.txt`, "deep");
+  writeFileSync(`${closed}/hidden/dot.gif`, Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64"));
+  writeFileSync(`${closed}/hidden/film.wav`, "RIFF");
+  writeFileSync(`${closed}/hidden/sub/inner.txt`, "x".repeat(54321));
   chmodSync(`${closed}/hidden`, 0);
   chmodSync(closed, 0o555);
   await t.go("/?f=style.css");
   await t.run(`localStorage.setItem("commander-helper-token", "x")`);
-  const { identifier } = await t.page("Page.addScriptToEvaluateOnNewDocument", { source: `{
-    const real = window.fetch.bind(window);
-    window.fetch = (input, init) => real(typeof input === "string" ? input.replace("http://127.0.0.1:36715/", "http://127.0.0.1:${port}/") : input, init);
-  }` });
+  const { identifier } = await redirect();
   await t.open(left, right);
   await t.page("Page.removeScriptToEvaluateOnNewDocument", { identifier });
   await t.see(/hidden/);
+}
+/** A lap a mi segédprogramunkat érje el, ne azt, amelyik a gépen esetleg fut. @returns {Promise<{ identifier: string }>} */
+const redirect = () => t.page("Page.addScriptToEvaluateOnNewDocument", { source: `{
+  const real = window.fetch.bind(window);
+  window.fetch = (input, init) => real(typeof input === "string" ? input.replace("http://127.0.0.1:36715/", "http://127.0.0.1:${port}/") : input, init);
+}` });
+/** Ahogy a tétlenség után is: a másodpéldány eltűnik. */
+function endPermits() {
+  works(SUDO ? "sudo" : "pkill", ...(SUDO ? ["-n", "pkill"] : []), "-f", "--", `^${t.top}/bin/helper -admin`);
 }
 const prompts = () => readFileSync(asked, "utf8").split("\n").filter(Boolean);
 const read = (/** @type {string} */ path) => readFileSync(path, "utf8");
@@ -220,5 +230,144 @@ test("without an administrator everything is as before", { skip }, async () => {
   assert.equal(read(`${closed}/a.txt`), "old a.txt");
   assert.equal(read(`${closed}/b.txt`), "old b.txt");
   assert.deepEqual(prompts(), []);
+  assert.deepEqual(t.errors, []);
+});
+
+test("looking around where we can't: one password for the directories and the files", { skip }, async () => {
+  await open();
+  await t.press("ArrowDown", "Enter");
+  await t.see("Can't open the directory");
+  await t.see("Access denied");
+  await t.press("Escape");
+  await t.see("as aDministrator", false);
+  await t.see(/║hidden/);
+  assert.deepEqual(prompts(), []);
+  await t.press("Enter");
+  await t.see("as aDministrator");
+  await t.press("d");
+  await t.see(/║deep +txt/);
+  await t.press("ArrowDown", " "); // a sub mérete; a kurzor továbblép
+  await t.see(/║sub[ │]+54321/);
+  await t.press("ArrowUp", "Enter");
+  await t.see(/║inner +txt/);
+  await t.press("Ctrl+PageUp");
+  await t.see(/║deep +txt/);
+  await t.press("ArrowDown", "F3");
+  await t.see(/View:? .*deep\.txt/);
+  await t.see(/^deep/m);
+  await t.press("Escape");
+  await t.see(/║deep +txt/);
+  await t.press("ArrowDown", "F3");
+  await t.see("1 × 1"); // a kép
+  await t.press("Escape");
+  await t.see(/║deep +txt/);
+  const address = await t.run(`return (await import("./api.js")).mediaAddress(args[0], "audio/wav", new AbortController().signal)`, `pc:${closed}/hidden/film.wav`);
+  assert.match(address, /^blob:/); // a böngésző lejátszója maga nem tudná kérni
+  assert.deepEqual(prompts(), ["-admin look"]);
+
+  // Írni ez az engedély nem elég: a másolás, a mappa és a mentés külön kérdez, de utána a lista magától frissül.
+  await t.press("F5", "Enter");
+  await t.see("Can't copy the file");
+  await t.press("d");
+  await there(`${t.files}/dot.gif`);
+  await t.see("Can't copy", false);
+  await t.press("F7");
+  await t.type("made");
+  await t.press("Enter");
+  await t.see("Can't create the directory");
+  await t.press("d");
+  await t.see(/║made/);
+  await t.press("End", "ArrowUp", "ArrowUp", "F4");
+  await t.see(/Edit:? .*deep\.txt/);
+  await t.press("1", "F2");
+  await t.see("There was an error writing the file");
+  await t.press("d");
+  await t.see("There was an error", false);
+  await t.press("Escape");
+  await t.see(/║deep +txt[ │]+5/);
+  await t.press("Ctrl+a");
+  await t.see("Attributes");
+  await t.press("Escape", "F8");
+  await t.see("permanently");
+  await t.press("Enter");
+  await t.see("can't go to the trash");
+  await t.press("D");
+  await t.see("Can't delete the file");
+  await t.press("d");
+  await t.see(/║deep +txt/, false);
+  assert.deepEqual(prompts(), ["-admin look", "-admin copy", "-admin mkdir", "-admin edit", "-admin delete"]);
+  chmodSync(`${closed}/hidden`, 0o700);
+  assert.deepEqual(readdirSync(`${closed}/hidden`), ["dot.gif", "film.wav", "made", "sub"]);
+  assert.deepEqual(t.errors, []);
+});
+
+test("a file that only an administrator can read, and the end of the permission", { skip }, async () => {
+  await open();
+  chmodSync(`${closed}/b.txt`, 0);
+  await t.press("End", "F3");
+  await t.see("Can't open the file");
+  await t.press("Escape");
+  await t.see("as aDministrator", false);
+  await t.press("F3");
+  await t.see("as aDministrator");
+  await t.press("d");
+  await t.see(/^old b\.txt/m);
+  await t.press("Escape");
+  await t.see(/║hidden/);
+  await t.press("Home", "ArrowDown", "Enter");
+  await t.see(/║deep +txt/); // a fájlhoz kapott engedély erre is jó
+  assert.deepEqual(prompts(), ["-admin look"]);
+  endPermits();
+  await t.press("ArrowDown", " "); // nulla bájtot mutatni hiba volna
+  await t.see("Can't read the directory");
+  await t.press("d");
+  await t.see(/║sub[ │]+54321/);
+  assert.deepEqual(prompts(), ["-admin look", "-admin look"]);
+  endPermits();
+  await t.press("Ctrl+r");
+  await t.see("Can't open the directory");
+  await t.press("Escape");
+  await t.see("as aDministrator", false);
+  await t.see(/║deep/); // a régi lista marad
+  assert.deepEqual(prompts(), ["-admin look", "-admin look"]);
+  assert.deepEqual(t.errors, []);
+});
+
+test("a saved directory that we can't read asks once at the start", { skip }, async () => {
+  await open({ left: `pc:${closed}`, right: `pc:${closed}` });
+  await t.run(`
+    const { panels, saveState } = await import("./app.js");
+    for (const panel of panels) panel.path = args[0];
+    saveState();
+  `, `pc:${closed}/hidden`);
+  const { identifier } = await redirect();
+  await t.go();
+  await t.see("Can't open the directory");
+  await t.press("d");
+  await t.see(/║deep +txt.*║deep +txt/);
+  await t.see("as aDministrator", false);
+  assert.deepEqual(prompts(), ["-admin look"]);
+  await t.page("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+  assert.deepEqual(t.errors, []);
+});
+
+test("from the server over a file that we can't even see", { skip }, async () => {
+  await open({ left: `${t.files}/many`, right: `pc:${closed}` });
+  writeFileSync(`${t.files}/many/deep.txt`, "new");
+  await t.press("Ctrl+r", "End", "F5");
+  await t.see('Copy "deep.txt"');
+  await t.type(`pc:${closed}/hidden/`);
+  await t.press("Enter");
+  await t.see("Can't copy the file");
+  await t.press("d");
+  await t.see("The following file exists");
+  await t.press("Enter");
+  await t.see("The following file exists", false);
+  await t.see("Can't", false);
+  await until(() => {
+    chmodSync(`${closed}/hidden`, 0o700);
+    return read(`${closed}/hidden/deep.txt`) === "new";
+  }, "the file is overwritten");
+  assert.deepEqual(prompts(), ["-admin copy"]);
   assert.deepEqual(t.errors, []);
 });

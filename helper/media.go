@@ -36,7 +36,8 @@ func mediaType(name string) string {
 	return mediaTypes[strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))]
 }
 
-// mediaAction: egy cím a fájlhoz; üres, ha csak egészben letöltve játszható le (egy tömörített fájlban van).
+// mediaAction: egy cím a fájlhoz; üres, ha csak egészben letöltve játszható le (egy tömörített fájlban van, vagy csak a
+// rendszergazda olvashatja).
 func mediaAction(q request) (any, error) {
 	fs, name, err := q.path("path")
 	if err != nil {
@@ -50,7 +51,7 @@ func mediaAction(q request) (any, error) {
 		return nil, err
 	}
 	file.Close()
-	if _, inside := fs.(*archiveFiles); inside || serverMode {
+	if _, inside := fs.(*archiveFiles); inside || serverMode || elevated != "" {
 		return map[string]string{"url": ""}, nil
 	}
 	raw := make([]byte, 24)

@@ -221,6 +221,9 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Then this computer asks for the password or the permission in its own window,
   once for each operation; the Commander never sees the password. What is made
   in the system's directories belongs to the administrator, in yours to you.
+  Directories and files that only an administrator can read (/root) open the
+  same way, with Enter and F3. That permission is for reading only, and it is
+  good for all of them until nothing is read for five minutes.
   On Linux unpack and start the download in a terminal:
     mkdir -p ~/web-commander && cd ~/web-commander &&
     tar -xzf "$(xdg-user-dir DOWNLOAD)"/web-*-helper-linux.tar.gz &&

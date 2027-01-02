@@ -1,12 +1,15 @@
 // @ts-check
-import { loadImage, loadText } from "./api.js";
+import { loadImage, loadText, readPart } from "./api.js";
 import { activePanel, app, ask, messageOf, saver, screen, showError, state, ui } from "./app.js";
 import { openWithProgram } from "./commanding.js";
+import { PermitNeeded } from "./connection.js";
 import { Dialog } from "./dialog.js";
 import { drawKeyBar, KEY_LABELS } from "./drawing.js";
 import { archiveOf, isHelper, isLocal, isNetwork, joinPath } from "./files.js";
 import { isMedia, MediaView } from "./media.js";
 import { showPdf } from "./paging.js";
+import { outerArchive, ownerOf } from "./paths.js";
+import { withLooking } from "./permits.js";
 import { DOCUMENT_WAIT_MS, picture, quick } from "./quickview.js";
 import { showHelp } from "./settings.js";
 import { shorten } from "./text.js";
@@ -25,7 +28,21 @@ export const IMAGE = /\.(png|jpe?g|gif|webp|bmp|ico|svg|avif)$/i;
 
 /** @param {string} path @param {Uint8Array} [text] */
 export function createViewer(path, text) {
-  return new Viewer(path, () => screen.invalidate(), (error) => void showError("Can't read the file", path, error.message), text);
+  return new Viewer(path, () => screen.invalidate(), (error) => {
+    if (error instanceof PermitNeeded) void mayRead(path); // a rendszergazda engedélye járt le
+    else void showError("Can't read the file", path, error.message);
+  }, text);
+}
+
+/** Olvasható-e egy fájl; ha csak rendszergazdaként az, felajánlja. A többi hibát majd a nézőke mondja el. @param {string} path */
+export async function mayRead(path) {
+  if (ownerOf(path) !== "helper") return true;
+  const file = outerArchive(path) || path; // egy tömörített fájlban lévőt ne bontsuk ki kétszer
+  try {
+    return (await withLooking(ui, " View ", ["Can't open the file", path], () => readPart(file, 0, 1))) !== null;
+  } catch {
+    return true;
+  }
 }
 
 /** F4: a szöveg helyett hexában; egy dokumentumon a fájl maga. */
@@ -195,6 +212,7 @@ export async function view() {
 
 /** @param {string} path */
 export async function openViewer(path) {
+  if (!(await mayRead(path))) return;
   if (state.viewImages && PDF.test(path) && !app.viewer) return showPdf(path);
   if (state.viewImages && IMAGE.test(path) && !app.viewer) return showImage(path);
   if (state.viewImages && isMedia(path) && !app.viewer) return showMedia(path);
@@ -204,6 +222,7 @@ export async function openViewer(path) {
 
 /** @param {string} path @param {Uint8Array} [text] egy dokumentum szövege */
 export async function openText(path, text) {
+  if (!text && !(await mayRead(path))) return;
   const next = createViewer(path, text);
   try {
     await next.open();
@@ -223,6 +242,7 @@ async function search(next) {
     if (!result?.value) return;
     app.searchText = result.value;
   }
+  if (!target.document && !(await mayRead(target.path))) return;
   try {
     if (!(await target.search(app.searchText, next))) {
       ask({ title: " View ", text: ["Could not find the string", `"${app.searchText}"`], buttons: [" Ok "], error: true });

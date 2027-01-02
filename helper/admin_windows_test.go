@@ -23,7 +23,10 @@ func TestWindowsAdministrator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := openPermit("mkdir", "Bearer "+pageToken, conn)
+	id, err := openPermit("mkdir", "Bearer "+pageToken, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ask := func(name string) string {
 		response := post(context.Background(), t, server, map[string]string{"action": "mkdir", "path": toClient(folder), "name": name, "permit": id})
 		defer response.Body.Close()

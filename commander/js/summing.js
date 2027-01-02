@@ -1,11 +1,12 @@
 // @ts-check
 import { call, loadFile, saveFile, server, stream } from "./api.js";
-import { ask, messageOf, screen, showError, showReadOnly, withProgress } from "./app.js";
+import { ask, messageOf, screen, showError, showReadOnly, ui, withProgress } from "./app.js";
 import { operation, refresh } from "./browsing.js";
 import { formatSums, isSumList, listedPath, parseSums, verdict } from "./checksums.js";
 import { baseName, dirName, joinPath, prefixOf, resolvePath, TEMP } from "./files.js";
 import { stat as statPath } from "./local.js";
 import { outermost, ownerOf } from "./paths.js";
+import { stillOpen } from "./permits.js";
 import { DIGEST_BATCH } from "./synchronizing.js";
 import { humanSize, shorten } from "./text.js";
 /*
@@ -69,7 +70,7 @@ async function readSums(files, signal, say) {
 /** A kijelölt fájlok összegei; egy összegeket tartalmazó fájlon állva viszont az abban felsoroltak ellenőrzése. */
 export async function checksums() {
   const { panel, items, marks } = operation();
-  if (!items.length) return;
+  if (!items.length || !(await stillOpen(ui, " Checksums ", panel.path))) return;
   const [first] = items;
   if (items.length === 1 && !first.dir && isSumList(baseName(first.fullName))) return verifySums(joinPath(panel.path, first.fullName));
   try {

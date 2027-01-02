@@ -10,6 +10,7 @@ import { ownerOf } from "./paths.js";
 import { Permit } from "./permits.js";
 import { showHelp } from "./settings.js";
 import { humanSize, shorten } from "./text.js";
+import { mayRead } from "./viewing.js";
 /*
  * Shift+F3: két fájl összehasonlítása, és az eltérések átvétele.
  */
@@ -98,6 +99,7 @@ async function loadSide(path, signal) {
  */
 export async function compareFiles(left, right) {
   const title = " Compare files ";
+  for (const path of [left, right]) if (!(await mayRead(path))) return;
   let files;
   try {
     files = await withProgress(title, async (say, signal) => {

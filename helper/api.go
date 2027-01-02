@@ -158,6 +158,11 @@ func dispatch(q request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if _, local := fs.(localFiles); local {
+			if _, err := fs.Lstat(path); permitHelps(err) {
+				return nil, err // ne higgye a Commander, hogy nincs ott semmi
+			}
+		}
 		return statPath(fs, path), nil
 	case "bulk":
 		return nil, bulkAction(q)
@@ -295,7 +300,7 @@ func listAction(q request) (any, error) {
 	}
 	entries, err := fs.ReadDir(path)
 	if errors.Is(err, os.ErrPermission) {
-		return nil, fail("Access denied")
+		return nil, apiError{message: "Access denied", cause: err}
 	} else if err != nil {
 		return nil, err
 	}
@@ -830,9 +835,11 @@ func loadFile(q request) error {
 		return err
 	}
 	writable := "0"
-	if probe, err := fs.OpenFile(path, os.O_WRONLY, 0); err == nil {
-		probe.Close()
-		writable = "1"
+	if elevated != "look" { // a nézelődés engedélye az íráshoz nem elég
+		if probe, err := fs.OpenFile(path, os.O_WRONLY, 0); err == nil {
+			probe.Close()
+			writable = "1"
+		}
 	}
 	header := q.w.Header()
 	header.Set("Content-Type", "application/octet-stream")
@@ -859,6 +866,9 @@ func saveAction(q request) (any, error) {
 		target = resolved // a link célját írjuk, a linket magát nem cseréljük le
 	}
 	info, statError := fs.Stat(target)
+	if _, local := fs.(localFiles); local && errors.Is(statError, os.ErrPermission) {
+		return nil, statError // nem tudni, ott van-e még
+	}
 	exists := statError == nil
 	if exists && !info.Mode().IsRegular() {
 		return nil, fail("Not a regular file")
@@ -966,7 +976,10 @@ func attributesAction(q request) (any, error) {
 		}
 		path := fs.join(base, name)
 		info, err := fs.Lstat(path)
-		if err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			refused(name, err)
+			continue
+		} else if err != nil {
 			errorsFound = append(errorsFound, name+": File not found")
 			continue
 		}

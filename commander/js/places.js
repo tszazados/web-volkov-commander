@@ -1,7 +1,7 @@
 // @ts-check
 import { activePanel, app, ask, messageOf, panels, saveState, screen, showError, state, tabs } from "./app.js";
-import { goTo, open, refreshInfo, showTemporary } from "./browsing.js";
-import { baseName, joinPath, listDirectory, makeItem, TEMP } from "./files.js";
+import { goTo, open, openDirectory, refreshInfo, showTemporary } from "./browsing.js";
+import { baseName, joinPath, makeItem, TEMP } from "./files.js";
 import { Panel } from "./panel.js";
 import { shownPath } from "./paths.js";
 import { quick } from "./quickview.js";
@@ -42,14 +42,16 @@ async function renew(panel) {
   const request = ++panel.request;
   let items;
   try {
-    items = await listDirectory(path);
+    items = await openDirectory(path);
   } catch (error) {
-    if (request !== panel.request) return;
-    // Amit még nem láttunk, abból ki lehessen lépni; a fül helye megmarad, Ctrl+R újra próbálja.
-    if (!panel.items.length) panel.show(path, [makeItem({ name: "..", dir: true, size: 0, time: 0, mode: 0 }, 0)]);
-    return void showError("Can't open the directory", path, messageOf(error));
+    if (request === panel.request) void showError("Can't open the directory", path, messageOf(error));
   }
   if (request !== panel.request) return;
+  if (!items) {
+    // Amit még nem láttunk, abból ki lehessen lépni; a fül helye megmarad, Ctrl+R újra próbálja.
+    if (!panel.items.length) panel.show(path, [makeItem({ name: "..", dir: true, size: 0, time: 0, mode: 0 }, 0)]);
+    return screen.invalidate();
+  }
   const before = panel.allItems;
   const marks = new Set(before.filter((item) => item.selected).map((item) => item.fullName));
   const sizes = new Map(before.filter((item) => item.dir && item.sized).map((item) => [item.fullName, item.size]));

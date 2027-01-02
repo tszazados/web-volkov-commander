@@ -7,7 +7,7 @@ import { Dialog } from "./dialog.js";
 import { ARCHIVE, archiveOf, baseName, canCreateArchive, dirName, HIDDEN, isInside, isLocal, joinPath, prefixOf, READONLY, SYSTEM, TEMP } from "./files.js";
 import { copyOrMove, makeDirectory, packFiles } from "./operations.js";
 import { ownerOf } from "./paths.js";
-import { Permit, withPermit } from "./permits.js";
+import { Permit, stillOpen, withPermit } from "./permits.js";
 import { TasksWindow } from "./tasks.js";
 import { groupDigits, shorten } from "./text.js";
 /*
@@ -204,7 +204,7 @@ export async function attributes() {
 export async function measureItem(panel, item) {
   const { path } = panel;
   const full = joinPath(path, item.fullName);
-  if (measuring.has(full)) return;
+  if (measuring.has(full) || !(await stillOpen(ui, " Directory sizes ", path))) return;
   measuring.add(full);
   const controller = new AbortController();
   const wasSized = item.sized ? item.size : -1;
@@ -266,9 +266,9 @@ export async function measureDirectories(panel, dirs, visible) {
   }
 }
 
-export function directorySizes() {
+export async function directorySizes() {
   const panel = activePanel();
-  if (!panel.visible || panel.kind !== "files") return;
+  if (!panel.visible || panel.kind !== "files" || !(await stillOpen(ui, " Directory sizes ", panel.path))) return;
   const selected = panel.items.filter((item) => item.dir && item.selected);
   void measureDirectories(panel, selected.length ? selected : panel.items.filter((item) => item.dir && item.fullName !== ".."), true);
 }

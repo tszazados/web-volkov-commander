@@ -2,9 +2,10 @@
 import * as local_ from "./local.js";
 import { apiURL } from "./address.js";
 import { ConnectionLost, problemOf } from "./connection.js";
-import { HELPER_URL, helperRequest } from "./helper.js";
+import { HELPER_URL } from "./helper.js";
 import { checkPasswordNeeded, passwordHeaders, withPasswords } from "./passwords.js";
 import { driveRoot, isHelper, isLocal, ownerOf, resolvePath } from "./paths.js";
+import { lookingRequest } from "./permits.js";
 /**
  * @typedef {Record<string, string | number>} Params
  * @typedef {{ pid?: number, out?: string, cwd?: string }} RunMessage
@@ -65,7 +66,7 @@ export async function serverCall(params, signal) {
 }
 
 /** Az útvonal gazdája, ha nem helyi mappa: a szerver vagy a segédprogram. @param {string} path */
-const requestFor = (path) => (isHelper(path) ? helperRequest : serverRequest);
+const requestFor = (path) => (isHelper(path) ? lookingRequest : serverRequest);
 
 /** @param {string} path @param {Params} params @param {AbortSignal} [signal] @param {Uint8Array} [body] */
 export const remoteRequest = (path, params, signal, body) => requestFor(path)(params, signal, body);
@@ -128,7 +129,8 @@ export async function loadText(path, signal) {
 
 /**
  * Egy videó vagy hangfájl címe a böngésző lejátszójának, amely darabokban kéri. Ahol ez nem megy (tömörített fájlban,
- * régi segédprogramnál, titkosítatlan oldalon), ott előbb az egészet letöltjük. A blob: címet a végén vissza kell vonni.
+ * amit csak a rendszergazda olvashat, régi segédprogramnál, titkosítatlan oldalon), ott előbb az egészet letöltjük. A blob:
+ * címet a végén vissza kell vonni.
  * @param {string} path @param {string} type @param {AbortSignal} signal
  */
 export async function mediaAddress(path, type, signal) {

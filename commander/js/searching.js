@@ -1,9 +1,10 @@
 // @ts-check
-import { activePanel, app, ask, askForm, keyFor, messageOf, saveState, screen, showError, state, tasks } from "./app.js";
+import { activePanel, app, ask, askForm, keyFor, messageOf, saveState, screen, showError, state, tasks, ui } from "./app.js";
 import { open, rereadResults, showPanel, showResults, showResultsOnly } from "./browsing.js";
 import { baseName, dirName, isLocal, isNetwork, makeItem, prefixOf, TEMP } from "./files.js";
 import { FindWindow } from "./finder.js";
 import { placedPath } from "./paths.js";
+import { stillOpen } from "./permits.js";
 import { resultsTab, showTab, sideOf } from "./places.js";
 import { shorten } from "./text.js";
 /*
@@ -170,6 +171,7 @@ export async function findFile() {
   }
   const { mask, text } = findQuery;
   const path = panel.path;
+  if (!(await stillOpen(ui, " Find File ", path))) return;
   const wanted = `${mask}${text ? ` "${shorten(text, 20)}"` : ""}`;
   startSearch(panel, { action: "findfiles", title: " Find File ", path, mask, text, options }, `${wanted} in ${path}`, findFile, async (target, all, select) => {
     showResults(target, path, foundItems(path, all), { label: `Found: ${wanted} in ${placedPath(path)}`, tab: text ? `"${text}"` : mask }, select);
@@ -296,6 +298,7 @@ export async function findDuplicates() {
     await showError(messageOf(error));
     return findDuplicates();
   }
+  if (!(await stillOpen(ui, " Find duplicates ", path))) return;
   startSearch(panel, { action: "duplicates", title: " Find duplicates ", path, mask: duplicateQuery.mask, text: "", options }, path, findDuplicates, (target, all, select) =>
     showResults(target, path, foundItems(path, all), { label: `Duplicates in ${placedPath(path)}`, tab: "duplicates", groups: true }, select));
 }

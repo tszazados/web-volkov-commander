@@ -2,7 +2,8 @@ package main
 
 // Műveletek rendszergazdaként. A segédprogram a felhasználó jogaival fut, és ez így is marad: ha egy művelet jogosultság miatt nem
 // megy, a program elindítja saját magát még egyszer rendszergazdaként, és ehhez minden alkalommal a rendszer kér jelszót vagy
-// engedélyt a saját ablakában (Linuxon a polkit, Windowson az UAC). A másodpéldány egyetlen művelet kéréseit szolgálja ki.
+// engedélyt a saját ablakában (Linuxon a polkit, Windowson az UAC). A másodpéldány egyetlen művelet kéréseit szolgálja ki. A
+// nézelődés (look) is egy ilyen művelet: mappákat és fájlokat olvas, és semmit sem változtat meg.
 //
 // action=permit for=copy          → {"permit": "..."}: az engedély megvan; a másodpéldány fut
 // bármelyik kérés permit=...-tal  → a másodpéldány végzi el, ha az engedély arra szól
@@ -27,8 +28,10 @@ import (
 
 // permitActions: melyik engedély milyen kérésekhez elég.
 var permitActions = map[string][]string{
-	"copy":       {"scan", "copy", "mkdirs", "download", "upload", "uploadabort"},
-	"move":       {"scan", "move", "mkdirs", "download", "upload", "uploadabort", "remove"},
+	"look": {"list", "info", "stat", "scan", "read", "find", "text", "image", "media", "download", "load", "bulk",
+		"sizes", "tree", "digests", "checksums", "duplicates", "findfiles"},
+	"copy":       {"scan", "stat", "copy", "mkdirs", "download", "upload", "uploadabort"},
+	"move":       {"scan", "stat", "move", "mkdirs", "download", "upload", "uploadabort", "remove"},
 	"delete":     {"scan", "delete", "remove"},
 	"mkdir":      {"mkdir"},
 	"attributes": {"attributes"},
@@ -52,10 +55,11 @@ var (
 type permit struct {
 	kind    string
 	browser string // a párosítás, amelyik kérte
-	client  *http.Client
-	conn    net.Conn
+	client  *http.ClientConn
 	idle    *time.Timer
-	lock    sync.Mutex // egyszerre egy kérés
+	lock    sync.Mutex
+	busy    int    // ennyi kérés fut épp
+	said    string // ami legutóbb a naplóba került
 }
 
 var (
@@ -116,35 +120,56 @@ func askPermit(q request) (any, error) {
 		say("No permission: " + explain(err))
 		return nil, err
 	}
-	id := openPermit(kind, q.r.Header.Get("Authorization"), conn)
+	id, err := openPermit(kind, q.r.Header.Get("Authorization"), conn)
+	if err != nil {
+		return nil, err
+	}
 	if q.r.Context().Err() != nil { // közben elment a böngésző
 		permitOf(q, id).close()
 	}
 	return map[string]string{"permit": id}, nil
 }
 
+// onlyHTTP2: egy engedély egy kapcsolat. Azon így egyszerre több kérés is mehet, és amelyiket a böngésző abbahagyja, az nem viszi
+// magával a többit.
+func onlyHTTP2() *http.Protocols {
+	protocols := new(http.Protocols)
+	protocols.SetUnencryptedHTTP2(true)
+	return protocols
+}
+
 // openPermit: a másodpéldány már vár; a visszaadott jellel lehet neki kérést küldeni.
-func openPermit(kind, browser string, conn net.Conn) string {
-	p := &permit{kind: kind, browser: browser, conn: conn}
-	unused := make(chan net.Conn, 1)
-	unused <- conn
-	p.client = &http.Client{Transport: &http.Transport{
-		DisableCompression: true,
-		DialContext: func(context.Context, string, string) (net.Conn, error) {
-			select {
-			case conn := <-unused:
-				return conn, nil
-			default:
-				return nil, errPermitOver // egy engedély egy kapcsolat: ha az megszakadt, vége
-			}
-		},
+func openPermit(kind, browser string, conn net.Conn) (string, error) {
+	transport := &http.Transport{DisableCompression: true, Protocols: onlyHTTP2(), DialContext: func(context.Context, string, string) (net.Conn, error) {
+		return conn, nil
 	}}
+	client, err := transport.NewClientConn(context.Background(), "http", "administrator:80")
+	if err != nil {
+		conn.Close()
+		return "", err
+	}
+	p := &permit{kind: kind, browser: browser, client: client}
 	p.idle = time.AfterFunc(permitIdle, p.close)
 	id := randomHex(16)
 	permitsLock.Lock()
 	permits[id] = p
 	permitsLock.Unlock()
-	return id
+	return id, nil
+}
+
+// working: amíg egy kérés fut, az engedély nem jár le. A visszaadott függvény jelzi, hogy a kérésnek vége.
+func (p *permit) working() func() {
+	p.lock.Lock()
+	defer p.lock.Unlock()
+	p.busy++
+	p.idle.Stop()
+	return func() {
+		p.lock.Lock()
+		defer p.lock.Unlock()
+		if p.busy--; p.busy == 0 {
+			p.idle.Reset(permitIdle)
+		}
+	}
 }
 
 // close: a másodpéldány a kapcsolat bontására befejezi, amit épp csinál, és kilép.
@@ -158,30 +183,27 @@ func (p *permit) close() {
 	}
 	permitsLock.Unlock()
 	p.idle.Stop()
-	_ = p.conn.Close()
+	_ = p.client.Close()
 }
 
 // forward: a kérés a másodpéldányé, a válasza a böngészőé.
 func (p *permit) forward(q request) error {
-	p.lock.Lock()
-	defer p.lock.Unlock()
-	p.idle.Stop()
-	defer p.idle.Reset(permitIdle)
+	defer p.working()()
 	params := url.Values{}
 	for name, values := range q.r.Form {
 		if name != "permit" {
 			params[name] = values
 		}
 	}
-	if text := permitted(q); text != "" {
-		say("As administrator: " + text)
-	}
+	p.tell(permitted(p.kind, q))
 	address, body, size := "http://administrator/api", io.Reader(strings.NewReader(params.Encode())), int64(-1)
 	kind := q.r.Header.Get("Content-Type")
 	if strings.HasPrefix(kind, "application/octet-stream") {
 		address, body, size = address+"?"+params.Encode(), q.r.Body, q.r.ContentLength
 	}
-	r, err := http.NewRequestWithContext(q.r.Context(), http.MethodPost, address, body)
+	ctx, cancel := context.WithCancel(q.r.Context())
+	defer cancel() // ha a böngésző nem várja meg a válasz végét, a másodpéldány is abbahagyja
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, address, body)
 	if err != nil {
 		return err
 	}
@@ -190,9 +212,11 @@ func (p *permit) forward(q request) error {
 	}
 	r.Header.Set("Content-Type", kind)
 	r.Header.Set(passwordHeader, q.r.Header.Get(passwordHeader))
-	response, err := p.client.Do(r)
+	response, err := p.client.RoundTrip(r)
 	if err != nil {
-		p.close()
+		if q.r.Context().Err() == nil {
+			p.close()
+		}
 		return errPermitOver
 	}
 	defer response.Body.Close()
@@ -206,7 +230,7 @@ func (p *permit) forward(q request) error {
 		count, err := response.Body.Read(buffer)
 		if count > 0 {
 			if _, problem := q.w.Write(buffer[:count]); problem != nil {
-				err = problem
+				return nil // a böngésző abbahagyta
 			} else if flusher != nil {
 				flusher.Flush()
 			}
@@ -214,19 +238,51 @@ func (p *permit) forward(q request) error {
 		if err == io.EOF {
 			return nil
 		}
-		if err != nil { // a böngésző vagy a másodpéldány abbahagyta; félbehagyott válasz után a kapcsolat már nem használható
-			p.close()
+		if err != nil {
+			if q.r.Context().Err() == nil { // a másodpéldány hagyta abba: a böngésző se higgye, hogy ez az egész
+				p.close()
+				panic(http.ErrAbortHandler)
+			}
 			return nil
 		}
 	}
 }
 
+// tell: a naplóba, de ugyanaz egymás után csak egyszer.
+func (p *permit) tell(text string) {
+	p.lock.Lock()
+	fresh := text != "" && text != p.said
+	if fresh {
+		p.said = text
+	}
+	p.lock.Unlock()
+	if fresh {
+		say("As administrator: " + text)
+	}
+}
+
 // permitted: a kérés a naplóba; üres, ha csak az előzőhöz tartozik.
-func permitted(q request) string {
+func permitted(kind string, q request) string {
 	action, path := q.text("action"), q.text("path")
 	switch action {
-	case "scan", "load", "download", "uploadabort":
+	case "scan", "stat", "info", "find", "media", "uploadabort":
 		return ""
+	case "load", "download": // a nézelődésnél ez maga a művelet
+		if kind != "look" {
+			return ""
+		}
+	case "read":
+		if q.number("offset") > 0 {
+			return ""
+		}
+	case "sizes", "bulk":
+		var paths []string
+		if _ = q.list(&paths); len(paths) > 0 {
+			path = paths[0]
+			if len(paths) > 1 {
+				path += fmt.Sprintf(" and %d more", len(paths)-1)
+			}
+		}
 	case "upload":
 		if q.number("offset") > 0 {
 			return ""
@@ -276,7 +332,7 @@ func permitHelps(err error, places ...filesystem) bool {
 func permitHelpsRequest(q request, err error) bool {
 	action, possible := q.text("action"), false
 	for _, actions := range permitActions {
-		possible = possible || action != "scan" && slices.Contains(actions, action)
+		possible = possible || slices.Contains(actions, action)
 	}
 	if !possible {
 		return false
@@ -315,13 +371,20 @@ func serveAdmin(kind, call string) error {
 		return err
 	}
 	over := make(chan struct{})
-	server := &http.Server{Handler: http.HandlerFunc(handleAPI), ConnState: func(_ net.Conn, state http.ConnState) {
-		if state == http.StateClosed { // a folyamatban lévő kérés is befejeződött már, a félkész fájljait eltakarította
-			close(over)
+	ended := sync.OnceFunc(func() { close(over) })
+	var running sync.WaitGroup
+	server := &http.Server{Protocols: onlyHTTP2(), Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		running.Add(1)
+		defer running.Done()
+		handleAPI(w, r)
+	}), ConnState: func(_ net.Conn, state http.ConnState) {
+		if state == http.StateClosed {
+			ended()
 		}
 	}}
 	go func() { _ = server.Serve(&singleConnection{conn: conn, over: over}) }()
 	<-over
+	running.Wait() // ami még fut, az is abbahagyja, és eltakarítja a félkész fájljait
 	return nil
 }
 

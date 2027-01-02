@@ -1,7 +1,9 @@
 package main
 
 import (
+	"archive/zip"
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -11,7 +13,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -298,6 +302,14 @@ func realAdministrator(p adminPage, open string, client func(string) string) {
 			t.Error(system + " is still there")
 		}
 	}()
+	home := map[string]string{"action": "list", "path": client("/root")}
+	if answer := p.ask(home); answer["error"] != "Access denied" || answer["permit"] != true {
+		t.Fatal(answer)
+	}
+	home["permit"] = p.permit("look")
+	if answer := p.ask(home); answer["items"] == nil {
+		t.Fatal(answer)
+	}
 	if owner(t, system) != 0 {
 		t.Fatal("the directory isn't the administrator's")
 	}
@@ -345,12 +357,14 @@ func TestAdministratorStops(t *testing.T) {
 	folder := t.TempDir()
 	closed, big := filepath.Join(folder, "closed"), filepath.Join(folder, "big")
 	_ = os.Mkdir(closed, 0o500)
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
 	file, _ := os.Create(big)
 	_ = file.Truncate(8 << 30) // lyukas: nem foglal helyet, de az olvasása eltart egy darabig
 	file.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	response := p.send(ctx, map[string]string{"action": "copy", "data": items(entry{From: toClient(big), To: toClient(filepath.Join(closed, "big"))}), "permit": p.permit("copy")}, "")
+	permit := p.permit("copy")
+	response := p.send(ctx, map[string]string{"action": "copy", "data": items(entry{From: toClient(big), To: toClient(filepath.Join(closed, "big"))}), "permit": permit}, "")
 	defer response.Body.Close()
 	lines := bufio.NewScanner(response.Body)
 	for lines.Scan() && !strings.Contains(lines.Text(), `"bytes":4194304`) && !strings.Contains(lines.Text(), "stop") {
@@ -364,16 +378,196 @@ func TestAdministratorStops(t *testing.T) {
 	cancel()
 	for wait := 0; ; wait++ {
 		files, _ := os.ReadDir(closed)
-		permitsLock.Lock()
-		count := len(permits)
-		permitsLock.Unlock()
-		if len(files) == 0 && count == 0 {
-			return
+		if len(files) == 0 {
+			break
 		}
 		if wait > 100 {
-			t.Fatal("still there:", files, count)
+			t.Fatal("still there:", files)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+	// Az engedély a művelet végéig marad; utána a másodpéldány is kilép.
+	copying := map[string]string{"action": "copy", "data": items(entry{From: toClient("/etc/passwd"), To: toClient(filepath.Join(closed, "small"))}), "permit": permit}
+	if answer := p.ask(copying); answer["done"] != true {
+		t.Fatal(answer)
+	}
+	running := func() bool {
+		found, _ := exec.Command("pgrep", "-f", "-a", "--", "-admin copy").Output()
+		return strings.Contains(string(found), filepath.Base(os.Args[0]))
+	}
+	if !running() {
+		t.Fatal("the second program is not running")
+	}
+	p.ask(map[string]string{"action": "permitend", "permit": permit})
+	for wait := 0; running(); wait++ {
+		if wait > 100 {
+			t.Fatal("the second program is still running")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// Nézelődés: a rendszergazda szemével olvas, de semmit sem változtathat meg.
+func TestAdministratorLooks(t *testing.T) {
+	fakePkexec(t)
+	p := startAdminPage(t)
+	closed := filepath.Join(t.TempDir(), "closed")
+	in := func(name string) string { return toClient(filepath.Join(closed, name)) }
+	write := func(name string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(closed, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.MkdirAll(filepath.Join(closed, "sub"), 0o700)
+	write("a.txt", []byte("hello there"))
+	write("sub/deep.txt", []byte("deep"))
+	write("film.mp4", []byte("film"))
+	write("dot.gif", []byte("GIF89a\x01\x00\x01\x00\x00\x00\x00;"))
+	var packed bytes.Buffer
+	archive := zip.NewWriter(&packed)
+	part, _ := archive.Create("inside.txt")
+	_, _ = part.Write([]byte("packed"))
+	_ = archive.Close()
+	write("pack.zip", packed.Bytes())
+	big, _ := os.Create(filepath.Join(closed, "big"))
+	_ = big.Truncate(8 << 30)
+	big.Close()
+	_ = os.Chmod(closed, 0)
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+
+	list := map[string]string{"action": "list", "path": toClient(closed)}
+	if answer := p.ask(list); answer["error"] != "Access denied" || answer["permit"] != true {
+		t.Fatal(answer)
+	}
+	// Amit eddig nem létezőnek mutatott volna.
+	for _, params := range []map[string]string{
+		{"action": "stat", "path": in("a.txt")},
+		{"action": "scan", "path": toClient(closed), "data": `["a.txt"]`},
+		{"action": "read", "path": in("a.txt"), "length": "1"},
+		{"action": "media", "path": in("film.mp4")},
+		{"action": "list", "path": in("pack.zip")},
+		{"action": "save", "path": in("a.txt"), "time": "1", "size": "11"},
+	} {
+		if answer := p.ask(params, "x"); answer["error"] != "Permission denied" || answer["permit"] != true {
+			t.Error(params, answer)
+		}
+	}
+	if answer := p.ask(map[string]string{"action": "attributes", "path": toClient(closed), "data": `["a.txt"]`, "set": "0", "clear": "63"}); answer["permit"] != true {
+		t.Error(answer)
+	}
+
+	id := p.permit("look")
+	with := func(action string, more ...string) map[string]string {
+		params := map[string]string{"action": action, "permit": id}
+		for at := 0; at < len(more); at += 2 {
+			params[more[at]] = more[at+1]
+		}
+		return params
+	}
+	names := func(answer map[string]any) string {
+		found := []string{}
+		for _, item := range answer["items"].([]any) {
+			found = append(found, item.(map[string]any)["name"].(string))
+		}
+		return strings.Join(found, " ")
+	}
+	if found := names(p.ask(with("list", "path", toClient(closed)))); found != ".. a.txt big dot.gif film.mp4 pack.zip sub" {
+		t.Fatal(found)
+	}
+	if found := names(p.ask(with("list", "path", in("pack.zip")))); found != ".. inside.txt" {
+		t.Fatal(found)
+	}
+	for _, test := range []struct {
+		params map[string]string
+		name   string
+		want   any
+	}{
+		{with("stat", "path", in("a.txt")), "size", 11.0},
+		{with("find", "path", in("a.txt"), "offset", "0", "text", "dGhlcmU="), "offset", 6.0},
+		{with("media", "path", in("film.mp4")), "url", ""},
+		{with("sizes", "data", `["`+in("sub")+`"]`), "done", true},
+		{with("findfiles", "path", toClient(closed), "mask", "deep*", "text", ""), "done", true},
+		{with("save", "path", in("a.txt"), "force", "1"), "error", "The permission of the administrator isn't for this"},
+		{with("mkdir", "path", toClient(closed), "name", "x"), "error", "The permission of the administrator isn't for this"},
+		{with("remove", "path", in("a.txt")), "error", "The permission of the administrator isn't for this"},
+		{with("run", "path", "pc:/", "command", "id"), "error", "The permission of the administrator isn't for this"},
+	} {
+		if answer := p.ask(test.params, "x"); answer[test.name] != test.want {
+			t.Error(test.params, answer)
+		}
+	}
+	if answer := p.ask(with("list", "path", "net:work/")); answer["error"] == nil {
+		t.Error(answer)
+	}
+	for _, test := range []struct {
+		params           map[string]string
+		want, name, head string
+	}{
+		{with("read", "path", in("a.txt"), "offset", "6", "length", "5"), "there", "X-File-Size", "11"},
+		{with("load", "path", in("a.txt")), "hello there", "X-File-Writable", "0"},
+		{with("download", "path", in("film.mp4")), "film", "Content-Length", "4"},
+		{with("read", "path", in("pack.zip/inside.txt"), "length", "9"), "packed", "X-File-Size", "6"},
+		{with("image", "path", in("dot.gif")), "GIF89a\x01\x00\x01\x00\x00\x00\x00;", "Content-Type", "image/gif"},
+	} {
+		response := p.send(context.Background(), test.params, "")
+		data, _ := io.ReadAll(response.Body)
+		response.Body.Close()
+		if string(data) != test.want || response.Header.Get(test.name) != test.head {
+			t.Errorf("%v: %q %v", test.params, data, response.Header)
+		}
+	}
+
+	// Egy hosszú válasz közben a többi kérés is megy, és ha azt abbahagyják, az engedély marad.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	long := p.send(ctx, with("download", "path", in("big")), "")
+	defer long.Body.Close()
+	if _, err := io.ReadFull(long.Body, make([]byte, 1<<20)); err != nil {
+		t.Fatal(err)
+	}
+	var group sync.WaitGroup
+	for range 8 {
+		group.Go(func() {
+			if found := names(p.ask(with("list", "path", in("sub")))); found != ".. deep.txt" {
+				t.Error(found)
+			}
+		})
+	}
+	group.Wait()
+	cancel()
+	_, _ = io.Copy(io.Discard, long.Body)
+	if found := names(p.ask(with("list", "path", in("sub")))); found != ".. deep.txt" {
+		t.Error(found)
+	}
+	for wait := 0; ; wait++ { // amíg egy kérés fut, nem járhat le; utána igen
+		permitsLock.Lock()
+		current := permits[id]
+		permitsLock.Unlock()
+		current.lock.Lock()
+		busy := current.busy
+		current.lock.Unlock()
+		if busy == 0 {
+			break
+		}
+		if wait > 100 {
+			t.Fatal("a request is still running")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if os.Getenv("ADMIN_TEST") != "" {
+		return // azt nem tudnánk leállítani
+	}
+	// Ha a másodpéldányt leállítják, az engedélynek is vége.
+	stop := []string{"pkill", "-f", "--", "^" + regexp.QuoteMeta(os.Args[0]) + " -admin look"}
+	if os.Getenv("CI") != "" {
+		stop = append([]string{"sudo", "-n"}, stop...)
+	}
+	if err := exec.Command(stop[0], stop[1:]...).Run(); err != nil {
+		t.Fatal(stop, err)
+	}
+	if answer := p.ask(with("list", "path", toClient(closed))); answer["error"] != errPermitOver.message || answer["permit"] != true {
+		t.Error(answer)
 	}
 }
 

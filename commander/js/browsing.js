@@ -5,6 +5,7 @@ import { extensionCommand, openHere, runCommand, substitute } from "./commanding
 import { Dialog } from "./dialog.js";
 import { archiveOf, baseName, dirName, folderOf, isArchive, isHelper, isLocal, isNetwork, isRoot, joinPath, listDirectory, loadInfo, makeItem, maskToRegExp, maybeInArchive, opensOnEnter, prefixOf, quote, TEMP } from "./files.js";
 import { placedPath } from "./paths.js";
+import { stillOpen, withLooking } from "./permits.js";
 import { quick } from "./quickview.js";
 import { follow } from "./rename.js";
 import { foundItems } from "./searching.js";
@@ -34,7 +35,8 @@ export async function open(panel, path, select, passing = false) {
   if (path === TEMP) return showTemporary(panel, select);
   const request = ++panel.request;
   try {
-    const items = await listDirectory(path);
+    const items = passing ? await listDirectory(path) : await openDirectory(path);
+    if (!items) return false;
     if (request !== panel.request) return true; // közben már máshová léptünk
     if (!passing && (path !== panel.path || !panel.allItems.length)) remember(path); // az újraolvasás nem számít
     panel.show(path, items, select);
@@ -49,6 +51,9 @@ export async function open(panel, path, select, passing = false) {
     screen.invalidate();
   }
 }
+
+/** Egy mappa tartalma, ha kell, rendszergazdaként; null, ha a felhasználó azt elvetette. @param {string} path */
+export const openDirectory = (path) => withLooking(ui, " Directory ", ["Can't open the directory", path], () => listDirectory(path));
 
 /**
  * Keresés találatai a panelen; a neveik a keresés mappájához képest értendők.
@@ -490,6 +495,7 @@ export async function branchView(panel) {
 /** @param {Panel} panel */
 async function showBranch(panel) {
   const { path } = panel;
+  if (!(await stillOpen(ui, " All files below ", path))) return;
   const request = ++panel.request;
   const controller = new AbortController();
   /** @type {import("./finder.js").Found[]} */

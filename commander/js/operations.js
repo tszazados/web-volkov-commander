@@ -4,7 +4,7 @@ import { PermitNeeded } from "./connection.js";
 import { Dialog } from "./dialog.js";
 import { TEMP, archiveOf, baseName, canLockArchive, dirName, hasTrash, isArchive, isLocal, joinPath, outerArchive, outermost, ownerOf, prefixOf, resolvePath } from "./paths.js";
 import { sealWith } from "./passwords.js";
-import { ADMINISTRATOR, Permit, WAITING, withPermit } from "./permits.js";
+import { ADMINISTRATOR, Permit, WAITING, withLooking, withPermit } from "./permits.js";
 import { isTemporary } from "./rename.js";
 import { humanSize, shorten } from "./text.js";
 /**
@@ -87,6 +87,16 @@ function openProgress(ui, title, text) {
 
 /** @param {Ui} ui @param {string} title @param {string} path @param {Item[]} items @param {string} [target] @param {boolean} [move] @returns {Promise<Entry[] | null>} */
 async function scan(ui, title, path, items, target = "", move = false) {
+  try {
+    return await withLooking(ui, title, ["Can't read the directory", path], () => scanOnce(ui, title, path, items, target, move));
+  } catch (error) {
+    await fail(ui, title, messageOf(error), items.length === 1 ? items[0].fullName : path);
+    return null;
+  }
+}
+
+/** @param {Ui} ui @param {string} title @param {string} path @param {Item[]} items @param {string} target @param {boolean} move @returns {Promise<Entry[] | null>} null, ha megszakították */
+async function scanOnce(ui, title, path, items, target, move) {
   const progress = openProgress(ui, title, ["Scanning the directory", path]);
   try {
     /** @param {string} folder @param {string[]} names @param {string} to @returns {Promise<Entry[]>} */
@@ -128,7 +138,7 @@ async function scan(ui, title, path, items, target = "", move = false) {
     }));
     return found.flat();
   } catch (error) {
-    if (!progress.signal.aborted) await fail(ui, title, messageOf(error), items.length === 1 ? items[0].fullName : path);
+    if (!progress.signal.aborted) throw error;
     return null;
   } finally {
     progress.close();

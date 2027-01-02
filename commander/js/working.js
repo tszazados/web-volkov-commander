@@ -2,10 +2,12 @@
 import { call, server, stream } from "./api.js";
 import { activePanel, app, ask, askForm, messageOf, otherPanel, panels, screen, showError, showReadOnly, tasks, ui } from "./app.js";
 import { collect, operation, realPath, refresh, refreshQuietly, showResultsOnly, sizeRequests, survivor } from "./browsing.js";
+import { PermitNeeded } from "./connection.js";
 import { Dialog } from "./dialog.js";
 import { ARCHIVE, archiveOf, baseName, canCreateArchive, dirName, HIDDEN, isInside, isLocal, joinPath, prefixOf, READONLY, SYSTEM, TEMP } from "./files.js";
 import { copyOrMove, makeDirectory, packFiles } from "./operations.js";
 import { ownerOf } from "./paths.js";
+import { Permit, withPermit } from "./permits.js";
 import { TasksWindow } from "./tasks.js";
 import { groupDigits, shorten } from "./text.js";
 /*
@@ -169,21 +171,31 @@ export async function attributes() {
     if (Number.isNaN(parsed.getTime())) return showError("Can't set the attributes.", "Illegal date or time.");
     stamp = String(Math.floor(parsed.getTime() / 1000));
   }
+  const permit = new Permit("attributes");
   try {
-    /** @type {string[]} */
-    const errors = [];
     /** @type {Map<string, string[]>} a találatoknál mappánként egy kérés */
     const folders = new Map();
     for (const { fullName } of items) {
       const folder = fullName.includes("/") ? dirName(joinPath(panel.path, fullName)) : panel.path;
       folders.set(folder, [...(folders.get(folder) ?? []), baseName(fullName)]);
     }
-    for (const [path, names] of folders) {
-      errors.push(...(await call({ action: "attributes", path, data: JSON.stringify(names), ...(windows ? { set: 0, clear: 0, fileset: set, fileclear: clear } : { set, clear }), time: stamp })).errors);
-    }
-    if (errors.length) await showError("Can't set attributes", ...errors.slice(0, 8));
+    const errors = await withPermit(ui, " Attributes ", permit, ["Can't set attributes"], async () => {
+      /** @type {string[]} */
+      const found = [];
+      let denied = false;
+      for (const [path, names] of folders) {
+        const answer = await call({ action: "attributes", path, data: JSON.stringify(names), ...(windows ? { set: 0, clear: 0, fileset: set, fileclear: clear } : { set, clear }), time: stamp, ...permit.params(path) });
+        found.push(...answer.errors);
+        denied ||= answer.permit === true;
+      }
+      if (denied) throw new PermitNeeded(found[0] + (found.length > 1 ? ` (and ${found.length - 1} more)` : ""));
+      return found;
+    });
+    if (errors?.length) await showError("Can't set attributes", ...errors.slice(0, 8));
   } catch (error) {
     await showError("Can't set attributes", messageOf(error));
+  } finally {
+    void permit.end();
   }
   await refresh(panel, panel.currentItem?.fullName, marks);
 }

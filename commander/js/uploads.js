@@ -7,7 +7,8 @@ import { baseName, dirName, joinPath } from "./paths.js";
  * végleges nevet. Ha a kapcsolat megszakad, a darabot újra elküldjük; ha az oldalt is bezárták, akkor a böngésző tárolója
  * emlékszik az átmeneti fájlra, és ugyanannak a fájlnak a következő másolása onnan megy tovább.
  * @typedef {{ time: number, size: number, chunks: (from: number) => AsyncIterable<Uint8Array> }} Source
- * @typedef {<T>(work: (attempt: number) => Promise<T>) => Promise<T>} Patient ismétli, ha a kapcsolat szakadt meg
+ * @typedef {(<T>(work: (attempt: number) => Promise<T>) => Promise<T>) & { rights: (path: string) => Record<string, string> }} Patient
+ *   ismétli, ha a kapcsolat szakadt meg; rights: a rendszergazda engedélye, ha van, a kérés paramétereihez
  */
 
 const CHUNK = 1 << 20; // kis darabok: lassú feltöltésnél is mozogjon a folyamatjelző
@@ -73,6 +74,7 @@ export async function uploadFile(source, from, to, report, signal, patient, { ap
   const key = JSON.stringify([to, baseName(from), source.size, source.time]);
   const place = (/** @type {string} */ token) => joinPath(dirName(to), `.commander-up-${token}`);
   const known = later && source.size > CHUNK ? remembered()[key] : undefined;
+  const rights = patient.rights(to);
   let token = known ?? newToken();
   let release = later ? await hold(token) : null;
   let copied = 0;
@@ -100,7 +102,7 @@ export async function uploadFile(source, from, to, report, signal, patient, { ap
       at += part.length;
     }
     const send = (/** @type {number} */ attempt) => remoteRequest(to, {
-      action: "upload", path: to, token, offset: copied, mode: append ? "append" : "new", last: last ? 1 : 0, again: attempt ? 1 : 0, time: source.time || "",
+      action: "upload", path: to, token, offset: copied, mode: append ? "append" : "new", last: last ? 1 : 0, again: attempt ? 1 : 0, time: source.time || "", ...rights,
     }, signal, body);
     // A hozzáfűzés egyenesen a célfájlba megy: ott nem tudni, hogy a darab megérkezett-e, ezért nem ismételhető.
     await (append ? send(0).catch((error) => { throw error instanceof ConnectionLost ? new Error(error.message) : error; }) : patient(send));
@@ -121,7 +123,7 @@ export async function uploadFile(source, from, to, report, signal, patient, { ap
   } catch (error) {
     if (!(lasting && error instanceof ConnectionLost)) {
       if (lasting) remember(key, token, false);
-      if (!append) void remoteCall(to, { action: "uploadabort", path: to, token }).catch(() => {});
+      if (!append) void remoteCall(to, { action: "uploadabort", path: to, token, ...rights }).catch(() => {});
     }
     throw error;
   } finally {

@@ -38,7 +38,7 @@ const (
 
 var (
 	errNoADB     = errors.New("adb is not running")
-	errPhoneLost = apiError{"The connection to the phone was lost", true}
+	errPhoneLost = apiError{message: "The connection to the phone was lost", lost: true}
 	adbAddress   = net.JoinHostPort("127.0.0.1", adbPort())
 	adbModel     = regexp.MustCompile(` model:(\S+)`)
 	adbTransport = regexp.MustCompile(` transport_id:(\S+)`)
@@ -309,7 +309,7 @@ var (
 func openPhone(name string) (remoteFiles, error) {
 	devices, err := adbDevices()
 	if errors.Is(err, errNoADB) {
-		return nil, apiError{`adb is not running: choose "Android phone" in the drive list`, true}
+		return nil, apiError{message: `adb is not running: choose "Android phone" in the drive list`, lost: true}
 	}
 	if err != nil {
 		return nil, err
@@ -317,7 +317,7 @@ func openPhone(name string) (remoteFiles, error) {
 	for _, device := range devices {
 		if device.name == name || name == phonePrefix+phoneName(device.model)+"-"+phoneName(device.serial) {
 			if problem := phoneProblem(device); problem != "" {
-				return nil, apiError{problem, true}
+				return nil, apiError{message: problem, lost: true}
 			}
 			phone, err := phoneOf(device)
 			if err != nil {
@@ -329,7 +329,7 @@ func openPhone(name string) (remoteFiles, error) {
 	if slices.ContainsFunc(devices, func(device adbDevice) bool { return device.name == name+"-"+phoneName(device.serial) }) {
 		return nil, fail("There are more phones of this kind: choose one in the drive list")
 	}
-	return nil, apiError{"The phone " + strings.TrimPrefix(name, phonePrefix) + " is not connected", true}
+	return nil, apiError{message: "The phone " + strings.TrimPrefix(name, phonePrefix) + " is not connected", lost: true}
 }
 
 func phoneOf(device adbDevice) (*adbPhone, error) {

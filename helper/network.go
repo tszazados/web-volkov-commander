@@ -366,7 +366,7 @@ func (s *session) dial(target site, accept string) error {
 			s.password, s.rejected = "", true
 			return askError{needs: "password", message: message}
 		}
-		return apiError{"Can't connect to " + target.Host + ": " + connectProblem(err), connectionLost(err)}
+		return apiError{message: "Can't connect to " + target.Host + ": " + connectProblem(err), lost: connectionLost(err)}
 	}
 	files, err := sftp.NewClient(client, sftp.UseConcurrentWrites(true))
 	if err != nil {
@@ -417,7 +417,7 @@ func (s *session) dialFTP(target site, accept string) error {
 	case errors.As(err, &api):
 		return err
 	}
-	return apiError{"Can't connect to " + target.Host + ": " + connectProblem(err), connectionLost(err)}
+	return apiError{message: "Can't connect to " + target.Host + ": " + connectProblem(err), lost: connectionLost(err)}
 }
 
 func handshake(target site, config *ssh.ClientConfig) (*ssh.Client, error) {

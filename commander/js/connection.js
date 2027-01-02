@@ -18,10 +18,14 @@ export class ConnectionLost extends Error {
   }
 }
 
-/** A hibaválaszból a kivétel. @param {number} status @param {{ error?: string, lost?: boolean }} data @param {string} name ki válaszolt */
+/** A saját gépen nincs hozzá jog, de egy rendszergazda engedélyével menne (permits.js). */
+export class PermitNeeded extends Error {}
+
+/** A hibaválaszból a kivétel. @param {number} status @param {{ error?: string, lost?: boolean, permit?: boolean }} data @param {string} name ki válaszolt */
 export function problemOf(status, data, name) {
   // A 413 a tárhely webszerveréé, nem a miénk: nála kisebb a határ.
   const message = data.error ?? (status === 413 ? "The web server doesn't accept this much data at once (413)" : `${name} error (${status})`);
+  if (data.permit) return new PermitNeeded(message);
   const expired = status === 401;
   return data.lost || expired || (!data.error && TEMPORARY.includes(status)) ? new ConnectionLost(message, expired) : new Error(message);
 }

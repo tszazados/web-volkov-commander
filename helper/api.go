@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -111,7 +112,7 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": explain(err), "lost": connectionLost(err)})
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": explain(err), "lost": connectionLost(err), "permit": permitHelpsRequest(q, err)})
 		return
 	}
 	if result != nil { // a nil már elküldte a saját válaszát
@@ -120,7 +121,14 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func dispatch(q request) (any, error) {
-	if !serverMode {
+	if elevated != "" {
+		if !slices.Contains(permitActions[elevated], q.text("action")) {
+			return nil, fail("Unknown action")
+		}
+	} else if !serverMode {
+		if result, found, err := permitAction(q); found {
+			return result, err
+		}
 		if result, found, err := networkAction(q); found {
 			return result, err
 		}
@@ -478,7 +486,7 @@ func upload(q request) (any, error) {
 	}
 	dir := fs.dir(path)
 	if err := fs.MkdirAll(dir); err != nil {
-		return nil, fail("Can't create the directory: " + explain(err))
+		return nil, because("Can't create the directory", err)
 	}
 	if info, err := fs.Lstat(path); err == nil && info.IsDir() {
 		return nil, fail("A directory with this name already exists")
@@ -573,6 +581,7 @@ func upload(q request) (any, error) {
 			mode = previous.Mode().Perm() // a lecserélt fájl jogai maradnak
 		}
 		_ = fs.Chmod(temporary, mode)
+		inherit(fs, path, temporary)
 		if seconds := q.number("time"); seconds > 0 {
 			stamp := time.Unix(seconds, 0)
 			_ = fs.Chtimes(temporary, stamp)
@@ -880,6 +889,7 @@ func saveAction(q request) (any, error) {
 	}
 	_ = fs.Chmod(temporary, mode)
 	fs.keepOwner(temporary, info)
+	inherit(fs, target, temporary)
 	if err := fs.Rename(temporary, target); err != nil {
 		_ = fs.Remove(temporary)
 		return nil, err
@@ -943,6 +953,13 @@ func attributesAction(q request) (any, error) {
 	fileSet, fileClear := uint32(q.number("fileset")), uint32(q.number("fileclear"))
 	stamp := q.text("time")
 	errorsFound := []string{}
+	var denied error
+	refused := func(name string, err error) {
+		errorsFound = append(errorsFound, name+": "+explain(err))
+		if permitHelps(err, fs) {
+			denied = err
+		}
+	}
 	for _, name := range names {
 		if !fs.validName(name) {
 			return nil, fail("Invalid file name")
@@ -955,7 +972,7 @@ func attributesAction(q request) (any, error) {
 		}
 		if info.Mode()&os.ModeSymlink == 0 && (set != 0 || clear != 0) {
 			if err := fs.Chmod(path, (info.Mode().Perm()|set)&^clear); err != nil {
-				errorsFound = append(errorsFound, name+": "+explain(err))
+				refused(name, err)
 				continue
 			}
 		}
@@ -964,7 +981,7 @@ func attributesAction(q request) (any, error) {
 				return nil, fail("There are no such attributes here")
 			}
 			if err := setFileAttributes(path, fileSet&changeable, fileClear&changeable); err != nil {
-				errorsFound = append(errorsFound, name+": "+explain(err))
+				refused(name, err)
 				continue
 			}
 		}
@@ -972,11 +989,11 @@ func attributesAction(q request) (any, error) {
 			seconds, _ := strconv.ParseInt(stamp, 10, 64)
 			moment := time.Unix(seconds, 0)
 			if err := fs.Chtimes(path, moment); err != nil {
-				errorsFound = append(errorsFound, name+": "+explain(err))
+				refused(name, err)
 			}
 		}
 	}
-	return map[string]any{"errors": errorsFound}, nil
+	return map[string]any{"errors": errorsFound, "permit": denied != nil}, nil
 }
 
 // sortedEntries: egy mappa tételei név szerint; a linkek a saját adataikkal.

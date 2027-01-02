@@ -1,8 +1,10 @@
 // @ts-check
 import { call, stream } from "./api.js";
+import { PermitNeeded } from "./connection.js";
 import { Dialog } from "./dialog.js";
 import { TEMP, archiveOf, baseName, canLockArchive, dirName, hasTrash, isArchive, isLocal, joinPath, outerArchive, outermost, ownerOf, prefixOf, resolvePath } from "./paths.js";
 import { sealWith } from "./passwords.js";
+import { ADMINISTRATOR, Permit, WAITING, withPermit } from "./permits.js";
 import { isTemporary } from "./rename.js";
 import { humanSize, shorten } from "./text.js";
 /**
@@ -133,6 +135,27 @@ async function scan(ui, title, path, items, target = "", move = false) {
   }
 }
 
+/**
+ * Egy nem olvasható mappa a rendszergazda szemével: a tétel helyére a mappa és a tartalma kerül.
+ * @param {Ui} ui @param {string} title @param {Action} action @param {Entry[]} entries @param {number} index @param {Permit} permit @param {AbortSignal} signal
+ * @returns {Promise<boolean>} false, ha mégsem kell törölni
+ */
+async function scanAgain(ui, title, action, entries, index, permit, signal) {
+  const { from, to } = entries[index];
+  /** @type {{ items: Entry[] }} */
+  const { items } = await call({ action: "scan", path: dirName(from), data: JSON.stringify([baseName(from)]), target: to ?? "", move: action === "move" ? "1" : "", exact: 1, ...permit.params(from) }, signal);
+  if (action === "delete" && items.length > 1) {
+    const sure = await ui.ask({
+      title, error: true, buttons: [" Delete", "Skip"],
+      text: ["The following subdirectory is not empty.", shorten(from, WIDTH), "Do you still wish to delete it?"],
+    });
+    if (sure?.button !== 0) return false;
+  }
+  const own = entries[index + 1]?.remove && entries[index + 1].from === from ? 2 : 1; // áthelyezésnél a mappa törlése is jön vele
+  entries.splice(index, own, ...(action === "delete" ? items.reverse() : items));
+  return true;
+}
+
 /** Amelyik archívumon épp dolgozik egy művelet. Kettő egyszerre nem írhatja: a később végző munkája elveszne. @type {Map<string, Promise<void>>} */
 const archivesInUse = new Map();
 
@@ -168,6 +191,7 @@ async function processEntries(ui, action, title, entries, describeProgress, mode
   const verb = VERBS[action] ?? action;
   const progress = openProgress(ui, title, entries.slice(0, 1).map(({ from }) => from));
   const release = await holdArchives(entries, progress);
+  const permit = new Permit(action);
   let first = "";
   let skipErrors = false;
   let index = 0;
@@ -182,7 +206,7 @@ async function processEntries(ui, action, title, entries, describeProgress, mode
       let stopped = null;
       let done = false;
       try {
-        for await (const message of stream({ action, data, mode, first }, progress.signal)) {
+        for await (const message of stream({ action, data, mode, first, ...permit.params(...batch.flatMap(({ from, to }) => [from, to])) }, progress.signal)) {
           if (message.at !== undefined) {
             const [text, ratio] = describeProgress(batch[message.at], index + message.at, message.bytes ?? 0);
             progress.update(message.waiting ? [`${message.waiting}; trying again...`, ...text.slice(1)] : text, ratio);
@@ -193,11 +217,14 @@ async function processEntries(ui, action, title, entries, describeProgress, mode
           if (message.done) done = true;
         }
       } catch (error) {
-        if (action !== "trash" || messageOf(error) !== "Unknown action") throw error;
-        for (const entry of batch) refused(entry, "The helper program is too old for the trash");
-        done = true;
+        if (error instanceof PermitNeeded) stopped = { stop: 0, error: error.message, permit: true }; // közben lejárt
+        else if (action !== "trash" || messageOf(error) !== "Unknown action") throw error;
+        else {
+          for (const entry of batch) refused(entry, "The helper program is too old for the trash");
+          done = true;
+        }
       }
-      const tried = first;
+      const tried = stopped?.stop ? "" : first; // csak az adag első tételéről szólt
       first = "";
       if (!stopped) {
         if (!done) throw new Error("The connection was lost");
@@ -227,17 +254,36 @@ async function processEntries(ui, action, title, entries, describeProgress, mode
       }
 
       if (!skipErrors) {
-        const again = stopped.lost ? 1 : 0; // ami megvan belőle, onnan folytatja
-        const answer = await ui.ask({
-          title, error: true, buttons: [...(again ? ["Retry"] : []), "Skip", "skip All", "Cancel"],
-          text: [`Can't ${verb} the ${entry.dir ? "directory" : "file"}`, entry.to && action === "trashrestore" ? entry.to : entry.from, stopped.error ?? ""].map((line) => shorten(line, WIDTH)),
-        });
-        if (!answer || answer.button === 2 + again) return false;
-        if (again && answer.button === 0) {
+        // Megszakadás után onnan folytatja, ami megvan belőle.
+        const buttons = [...(stopped.lost ? ["Retry"] : []), ...(stopped.permit ? [ADMINISTRATOR] : []), "Skip", "skip All", "Cancel"];
+        let reason = stopped.error ?? "";
+        let chosen = "";
+        while (!chosen) {
+          const answer = await ui.ask({
+            title, error: true, buttons,
+            text: [`Can't ${verb} the ${entry.dir ? "directory" : "file"}`, entry.to && action === "trashrestore" ? entry.to : entry.from, reason].map((line) => shorten(line, WIDTH)),
+          });
+          chosen = answer ? buttons[answer.button] : "Cancel";
+          if (chosen !== ADMINISTRATOR) break;
+          progress.update(WAITING, index / entries.length);
+          try {
+            await permit.take(progress.signal);
+          } catch (error) {
+            if (progress.signal.aborted) throw error;
+            reason = messageOf(error);
+            chosen = "";
+          }
+        }
+        if (chosen === "Cancel") return false;
+        if (chosen === "Retry") {
           first = tried;
           continue;
         }
-        skipErrors = answer.button === 1 + again;
+        if (chosen === ADMINISTRATOR) {
+          first = stopped.copied ? "remove" : tried;
+          if (!entry.unread || entry.remove || (await scanAgain(ui, title, action, entries, index, permit, progress.signal))) continue;
+        }
+        skipErrors = chosen === "skip All";
       }
       index++;
       // Ha a mappa nem jött létre, a tartalmával sincs mit kezdeni. (Törlésnél a mappa a tartalma után jön.)
@@ -250,6 +296,7 @@ async function processEntries(ui, action, title, entries, describeProgress, mode
     else await new Promise((resolve) => setTimeout(resolve, 300));
     return false;
   } finally {
+    void permit.end();
     release();
     progress.close();
   }
@@ -350,10 +397,13 @@ function announce({ task }, title, label) {
 
 /** @param {Entry[]} entries @param {string} doing @returns {(entry: Entry, index: number, bytes: number) => [text: string[], ratio: number]} */
 function transferProgress(entries, doing) {
-  const before = [0]; // before[i]: ennyi bájt van az i. tétel előtt
-  for (const entry of entries) before.push(before[before.length - 1] + entry.size);
-  const total = before[entries.length];
+  let before = [0]; // before[i]: ennyi bájt van az i. tétel előtt
   return (entry, index, bytes) => {
+    if (before.length !== entries.length + 1) { // menet közben is bővülhet (scanAgain)
+      before = [0];
+      for (const { size } of entries) before.push(before[before.length - 1] + size);
+    }
+    const total = before[entries.length];
     const ratio = total ? (before[index] + bytes) / total : index / entries.length;
     return [[
       entry.dir ? `${doing} the directory` : `${doing} the file`,
@@ -367,11 +417,11 @@ function transferProgress(entries, doing) {
   };
 }
 
-/** @param {number} count @param {(entry: Entry) => string[]} say @returns {(entry: Entry, index: number) => [text: string[], ratio: number]} */
-const countProgress = (count, say) => (entry, index) => [[...say(entry), `Total: ${index + 1} of ${count}`, bar(index / count)], index / count];
+/** @param {Entry[]} entries @param {(entry: Entry) => string[]} say @returns {(entry: Entry, index: number) => [text: string[], ratio: number]} */
+const countProgress = (entries, say) => (entry, index) => [[...say(entry), `Total: ${index + 1} of ${entries.length}`, bar(index / entries.length)], index / entries.length];
 
 /** @param {Entry[]} entries */
-const deleteProgress = (entries) => countProgress(entries.length, ({ from, dir }) => [dir ? "Deleting the subdirectory" : "Deleting the file", from]);
+const deleteProgress = (entries) => countProgress(entries, ({ from, dir }) => [dir ? "Deleting the subdirectory" : "Deleting the file", from]);
 
 const DELETE_LINES = 12;
 
@@ -451,7 +501,7 @@ async function trashItems(ui, title, path, items) {
   const refuse = (/** @type {string} */ from) => left.push(/** @type {Item} */ (byPath.get(from)));
   const entries = chosen.filter(hasTrash).map((from) => ({ from, dir: byPath.get(from)?.dir === true, size: 0 }));
   for (const from of chosen) if (!hasTrash(from)) refuse(from);
-  const done = await processEntries(ui, "trash", title, entries, countProgress(entries.length, ({ from }) => ["Moving to the trash", from]), "ask", (entry, why) => {
+  const done = await processEntries(ui, "trash", title, entries, countProgress(entries, ({ from }) => ["Moving to the trash", from]), "ask", (entry, why) => {
     refuse(entry.from);
     reason = why;
   });
@@ -468,7 +518,7 @@ async function trashItems(ui, title, path, items) {
  * @param {Ui} ui @param {"trashrestore" | "trashpurge"} action @param {Entry[]} entries
  */
 export const trashWork = (ui, action, entries) =>
-  processEntries(ui, action, " Trash ", entries, countProgress(entries.length, ({ from, to }) => [action === "trashrestore" ? "Restoring" : "Deleting permanently", to ?? from]));
+  processEntries(ui, action, " Trash ", entries, countProgress(entries, ({ from, to }) => [action === "trashrestore" ? "Restoring" : "Deleting permanently", to ?? from]));
 
 /** @param {Ui} ui @param {string} title @param {string} path @param {Item[]} items @returns {Promise<boolean | null>} */
 async function deleteForever(ui, title, path, items) {
@@ -500,6 +550,8 @@ async function deleteForever(ui, title, path, items) {
  */
 export async function renameSteps(ui, title, steps) {
   const progress = openProgress(ui, title, []);
+  const permit = new Permit("move");
+  let denied = false; // rendszergazdaként még menne
   /** @type {import("./rename.js").Step[]} */
   const done = [];
   const lost = new Set(); // átmeneti nevek, amik végül nem jöttek létre
@@ -517,8 +569,9 @@ export async function renameSteps(ui, title, steps) {
     let at = 0;
     let finished = false;
     let error = "";
+    denied = false;
     try {
-      for await (const message of stream({ action: "move", data: JSON.stringify(entries), mode: "ask", first: "" })) {
+      for await (const message of stream({ action: "move", data: JSON.stringify(entries), mode: "ask", first: "", ...permit.params(first.from) })) {
         if (message.at !== undefined) {
           at = message.at;
           const step = whole ? first : batch[at];
@@ -529,6 +582,7 @@ export async function renameSteps(ui, title, steps) {
         if (message.failed) return message.failed;
         if (message.stop !== undefined) {
           at = message.stop;
+          denied = message.permit === true;
           error = message.exists ? "A file with this name already exists" : message.error ?? "Unknown error";
         }
         if (message.done) finished = true;
@@ -536,6 +590,7 @@ export async function renameSteps(ui, title, steps) {
       if (!finished && !error) error = "The connection was lost";
     } catch (problem) {
       error = messageOf(problem);
+      denied = problem instanceof PermitNeeded;
     }
     if (whole) {
       if (!error) done.push(first);
@@ -565,12 +620,25 @@ export async function renameSteps(ui, title, steps) {
       const step = steps[index];
       if (!step) break;
       if (!skipErrors) {
-        const answer = await ui.ask({
-          title, error: true, buttons: ["Skip", "skip All", "Cancel"],
-          text: ["Can't rename the " + (step.dir ? "directory" : "file"), step.from, `to ${baseName(step.to)}`, error].map((line) => shorten(line, WIDTH)),
-        });
-        if (!answer || answer.button === 2) break;
-        skipErrors = answer.button === 1;
+        const buttons = [...(denied ? [ADMINISTRATOR] : []), "Skip", "skip All", "Cancel"];
+        const text = ["Can't rename the " + (step.dir ? "directory" : "file"), step.from, `to ${baseName(step.to)}`];
+        let reason = error;
+        let chosen = "";
+        while (!chosen) {
+          const answer = await ui.ask({ title, error: true, buttons, text: [...text, reason].map((line) => shorten(line, WIDTH)) });
+          chosen = answer ? buttons[answer.button] : "Cancel";
+          if (chosen !== ADMINISTRATOR) break;
+          progress.update(WAITING, index / steps.length);
+          try {
+            await permit.take(progress.signal);
+          } catch (problem) {
+            reason = messageOf(problem);
+            chosen = progress.signal.aborted ? "Cancel" : "";
+          }
+        }
+        if (chosen === ADMINISTRATOR) continue;
+        if (chosen === "Cancel") break;
+        skipErrors = chosen === "skip All";
       }
       if (isTemporary(step.to)) lost.add(step.to);
       index++;
@@ -582,6 +650,7 @@ export async function renameSteps(ui, title, steps) {
       if (error) await fail(ui, title, "This file got a temporary name, rename it by hand:", to, error);
     }
   } finally {
+    void permit.end();
     progress.close();
   }
   return done;
@@ -592,10 +661,15 @@ export async function makeDirectory(ui, path) {
   const title = " Make directory ";
   const answer = await ui.ask({ title, text: ["Create the directory".padEnd(WIDTH)], input: { value: "", width: WIDTH } });
   if (!answer?.value.trim()) return null;
+  const permit = new Permit("mkdir");
+  const problem = ["Can't create the directory", answer.value];
   try {
-    return (await call({ action: "mkdir", path, name: answer.value })).path;
+    const made = await withPermit(ui, title, permit, problem, () => call({ action: "mkdir", path, name: answer.value, ...permit.params(resolvePath(path, answer.value)) }));
+    return made?.path ?? null;
   } catch (error) {
-    await fail(ui, title, "Can't create the directory", answer.value, messageOf(error));
+    await fail(ui, title, ...problem, messageOf(error));
     return null;
+  } finally {
+    void permit.end();
   }
 }

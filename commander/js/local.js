@@ -1,8 +1,8 @@
 // @ts-check
 import { remoteCall, remoteRequest, remoteStream, serverCall } from "./api.js";
-import { ConnectionLost, retrying } from "./connection.js";
+import { ConnectionLost, PermitNeeded, retrying } from "./connection.js";
 import { helperCall, knowsHelper, probeHelper } from "./helper.js";
-import { baseName, dirName, isLocal, isRoot, joinPath, maybeInArchive, normalize, resolvePath, splitDrive } from "./paths.js";
+import { baseName, dirName, isLocal, isRoot, joinPath, maybeInArchive, normalize, ownerOf, resolvePath, splitDrive } from "./paths.js";
 import { Sha256 } from "./sha256.js";
 import { uploadFile } from "./uploads.js";
 /**
@@ -786,7 +786,7 @@ export async function stat(path) {
 
 /** @param {string} path @param {Patient} patient */
 async function makeDirectories(path, patient) {
-  if (!isLocal(path)) return void (await patient(() => remoteCall(path, { action: "mkdirs", path })));
+  if (!isLocal(path)) return void (await patient(() => remoteCall(path, { action: "mkdirs", path, ...patient.rights(path) })));
   try {
     await directory(path, true);
   } catch (error) {
@@ -798,7 +798,7 @@ async function makeDirectories(path, patient) {
 /** Egy fájl vagy üres mappa törlése; emptied: csak ha a mappa kiürült. @param {string} path @param {boolean} emptied @param {Patient} patient */
 async function removePath(path, emptied, patient) {
   if (!isLocal(path)) {
-    return patient((attempt) => remoteCall(path, { action: "remove", path, emptied: emptied ? 1 : 0 }).catch((error) => {
+    return patient((attempt) => remoteCall(path, { action: "remove", path, emptied: emptied ? 1 : 0, ...patient.rights(path) }).catch((error) => {
       if (!attempt || error.message !== "File not found") throw error; // különben már az első kérés törölte, csak a válasza veszett el
     }));
   }
@@ -899,7 +899,7 @@ async function openSource(path, signal, patient) {
   }
   /** @param {number} offset */
   const open = async (offset) => {
-    const response = await remoteRequest(path, { action: "download", path, ...(offset ? { offset } : {}) }, signal);
+    const response = await remoteRequest(path, { action: "download", path, ...(offset ? { offset } : {}), ...patient.rights(path) }, signal);
     const start = Number(response.headers.get("X-File-Offset") ?? 0); // a régi segédprogram mindig elölről kezdi
     return {
       reader: /** @type {ReadableStream<Uint8Array>} */ (response.body).getReader(),
@@ -965,7 +965,10 @@ async function transferFile(from, to, append, existingSize, report, signal, pati
   const packed = !isLocal(from) && maybeInArchive(from);
   const source = packed ? await bulk.open(from) : await openSource(from, signal, patient);
   report(0);
-  if (!isLocal(to)) return uploadFile(source, from, to, report, signal, patient, { append, later: !append && !packed && !staged });
+  if (!isLocal(to)) {
+    const admin = Object.keys(patient.rights(to)).length > 0; // a félkész fájl az övé: később nem tudnánk folytatni
+    return uploadFile(source, from, to, report, signal, patient, { append, later: !append && !packed && !staged && !admin });
+  }
 
   const parent = await directory(dirName(to), true);
   const name = baseName(to);
@@ -1000,6 +1003,8 @@ class ArchiveQueue {
   /** @type {Entry[]} */
   #removals = [];
   bulk;
+  /** A soros tételnél: a másolat már kész, csak az eredeti törlése van hátra. */
+  left = false;
   #patient;
 
   /** @param {BulkSource} bulk az archívumból jövő fájlok @param {Patient} patient */
@@ -1075,6 +1080,10 @@ async function copyEntry(entry, mode, report, signal, patient, queue) {
 /** @param {Entry} entry @param {string} mode @param {(bytes: number) => void} report @param {AbortSignal} signal @param {Patient} patient @param {ArchiveQueue} queue */
 async function moveEntry(entry, mode, report, signal, patient, queue) {
   const to = /** @type {string} */ (entry.to);
+  if (mode === "remove" && !entry.dir) {
+    queue.left = true;
+    return queue.remove(entry, false);
+  }
   // Helyben a böngésző át tudja nevezni; ha nem megy, marad a másolás és törlés. (A mappa a tartalma után, a remove tétellel megy.)
   if (!entry.dir && isLocal(entry.from) && isLocal(to) && mode !== "append" && !(await stat(to)).exists) {
     try {
@@ -1089,22 +1098,29 @@ async function moveEntry(entry, mode, report, signal, patient, queue) {
     }
   }
   await copyEntry(entry, mode, report, signal, patient, queue);
-  if (!entry.dir) await queue.remove(entry, false);
+  if (entry.dir) return;
+  queue.left = true;
+  await queue.remove(entry, false);
 }
 
 /**
  * F5, F6, F8, ha legalább az egyik oldal helyi. Ugyanúgy jelent, mint a szerver: {"at","bytes"} menet közben,
  * a végén {"done"}, vagy {"stop","exists"} illetve {"stop","error"}, ha egy tételről a felhasználónak kell döntenie.
  * Amíg egy megszakadt kapcsolatra vár, {"at","bytes","waiting"}; ha feladta, a hiba mellett ott a lost: onnan folytatható.
- * @param {"copy" | "move" | "delete"} action @param {Entry[]} entries @param {string} mode @param {string} first @param {AbortSignal} [signal]
+ * A permit: rendszergazda engedélyével még sikerülhet; a copied: a másolat kész, csak az eredetit nem lehetett törölni. Ilyenkor a
+ * first lehet "remove". @param {"copy" | "move" | "delete"} action @param {Entry[]} entries @param {string} mode @param {string} first
+ * @param {AbortSignal} [signal] @param {Record<string, string>} [permit] a rendszergazda engedélye a saját gép fájljaihoz
  */
-export const processEntries = (action, entries, mode, first, signal = new AbortController().signal) => channel(async (send) => {
+export const processEntries = (action, entries, mode, first, signal = new AbortController().signal, permit = {}) => channel(async (send) => {
   const due = every(REPORT_MS);
   const packed = entries.filter(({ from, dir, remove }) => !dir && !remove && !isLocal(from) && maybeInArchive(from));
   let at = 0;
   let copied = 0;
   /** @type {Patient} */
-  const patient = (work) => retrying(work, signal, (waiting) => send({ at, bytes: copied, waiting }));
+  const patient = Object.assign(
+    (/** @type {(attempt: number) => Promise<any>} */ work) => retrying(work, signal, (waiting) => send({ at, bytes: copied, waiting })),
+    { rights: (/** @type {string} */ path) => (ownerOf(path) === "helper" ? permit : {}) },
+  );
   const queue = new ArchiveQueue(new BulkSource(packed.map(({ from }) => from), signal), patient);
   /** Az archívumok kiírása. @returns {Promise<boolean>} */
   const finish = async () => {
@@ -1124,6 +1140,7 @@ export const processEntries = (action, entries, mode, first, signal = new AbortC
     const entryMode = index === 0 && first ? first : mode;
     at = index;
     copied = 0;
+    queue.left = false;
     const report = (/** @type {number} */ bytes) => {
       copied = bytes;
       if (due()) send({ at: index, bytes });
@@ -1140,9 +1157,10 @@ export const processEntries = (action, entries, mode, first, signal = new AbortC
         await queue.cancel();
         throw error;
       }
+      const { left } = queue;
       if (!(await finish())) return;
       if (error instanceof FileExists) send({ stop: index, exists: true });
-      else send({ stop: index, error: explain(error), lost: error instanceof ConnectionLost });
+      else send({ stop: index, error: explain(error), lost: error instanceof ConnectionLost, permit: error instanceof PermitNeeded, copied: left });
       return;
     }
   }

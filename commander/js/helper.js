@@ -123,8 +123,8 @@ async function sendToHelper(params, signal, body) {
   throw problemOf(response.status, data, "Helper");
 }
 
-/** A segédprogram egyéb szolgáltatásai. @param {Record<string, string | number>} params */
-export const helperCall = async (params) => (await sendToHelper(params)).json();
+/** A segédprogram egyéb szolgáltatásai. @param {Record<string, string | number>} params @param {AbortSignal} [signal] */
+export const helperCall = async (params, signal) => (await sendToHelper(params, signal)).json();
 
 /** A hálózati kapcsolatok kezelése; a régi segédprogram ezt még nem ismeri. @param {Record<string, string | number>} params */
 export async function networkCall(params) {

@@ -8,7 +8,7 @@ import { driveRoot, isHelper, isLocal, ownerOf, resolvePath } from "./paths.js";
 /**
  * @typedef {Record<string, string | number>} Params
  * @typedef {{ pid?: number, out?: string, cwd?: string }} RunMessage
- * @typedef {{ at?: number, bytes?: number, done?: boolean, stop?: number, exists?: boolean, notrash?: boolean, lost?: boolean, waiting?: string, error?: string, archive?: string, size?: number, failed?: string }} WorkMessage
+ * @typedef {{ at?: number, bytes?: number, done?: boolean, stop?: number, exists?: boolean, notrash?: boolean, lost?: boolean, permit?: boolean, copied?: boolean, waiting?: string, error?: string, archive?: string, size?: number, failed?: string }} WorkMessage
  * @typedef {{ files: number, dirs: number, bytes: number, denied: number }} Counts
  * @typedef {Partial<Counts> & { sizes?: Counts[], found?: string, dir?: boolean, scan?: string, limit?: boolean, version?: number, time?: number, mode?: number, owner?: string, list?: FoundFile[], locked?: number, broken?: number, sum?: string }} ToolMessage
  * @typedef {{ found: string, dir?: boolean, size?: number, time?: number, mode?: number, owner?: string, group?: number, other?: boolean, unread?: boolean }} FoundFile
@@ -91,7 +91,7 @@ export async function call(params, signal) {
       const name = String(params.name);
       const target = resolvePath(path, name);
       if (isLocal(target)) return local_.makeDirectory(path, name);
-      if (!sameOwner([path, target])) return remoteCall(target, { action: "mkdir", path: isHelper(target) ? driveRoot(target) : "/", name: target }, signal);
+      if (!sameOwner([path, target])) return remoteCall(target, { ...params, path: isHelper(target) ? driveRoot(target) : "/", name: target }, signal);
       break;
     }
     case "scan": {
@@ -155,10 +155,10 @@ export async function wholeFile(path, signal) {
   return new Uint8Array(await (await remoteRequest(path, { action: "download", path }, signal)).arrayBuffer());
 }
 
-/** Az egész fájl a szerkesztőnek. Félig megérkezve nem adja oda: azt elmentve elveszne a fájl vége. @param {string} path @param {AbortSignal} [signal] */
-export async function loadFile(path, signal) {
+/** Az egész fájl a szerkesztőnek. Félig megérkezve nem adja oda: azt elmentve elveszne a fájl vége. @param {string} path @param {AbortSignal} [signal] @param {Params} [permit] a rendszergazda engedélye */
+export async function loadFile(path, signal, permit = {}) {
   if (isLocal(path)) return local_.load(path);
-  const response = await remoteRequest(path, { action: "load", path }, signal);
+  const response = await remoteRequest(path, { action: "load", path, ...permit }, signal);
   const header = (/** @type {string} */ name) => response.headers.get(name) ?? "";
   const size = header("X-File-Size"); // a /proc fájljainál 0
   const data = await response.arrayBuffer().catch((error) => {
@@ -171,12 +171,12 @@ export async function loadFile(path, signal) {
 
 /**
  * Mentés. A time és a size a betöltéskori állapot; ha azóta változott, {changed: true} jön vissza.
- * @param {string} path @param {Uint8Array} data @param {string} time @param {string} size @param {boolean} force
+ * @param {string} path @param {Uint8Array} data @param {string} time @param {string} size @param {boolean} force @param {Params} [permit] a rendszergazda engedélye
  * @returns {Promise<{ changed?: boolean, time: number, size: number }>}
  */
-export async function saveFile(path, data, time, size, force) {
+export async function saveFile(path, data, time, size, force, permit = {}) {
   if (isLocal(path)) return local_.save(path, data, time, size, force);
-  const text = await (await remoteRequest(path, { action: "save", path, time, size, force: force ? 1 : 0 }, undefined, data)).text();
+  const text = await (await remoteRequest(path, { action: "save", path, time, size, force: force ? 1 : 0, ...permit }, undefined, data)).text();
   // A post_max_size-nál nagyobb kérést a PHP így is odaadja, de ha a hibákat kiírja, a válasz elé egy figyelmeztetés kerül, 200-as kóddal.
   const { error, ...result } = JSON.parse(text.slice(Math.max(0, text.indexOf('{"'))));
   if (error) throw new Error(error);
@@ -246,7 +246,7 @@ function localStream(params, signal) {
     const entries = JSON.parse(String(params.data));
     const paths = entries.flatMap((entry) => (entry.to === undefined ? [entry.from] : [entry.from, entry.to]));
     if (!paths.some(isLocal) && sameOwner(paths)) return null;
-    return local_.processEntries(/** @type {"copy" | "move" | "delete"} */ (action), entries, String(params.mode ?? "ask"), String(params.first ?? ""), signal);
+    return local_.processEntries(/** @type {"copy" | "move" | "delete"} */ (action), entries, String(params.mode ?? "ask"), String(params.first ?? ""), signal, params.permit ? { permit: String(params.permit) } : {});
   }
   return null;
 }

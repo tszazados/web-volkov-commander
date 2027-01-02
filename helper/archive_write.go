@@ -71,7 +71,7 @@ func (a *archiveFiles) commit(progress commitProgress) error {
 
 	dir := a.host.dir(a.file)
 	if err := a.host.MkdirAll(dir); err != nil {
-		return fail("Can't create the directory: " + explain(err))
+		return because("Can't create the directory", err)
 	}
 	temporary := a.host.join(dir, ".commander-"+randomHex(6))
 	output, err := a.host.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)

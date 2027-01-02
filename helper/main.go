@@ -79,11 +79,20 @@ func main() {
 	flag.BoolVar(&background, "background", false, "start without a notification (used by the automatic start)")
 	flag.BoolVar(&upgraded, "upgraded", false, "started by the previous version, after an upgrade")
 	showVersion := flag.Bool("version", false, "print the version and exit")
+	admin := flag.String("admin", "", "serve one operation as an administrator (the helper starts itself this way, after the system gave the permission)")
+	adminCall := flag.String("admin-call", "", "where the helper waits for the one started as an administrator (on Windows)")
 	api := flag.Bool("api", false, "serve one request from the standard input (used by api.php on the server)")
 	licenses := flag.Bool("licenses", false, "print the licenses and exit")
 	flag.Parse()
 	if *api {
 		serveOnce()
+		return
+	}
+	if *admin != "" {
+		if err := serveAdmin(*admin, *adminCall); err != nil {
+			fmt.Fprintln(os.Stderr, explain(err))
+			os.Exit(1)
+		}
 		return
 	}
 	if *licenses {
@@ -351,12 +360,19 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 // apiError: a felhasználónak szóló hiba; a többi hibát is így adjuk tovább, a rendszer szövegével.
 type apiError struct {
 	message string
-	lost    bool // a kapcsolat szakadt meg: később még sikerülhet
+	lost    bool  // a kapcsolat szakadt meg: később még sikerülhet
+	cause   error // a rendszer hibája, amelyből lett
 }
 
 func (e apiError) Error() string { return e.message }
+func (e apiError) Unwrap() error { return e.cause }
 
 func fail(message string) error { return apiError{message: message} }
+
+// because: mi nem sikerült, és a rendszer szerint miért.
+func because(message string, err error) error {
+	return apiError{message: message + ": " + explain(err), cause: err}
+}
 
 // connectionLost: a távoli kiszolgálóval szakadt-e meg a kapcsolat; ilyenkor a böngésző egy ideig újra próbálja.
 func connectionLost(err error) bool {

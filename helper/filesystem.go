@@ -4,9 +4,11 @@ package main
 // hálózati kapcsolaton (sftpFiles, ftpFiles). Az útvonalak itt már a fájlrendszer saját alakjában vannak.
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -63,7 +65,7 @@ type remoteFiles interface {
 
 // resolve: a Commander útvonala: melyik fájlrendszer, és azon hol. Windowson a "pc:/" gyökér alakja "".
 func resolve(path string) (filesystem, string, error) {
-	if strings.HasPrefix(path, networkPrefix) {
+	if strings.HasPrefix(path, networkPrefix) && elevated == "" {
 		return resolveNetwork(path)
 	}
 	result, err := native(path)
@@ -72,7 +74,7 @@ func resolve(path string) (filesystem, string, error) {
 
 // mustResolve: mint a resolve, de a meghajtók listája (Windowson a "pc:/") nem fájl és nem mappa.
 func mustResolve(path string) (filesystem, string, error) {
-	if strings.HasPrefix(path, networkPrefix) {
+	if strings.HasPrefix(path, networkPrefix) && elevated == "" {
 		return resolveNetwork(path)
 	}
 	result, err := mustNative(path)
@@ -126,15 +128,44 @@ func (localFiles) follow(dir string, entries []os.FileInfo) []os.FileInfo {
 }
 
 func (localFiles) OpenFile(path string, flags int, perm os.FileMode) (fileHandle, error) {
+	fresh := false
+	if elevated != "" && flags&os.O_CREATE != 0 {
+		_, err := os.Lstat(path)
+		fresh = errors.Is(err, os.ErrNotExist)
+	}
 	file, err := os.OpenFile(path, flags, perm)
 	if err != nil {
 		return nil, err // nem a nil *os.File, mert az interfészben nem lenne nil
 	}
+	if fresh {
+		giveFile(file)
+	}
 	return file, nil
 }
 
-func (localFiles) Mkdir(path string, perm os.FileMode) error  { return os.Mkdir(path, perm) }
-func (localFiles) MkdirAll(path string) error                 { return os.MkdirAll(path, 0o777) }
+func (localFiles) Mkdir(path string, perm os.FileMode) error {
+	err := os.Mkdir(path, perm)
+	if err == nil && elevated != "" {
+		giveDirectory(path)
+	}
+	return err
+}
+
+func (localFiles) MkdirAll(path string) error {
+	missing := []string{}
+	for folder := path; elevated != ""; folder = filepath.Dir(folder) {
+		if _, err := os.Lstat(folder); !errors.Is(err, os.ErrNotExist) || folder == filepath.Dir(folder) {
+			break
+		}
+		missing = append(missing, folder)
+	}
+	err := os.MkdirAll(path, 0o777)
+	for _, folder := range slices.Backward(missing) {
+		giveDirectory(folder)
+	}
+	return err
+}
+
 func (localFiles) Remove(path string) error                   { return os.Remove(path) }
 func (localFiles) Rename(from, to string) error               { return os.Rename(from, to) }
 func (localFiles) Chmod(path string, mode os.FileMode) error  { return os.Chmod(path, mode) }

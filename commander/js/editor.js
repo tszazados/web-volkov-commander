@@ -1,5 +1,6 @@
 // @ts-check
 import { loadFile, saveFile } from "./api.js";
+import { Permit, withPermit } from "./permits.js";
 import { Highlighter, languageOf, syntax, TONES } from "./syntax.js";
 import { encodeText, shorten } from "./text.js";
 /**
@@ -11,6 +12,7 @@ import { encodeText, shorten } from "./text.js";
  * @typedef {{ start: Position, removed: string, inserted: string, before: Position, after: Position, kind: string }} Change
  * @typedef {object} Ui
  * @property {(options: import("./dialog.js").Options) => Promise<import("./dialog.js").Result | null>} ask
+ * @property {import("./operations.js").Ui["progress"]} [progress]
  */
 
 const TEXT = 0x1b;
@@ -38,17 +40,19 @@ const isWord = (char) => /[\p{L}\p{N}_]/u.test(char);
 /**
  * Egy fájl mentése. Ha a megnyitása óta más is megváltoztatta, rákérdez, felülírja-e.
  * @param {Ui} ui @param {string} title @param {string} path @param {Uint8Array} data @param {string} time @param {string} size a megnyitásakor; "": új fájl
+ * @param {Permit} permit ha rendszergazdaként kell menteni
  * @returns {Promise<{ time: string, size: string } | null>} null, ha nem sikerült, vagy mégsem kell
  */
-export async function storeFile(ui, title, path, data, time, size) {
+export async function storeFile(ui, title, path, data, time, size, permit) {
   for (let force = false; ; force = true) {
     let result;
     try {
-      result = await saveFile(path, data, time, size, force);
+      result = await withPermit(ui, title, permit, ["There was an error writing the file", path], () => saveFile(path, data, time, size, force, permit.params(path)));
     } catch (error) {
       await ui.ask({ title, error: true, buttons: [" Ok "], text: ["There was an error writing the file", shorten(path, WIDTH), /** @type {Error} */ (error).message] });
       return null;
     }
+    if (!result) return null;
     if (!result.changed) return { time: String(result.time), size: String(result.size) };
     const answer = await ui.ask({
       title, error: true, buttons: ["Overwrite", "Cancel"],
@@ -66,6 +70,8 @@ export class Editor {
   /** A legutóbb keresett és a csere szövege. */
   search = { text: "", replace: "" };
 
+  /** A bezárásig érvényes, hogy a mentések ne kérjenek mindig jelszót. */
+  permit = new Permit("edit");
   /** Ha nem egy fájl szövege: ide mennek mentéskor a sorok, és bezáráskor ez fut le. @type {{ save: (lines: string[]) => void, close: () => void } | null} */
   owner = null;
 
@@ -100,14 +106,19 @@ export class Editor {
   }
 
   /** Betölti a fájlt; ha nincs ilyen, és new igaz, üres új fájl lesz. @param {boolean} [create] */
+  /** @returns {Promise<boolean>} false, ha nem volt hozzá jog, és a felhasználó elvetette */
   async open(create = false) {
     let file;
     try {
-      file = await loadFile(this.path);
+      file = await withPermit(this.#ui, " Edit ", this.permit, ["Can't open the file", this.path], () => loadFile(this.path, undefined, this.permit.params(this.path)));
     } catch (error) {
-      if (create && /** @type {Error} */ (error).message === "File not found") return this.#chooseColors();
+      if (create && /** @type {Error} */ (error).message === "File not found") {
+        this.#chooseColors();
+        return true;
+      }
       throw error;
     }
+    if (!file) return false;
     let text;
     try {
       text = new TextDecoder("utf-8", { fatal: true }).decode(file.data);
@@ -125,6 +136,7 @@ export class Editor {
     this.#size = file.size;
     this.#writable = file.writable;
     this.#chooseColors();
+    return true;
   }
 
   get modified() {
@@ -618,7 +630,7 @@ export class Editor {
       data = /** @type {Uint8Array} */ (encodeText(text, encoding));
     }
     const fresh = path !== this.path;
-    const saved = await storeFile(ui, " Edit ", path, data, fresh ? "" : this.#time, fresh ? "" : this.#size);
+    const saved = await storeFile(ui, " Edit ", path, data, fresh ? "" : this.#time, fresh ? "" : this.#size, this.permit);
     if (!saved) return false;
     this.path = path;
     this.#encoding = encoding;

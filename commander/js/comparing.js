@@ -1,12 +1,13 @@
 // @ts-check
 import { loadFile, readPart, server, wholeFile } from "./api.js";
-import { activePanel, app, ask, messageOf, otherPanel, panels, screen, showError, withProgress } from "./app.js";
+import { activePanel, app, ask, messageOf, otherPanel, panels, screen, showError, ui, withProgress } from "./app.js";
 import { operation, refresh } from "./browsing.js";
 import { writeText } from "./diff.js";
 import { DiffView, sameBytes } from "./differ.js";
 import { storeFile } from "./editor.js";
 import { baseName, joinPath } from "./files.js";
 import { ownerOf } from "./paths.js";
+import { Permit } from "./permits.js";
 import { showHelp } from "./settings.js";
 import { humanSize, shorten } from "./text.js";
 /*
@@ -120,6 +121,7 @@ export async function compareFiles(left, right) {
   /** @type {({ time: string, size: string } | null)[]} */
   const saved = [null, null];
   let saving = false;
+  const permit = new Permit("edit");
   const save = async () => {
     if (saving) return false;
     saving = true;
@@ -134,7 +136,7 @@ export async function compareFiles(left, right) {
           text = { ...text, encoding: "UTF-8" };
         }
         const data = /** @type {Uint8Array} */ (writeText(text));
-        const result = await storeFile({ ask }, title, path, data, time, size);
+        const result = await storeFile(ui, title, path, data, time, size, permit);
         if (!result) return false;
         Object.assign(files[side], result, { data });
         saved[side] = result;
@@ -151,6 +153,7 @@ export async function compareFiles(left, right) {
     app.overlay = diffOverlay;
     screen.invalidate();
   });
+  void permit.end();
   app.shownDiff = null;
   app.overlay = null;
   screen.invalidate();

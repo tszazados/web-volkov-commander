@@ -1,5 +1,5 @@
 // @ts-check
-import { activePanel, app, ask, askForm, messageOf, screen, showError } from "./app.js";
+import { activePanel, app, ask, askForm, messageOf, screen, showError, ui } from "./app.js";
 import { realPath, refresh } from "./browsing.js";
 import { Editor } from "./editor.js";
 import { joinPath, resolvePath } from "./files.js";
@@ -12,10 +12,11 @@ import { openViewer } from "./viewing.js";
 
 /** F4. @param {string} path @param {{ create?: boolean, template?: string }} [options] */
 export async function openEditor(path, { create = false, template = "" } = {}) {
-  const next = new Editor(path, { ask });
+  const next = new Editor(path, ui);
   try {
-    await next.open(create);
+    if (!(await next.open(create))) return;
   } catch (error) {
+    void next.permit.end();
     const message = messageOf(error);
     if (message === "The file is too large") {
       const answer = await ask({ title: " Edit ", error: true, buttons: ["View", "Cancel"], text: ["The file", shorten(path, 64), "is too large for Edit."] });
@@ -58,6 +59,7 @@ async function closeEditor(saveFirst = false) {
     if (answer.button === 0 && !(await target.save())) return;
   }
   app.editor = null;
+  void target.permit.end();
   if (target.owner) return target.owner.close();
   await refresh(activePanel(), activePanel().currentItem?.fullName);
 }

@@ -101,6 +101,9 @@ func trashAction(q request) error {
 		case errors.As(err, &refused):
 			_ = stream.send(map[string]any{"stop": index, "notrash": true, "error": refused.reason})
 			return nil
+		case action == "trash" && !strings.HasPrefix(item.From, networkPrefix) && permitHelps(err): // véglegesen egy rendszergazda még törölheti
+			_ = stream.send(map[string]any{"stop": index, "notrash": true, "error": explain(err)})
+			return nil
 		case err != nil:
 			_ = stream.send(map[string]any{"stop": index, "error": explain(err)})
 			return nil

@@ -30,6 +30,11 @@ var (
 	errElsewhere = errors.New("The source and the target are on different computers")
 )
 
+// originalLeft: áthelyezésnél a másolat már kész, csak az eredetit nem lehet törölni.
+type originalLeft struct{ error }
+
+func (o originalLeft) Unwrap() error { return o.error }
+
 func randomHex(count int) string {
 	raw := make([]byte, count)
 	_, _ = rand.Read(raw)
@@ -202,8 +207,9 @@ func scanAction(q request) (any, error) {
 			return nil, err
 		}
 	}
-	into := len(names) > 1 || strings.HasSuffix(target, "/") ||
-		leadsToDirectory(other, destination) && !(move && other == fs && len(names) == 1 && recased(fs, fs.join(base, names[0]), destination))
+	// exact: a cél maga az új név, akkor is, ha már van ilyen mappa.
+	into := q.text("exact") != "1" && (len(names) > 1 || strings.HasSuffix(target, "/") ||
+		leadsToDirectory(other, destination) && !(move && other == fs && len(names) == 1 && recased(fs, fs.join(base, names[0]), destination)))
 	items := []entry{}
 	for _, name := range names {
 		if !fs.validName(name) {
@@ -344,6 +350,7 @@ func processAction(q request) error {
 		if report(0) == errAborted {
 			return nil
 		}
+		places := []filesystem{}
 		err := func() error {
 			fs, from, err := q.archives.resolve(item.From, asFile) // szakadás után új kapcsolat lehet
 			if err != nil {
@@ -358,6 +365,7 @@ func processAction(q request) error {
 					return errElsewhere
 				}
 			}
+			places = append(places, fs, other)
 			if item.Unread && !item.Remove && action != "delete" {
 				return os.ErrPermission // különben szó nélkül üres mappa lenne belőle
 			}
@@ -375,7 +383,11 @@ func processAction(q request) error {
 					return err
 				})
 			case action == "delete":
-				return fs.Remove(from)
+				err := fs.Remove(from)
+				if err != nil && item.Unread { // nem üres, de nem látjuk, mi van benne
+					return os.ErrPermission
+				}
+				return err
 			case action == "move":
 				return moveItem(fs, from, other, to, itemMode, report, remove)
 			default:
@@ -392,7 +404,7 @@ func processAction(q request) error {
 			return nil
 		case err != nil:
 			if finish() {
-				_ = stream.send(map[string]any{"stop": index, "error": explain(err)})
+				_ = stream.send(map[string]any{"stop": index, "error": explain(err), "permit": len(places) > 0 && permitHelps(err, places...), "copied": errors.As(err, new(originalLeft))})
 			}
 			return nil
 		}
@@ -409,7 +421,7 @@ func copyItem(source filesystem, from string, fs filesystem, to, mode string, re
 		return err
 	}
 	if err := fs.MkdirAll(fs.dir(to)); err != nil {
-		return fail("Can't create the directory: " + explain(err))
+		return because("Can't create the directory", err)
 	}
 	if info.IsDir() {
 		if leadsToDirectory(fs, to) {
@@ -468,6 +480,7 @@ func copyItem(source filesystem, from string, fs filesystem, to, mode string, re
 		_ = fs.Chmod(temporary, info.Mode().Perm())
 		_ = fs.Chtimes(temporary, info.ModTime())
 	}
+	inherit(fs, to, temporary)
 	return fs.Rename(temporary, to)
 }
 
@@ -558,17 +571,26 @@ func copyContents(source filesystem, from string, fs filesystem, to string, mode
 }
 
 // moveItem: átnevezés, vagy másik meghajtóra másolás és törlés.
-// A remove végzi az eredeti törlését (archívumba másoláskor csak később).
+// A remove végzi az eredeti törlését (archívumba másoláskor csak később). A "remove" mode: a másolat már kész, csak a törlés maradt.
 func moveItem(fs filesystem, from string, other filesystem, to, mode string, report func(int64) error, remove func(func() error) error) error {
 	info, err := fs.Lstat(from)
 	if err != nil {
 		return err
 	}
+	left := func(err error) error {
+		if err != nil {
+			return originalLeft{err}
+		}
+		return nil
+	}
+	if mode == "remove" && !info.IsDir() {
+		return left(fs.Remove(from))
+	}
 	if other != fs {
 		if err := copyItem(fs, from, other, to, mode, report); err != nil || info.IsDir() {
 			return err
 		}
-		return remove(func() error { return fs.Remove(from) })
+		return remove(func() error { return left(fs.Remove(from)) })
 	}
 	_, statError := fs.Lstat(to)
 	exists := statError == nil
@@ -577,7 +599,7 @@ func moveItem(fs filesystem, from string, other filesystem, to, mode string, rep
 			return err
 		}
 		if !info.IsDir() {
-			return fs.Remove(from)
+			return left(fs.Remove(from))
 		}
 		return nil
 	}
@@ -589,7 +611,7 @@ func moveItem(fs filesystem, from string, other filesystem, to, mode string, rep
 		return errExists
 	}
 	if err := fs.MkdirAll(fs.dir(to)); err != nil {
-		return fail("Can't create the directory: " + explain(err))
+		return because("Can't create the directory", err)
 	}
 	if err := fs.Rename(from, to); info.IsDir() || !fs.crossDevice(err) {
 		return err
@@ -597,7 +619,7 @@ func moveItem(fs filesystem, from string, other filesystem, to, mode string, rep
 	if err := copyItem(fs, from, fs, to, "overwrite", report); err != nil {
 		return err
 	}
-	return fs.Remove(from)
+	return left(fs.Remove(from))
 }
 
 // ------------------------------------------------------------------ Mappaméretek, fájlkeresés

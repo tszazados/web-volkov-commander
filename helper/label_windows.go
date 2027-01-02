@@ -4,7 +4,6 @@ import (
 	"errors"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -14,7 +13,6 @@ import (
 
 var (
 	setVolumeLabel = kernel32.NewProc("SetVolumeLabelW")
-	shellExecuteEx = shell32.NewProc("ShellExecuteExW")
 	driveInPath    = regexp.MustCompile(`^pc:/([A-Za-z]:)(/|$)`)
 )
 
@@ -75,25 +73,6 @@ func changeLabel(old volumeLabel, label string, admin bool) (volumeLabel, error)
 	return volumeLabel{}, err
 }
 
-// Az x/sys/windows-ban csak a ShellExecuteW van meg, az pedig nem adja vissza az elindított programot.
-type shellExecuteInfo struct {
-	size       uint32
-	mask       uint32
-	window     uintptr
-	verb       *uint16
-	file       *uint16
-	parameters *uint16
-	folder     *uint16
-	show       int32
-	instance   uintptr
-	idList     uintptr
-	class      *uint16
-	classKey   uintptr
-	hotKey     uint32
-	icon       uintptr
-	process    windows.Handle
-}
-
 // labelAsAdministrator: a Windows saját label.exe programjával, rendszergazdaként. Az engedélyt a Windows kéri meg a felhasználótól;
 // a segédprogram maga sosem kap több jogot. Hogy sikerült-e, azt a címke mutatja meg.
 func labelAsAdministrator(drive, label string) (volumeLabel, error) {
@@ -103,39 +82,15 @@ func labelAsAdministrator(drive, label string) (volumeLabel, error) {
 	if strings.ContainsAny(label, `/"`) { // a label.exe kapcsolónak vagy idézőjelnek venné
 		return volumeLabel{}, fail(`The label of this drive can't have / or " in it`)
 	}
-	verb, _ := windows.UTF16PtrFromString("runas")
-	file, err := windows.UTF16PtrFromString(filepath.Join(systemFolder(), "label.exe"))
-	if err != nil {
-		return volumeLabel{}, err
-	}
-	parameters, err := windows.UTF16PtrFromString(drive + " " + label)
-	if err != nil {
-		return volumeLabel{}, err
-	}
-	const keepProcess, waitForStart, noErrorWindow = 0x40, 0x100, 0x400
-	info := shellExecuteInfo{mask: keepProcess | waitForStart | noErrorWindow, verb: verb, file: file, parameters: parameters, show: windows.SW_HIDE}
-	info.size = uint32(unsafe.Sizeof(info))
-	done := make(chan error)
-	go func() { // mint az openFileWithProgram-ban
-		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
-		if err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED|windows.COINIT_DISABLE_OLE1DDE); err == nil {
-			defer windows.CoUninitialize()
-		}
-		result, _, err := shellExecuteEx.Call(uintptr(unsafe.Pointer(&info)))
-		if result != 0 {
-			err = nil
-		}
-		done <- err
-	}()
-	if err := <-done; errors.Is(err, syscall.Errno(windows.ERROR_CANCELLED)) {
+	process, err := runAsAdministrator(filepath.Join(systemFolder(), "label.exe"), drive+" "+label)
+	if errors.Is(err, syscall.Errno(windows.ERROR_CANCELLED)) {
 		return volumeLabel{}, fail("Windows got no permission, the label stays")
 	} else if err != nil {
 		return volumeLabel{}, err
 	}
-	if info.process != 0 {
-		_, _ = windows.WaitForSingleObject(info.process, labelToolWait)
-		_ = windows.CloseHandle(info.process)
+	if process != 0 {
+		_, _ = windows.WaitForSingleObject(process, labelToolWait)
+		_ = windows.CloseHandle(process)
 	}
 	found, err := readLabel(drive)
 	if err == nil && !strings.EqualFold(found.Label, label) { // a FAT nagybetűsít

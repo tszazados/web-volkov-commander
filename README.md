@@ -63,6 +63,7 @@ use it nowhere else.
 | Drives of your own computer | the helper: Alt+F1, This computer (or F9, Commands, download helper program), download, start it. It shows a code; type that into the page. Archives there open without the server |
 | SFTP, FTPS, FTP servers | the helper, and the login of that server. It can remember the password, on your computer only |
 | Files of an Android phone | the helper, and Google's [platform-tools](https://developer.android.com/tools/releases/platform-tools) (adb) on your computer; Android 8 or newer with USB debugging turned on. Then Alt+F1, Android phone |
+| Files that only an administrator may change, on your own computer | the helper: when something is not permitted, the error window offers "as administrator", and your computer asks for the password in its own window. On Linux this needs polkit (`pkexec`), which most desktops have |
 | Label of a Windows drive | the helper: F9, Commands, Volume label. For the built-in disks Windows asks for an administrator's permission |
 | Commands on your own computer | the helper. Its icon in the system tray, right click, turns them off |
 | Phone clipboard | the helper, then F9, Commands, phone cLipboard: scan the code with an Android phone; that page gives the app, and connects it |
@@ -178,9 +179,15 @@ in `helper/update.pub`, then `UPDATE_KEY=key.pem tools/sign-update.sh` after bui
   strangers send you is still theirs: open it with care.
 - **The helper** listens only on 127.0.0.1, and a page gets in only with the code the helper shows. A paired page can
   reach your files and run commands, as you; so pair only with a Commander that is yours. Commands can be turned off in the helper's
-  own menu (or with `-commands off`), and then no page can turn them on. It runs without an administrator's rights; the
-  only thing it asks them for is the label of a built-in disk, with Windows's own `label.exe` and its own permission window. It downloads nothing, and accepts only upgrades signed with the
-  release key.
+  own menu (or with `-commands off`), and then no page can turn them on. It downloads nothing, and accepts only upgrades signed with
+  the release key.
+- **As administrator**: the helper itself runs without an administrator's rights, always. If you choose "as administrator" for an
+  operation, it starts a second copy of itself for that one operation, and the system asks for the password or the permission in its own
+  window every time (polkit on Linux, User Account Control on Windows); neither the page nor the helper sees the password. The second
+  copy does only that kind of operation (copy, move, delete, make directory, attributes, or edit), never commands and nothing on the
+  network, and it exits at the end, or after five idle minutes. The window shows which operation it is for, and the helper's window lists what was
+  done. Did it appear when you didn't ask for anything? Cancel it. The label of a built-in Windows disk is changed by Windows's own
+  `label.exe`, with the same permission.
 - **SFTP and FTP passwords** never pass through the server. Saved ones are encrypted on Windows (DPAPI), elsewhere only protected by
   the file's permissions. A changed server key gives a warning before any password is sent. FTPS never falls back to FTP.
 - **The phone clipboard** is encrypted between your devices; the server forgets it after ten minutes.

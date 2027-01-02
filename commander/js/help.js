@@ -215,7 +215,12 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   drive of this computer is in the list, with paths starting with pc:/. The
   first time, type the code from its notification (GNOME lists those under the
   clock). It sits in the system tray: click its icon for its messages, right
-  click to exit. It has the rights of the user who started it.
+  click to exit. It has the rights of the user who started it. Where those aren't
+  enough (/opt, /etc, Program Files), the error window of copy, move, rename,
+  delete, make directory, attributes and the editor offers "as administrator".
+  Then this computer asks for the password or the permission in its own window,
+  once for each operation; the Commander never sees the password. What is made
+  in the system's directories belongs to the administrator, in yours to you.
   On Linux unpack and start the download in a terminal:
     mkdir -p ~/web-commander && cd ~/web-commander &&
     tar -xzf "$(xdg-user-dir DOWNLOAD)"/web-*-helper-linux.tar.gz &&

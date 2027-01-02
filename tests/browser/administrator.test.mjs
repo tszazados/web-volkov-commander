@@ -179,6 +179,7 @@ test("editing: one password until the editor is closed", { skip }, async () => {
       await t.press("d");
     }
     await until(() => read(`${closed}/a.txt`) === wanted, `the file is ${wanted}`);
+    await t.see(/^Edit: .*\*/m, false); // a mentés válasza is megjött
   }
   assert.equal(statSync(`${closed}/a.txt`).mode & 0o777, 0o444);
   await t.press("Escape");

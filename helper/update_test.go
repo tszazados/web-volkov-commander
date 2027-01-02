@@ -68,7 +68,7 @@ func TestUpgradeWindowsToo(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := filepath.Join(folder, "config", "web-volkov-commander")
-	saved, _ := json.Marshal(settings{Pairings: []pairing{{Origin: pageOrigin, TokenHash: hashToken(pageToken), Commands: true}}})
+	saved, _ := json.Marshal(settings{Pairings: []pairing{{Origin: pageOrigin, TokenHash: hashToken(pageToken)}}})
 	_ = os.MkdirAll(config, 0o700)
 	if err := os.WriteFile(filepath.Join(config, "helper.json"), saved, 0o600); err != nil {
 		t.Fatal(err)

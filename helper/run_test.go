@@ -66,7 +66,7 @@ func startHelper(t *testing.T, allowed bool) *httptest.Server {
 	t.Helper()
 	oldState, oldPath, oldPort := state, settingsPath, port
 	settingsPath = filepath.Join(t.TempDir(), "helper.json")
-	state = settings{Pairings: []pairing{{Origin: pageOrigin, TokenHash: hashToken(pageToken), Commands: allowed}}}
+	state = settings{Pairings: []pairing{{Origin: pageOrigin, TokenHash: hashToken(pageToken)}}, CommandsOff: !allowed}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !authorized(r) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "no"})
@@ -134,8 +134,8 @@ func runIn(t *testing.T, server *httptest.Server, folder, command string, starte
 	return result
 }
 
-// A futtatás a párosítással együtt sem jár magától; a kapcsoló csak a már párosítottaknak szól.
-func TestWindowsAndLinuxCommandsAreOffByDefault(t *testing.T) {
+// Ha itt, a gépen megtiltották, a böngészőből nem engedhető vissza.
+func TestWindowsAndLinuxCommandsCanBeTurnedOff(t *testing.T) {
 	server := startHelper(t, false)
 	folder := t.TempDir()
 	for _, action := range []string{"run", "open"} {
@@ -149,15 +149,29 @@ func TestWindowsAndLinuxCommandsAreOffByDefault(t *testing.T) {
 	if commandsAllowed() || !allowCommands(true) || !commandsAllowed() {
 		t.Fatal("the switch doesn't work")
 	}
-	state.Pairings = append(state.Pairings, pairing{Origin: "https://other.example", TokenHash: "x"})
-	if commandsAllowed() {
-		t.Fatal("a new pairing must not inherit the permission")
+	for _, on := range []bool{false, true} {
+		allowCommands(on)
+		state = settings{}
+		loadSettings()
+		if len(state.Pairings) != 1 || commandsAllowed() != on {
+			t.Fatalf("saved: %+v", state)
+		}
 	}
-	saveSettings()
-	state = settings{}
-	loadSettings()
-	if len(state.Pairings) != 2 || !state.Pairings[0].Commands || state.Pairings[1].Commands {
-		t.Fatalf("saved: %+v", state)
+}
+
+// A 0.35.0 előtti beállításokban párosításonként állt, és alapból tilos volt: azokkal is futtathat.
+func TestCommandsWithOlderSettings(t *testing.T) {
+	startHelper(t, false)
+	for _, old := range []string{"", `, "commands": true`} {
+		data := `{"pairings": [{"origin": "` + pageOrigin + `", "tokenHash": "x", "created": "2026-12-30T10:00:00Z"` + old + `}]}`
+		if err := os.WriteFile(settingsPath, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		state = settings{}
+		loadSettings()
+		if len(state.Pairings) != 1 || !commandsAllowed() {
+			t.Fatalf("%s: %+v", old, state)
+		}
 	}
 }
 

@@ -110,7 +110,7 @@ test("egy parancsnak több billentyűje is lehet", () => {
 test("a régi mentés egy szöveget tartalmaz, és a második billentyű külön parancs volt", () => {
   const keys = new KeyMap();
   keys.load({ panel: { "Ctrl+m": "Alt+m", "#keyBar": "Shift+F12", "Ctrl+q": "" }, viewer: { F10: "Alt+q" }, editor: { "Ctrl+s": "", "Ctrl+f": "Alt+f", F2: "F5" } });
-  assert.deepEqual(keys.keysOf("panel", "Ctrl+m"), ["Alt+m", "Shift+F6"]);
+  assert.deepEqual(keys.keysOf("panel", "Ctrl+m"), ["Alt+m"]);
   assert.deepEqual(keys.keysOf("panel", "Ctrl+q"), ["Ctrl+F3"]);
   assert.equal(keys.lookup("panel", "Shift+F12"), "#keyBar"); // az új alapbillentyű nem veszi el
   assert.deepEqual(keys.keysOf("panel", "#compare"), []);

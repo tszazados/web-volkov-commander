@@ -26,7 +26,7 @@ import { backgroundJobs } from "./working.js";
 // Az alsó sor feliratai, ahogy a VC-ben: lenyomott módosítóval mások.
 export const KEY_LABELS = {
   plain: ["Help", "Menu", "View", "Edit", "Copy", "RenMov", "Mkdir", "Delete", "PullDn", "Quit"],
-  shift: ["", "Main", "View", "Edit", "Pack", "RenMov", "Mkdir", "Delete", "SavSet", "PullDn"],
+  shift: ["", "Main", "View", "Edit", "Pack", "Rename", "Mkdir", "Delete", "SavSet", "PullDn"],
   ctrl: ["Left", "Right", "", "Label", "Copy", "RenMov", "", "Delete", "", ""],
   alt: ["Left", "Right", "View..", "Edit..", "Memory", "DirSiz", "Find", "Histry", "EGA Ln", "Tree"],
   // A nézőkében: tördelve, tördelés nélkül, hexában.

@@ -48,7 +48,7 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   Windows there are the letters of read-only, hidden, system and archive.
   Clicking on the title of a column sorts by it (name, size, date, time).
 
-**Look for a command** (Shift twice, or Ctrl+F9, or F9, Search)
+**Look for a command** (Shift twice, or Ctrl+F9, or F9, Menu Search)
   Type some letters of what you want: "color", "sort size", "zip". It looks
   through the menus of F9, and the commands that have only a key. The row tells
   the menu, the letter there (yellow) and the keys. Enter does it. Faint ones
@@ -60,11 +60,10 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   The menus show the first one. Hold down Shift, Ctrl or Alt, and the bottom
   line shows what the F keys do with it. Some commands are there a second time,
   or have only that key:
-    Shift+F6   Multi-rename (Ctrl+M)       Ctrl+F3   Quick view (Ctrl+Q)
-    Shift+F7   All files below (Ctrl+B)    Ctrl+F7   Find duplicates
-    Shift+F10  Configuration               Ctrl+F11  Colors
-    Shift+F12  Compare directories         Ctrl+F12  Favorites (Ctrl+D)
-    Alt+F11    Hidden files on/off
+    Shift+F7   All files below (Ctrl+B)    Ctrl+F3   Quick view (Ctrl+Q)
+    Shift+F10  Configuration               Ctrl+F7   Find duplicates
+    Shift+F12  Compare directories         Ctrl+F11  Colors
+    Alt+F11    Hidden files on/off         Ctrl+F12  Favorites (Ctrl+D)
 
 **Quick search** (Alt+letter, then go on typing)
   Up, Down steps between the files found, Enter opens one. In its window:
@@ -113,6 +112,8 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
 **Files**
   F3  View        F4  Edit         Shift+F4  Edit a new file   F5  Copy
   F6  Rename or move   F8  Delete (to the trash, or permanently)
+  Shift+F6  Rename the file in its place in the panel; if more files are
+  selected, Multi-rename opens
   Ctrl+F5, Ctrl+F6, Ctrl+F8  Copy, rename, delete only the file under the
   cursor, even if others are selected
   Ctrl+M  Rename many files at once
@@ -132,7 +133,7 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
   drives have none: there F8 deletes permanently, after asking. If you never
   want the trash, turn it off in Configuration (F9, Options).
 
-**Multi-rename** (Ctrl+M or Shift+F6, on the selected files)
+**Multi-rename** (Ctrl+M, or Shift+F6 if more files are selected)
   The new name is made of signs and your own text; the list shows the result.
   [N] name   [N2-5] its 2nd to 5th letter   [N-3-] its last three letters
   [E] extension   [P] directory's name   [C] counter   [C10+5:3] 010, 015, 020
@@ -210,10 +211,11 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
 
 **This computer** (the helper program)
   "This computer" in the drive list offers a small program for Windows and
-  Linux. While it runs, every drive of this computer is in the list, with
-  paths starting with pc:/. The first time, type the code from its
-  notification (GNOME lists those under the clock). It sits in the system
-  tray: click its icon for its messages, right click to exit.
+  Linux (also F9, Commands, download helper program). While it runs, every
+  drive of this computer is in the list, with paths starting with pc:/. The
+  first time, type the code from its notification (GNOME lists those under the
+  clock). It sits in the system tray: click its icon for its messages, right
+  click to exit. It has the rights of the user who started it.
   On Linux unpack and start the download in a terminal:
     mkdir -p ~/web-commander && cd ~/web-commander &&
     tar -xzf "$(xdg-user-dir DOWNLOAD)"/web-*-helper-linux.tar.gz &&
@@ -224,9 +226,10 @@ Free software under the GNU AGPL 3.0 license. The source code is on GitHub:
     ~/web-commander/start.sh -autostart on
   "-autostart off" ends that, and "pkill web-volkov" stops the running one.
   Commands typed in its directories run on this computer (on Windows in cmd),
-  and Enter opens a file with its own program, once you allow it: right click
-  the icon, "Allow commands from the Commander". It is off by default, no page
-  can turn it on (Windows may hide the icon behind the ^ arrow), and the window of the program lists every command.
+  and Enter opens a file with its own program. The window of the program lists
+  every command. To forbid them: right click the icon (Windows may hide it behind
+  the ^ arrow), "Allow commands from the Commander", or start it once with
+  "-commands off". No page can turn them on again.
   In its directories Memory info (Alt+F5) and the Info panel (Ctrl+L) tell
   about this computer, not about the server.
   Volume label (F9, Commands) changes the label of a Windows drive. For the

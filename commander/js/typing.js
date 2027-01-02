@@ -5,7 +5,7 @@ import { copiedId, pastedFiles } from "./clipboard.js";
 import { editConfigFile, execute, EXTENSION_TEMPLATE, history, insertFileName, memoryInfo, MENU_TEMPLATE, runOnEach, stop, userMenu, volumeLabel } from "./commanding.js";
 import { compareTwo } from "./comparing.js";
 import { promptRow } from "./drawing.js";
-import { chooseDrive } from "./drives.js";
+import { chooseDrive, downloadHelper } from "./drives.js";
 import { edit, editNamed, editorActions } from "./editing.js";
 import { TEMP } from "./files.js";
 import { KeyboardWindow } from "./keyboard.js";
@@ -15,7 +15,7 @@ import { menu, palette } from "./menus.js";
 import { carriesFiles, copyByKey, copyFiles, copyForExplorer, copyNames, dropFiles, pasteByKey, pasteText, phoneClipboard } from "./pasting.js";
 import { closeTab, favorites, newTab, recentDirectories, showTab, stepTab } from "./places.js";
 import { quick } from "./quickview.js";
-import { multiRename } from "./renaming.js";
+import { multiRename, renameHere } from "./renaming.js";
 import { findDuplicates, findFile, markCopies } from "./searching.js";
 import { browserFullScreen, chooseColors, configuration, keyboard, nextDensity, nextMode, quit, saveSetup, showHelp, toggleSetting } from "./settings.js";
 import { checksums } from "./summing.js";
@@ -105,6 +105,7 @@ export const actions = {
   "Shift+F5": () => void pack(),
   "F6": () => void move(),
   "Ctrl+F6": () => void move(true),
+  "Shift+F6": onPanel(() => void renameHere()),
   "F7": () => void createDirectory(),
   "F8": () => void remove(),
   "F10": () => void quit(),
@@ -146,6 +147,7 @@ export const actions = {
   "#explorer": onPanel(() => void copyForExplorer()),
   "#phone": () => void phoneClipboard(),
   "#label": () => void volumeLabel(),
+  "#helper": () => void downloadHelper(),
   "#menuFile": () => void editConfigFile("vc.mnu", MENU_TEMPLATE),
   "#extensions": () => void editConfigFile("vc.ext", EXTENSION_TEMPLATE),
   "#configuration": () => void configuration(),

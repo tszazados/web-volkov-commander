@@ -70,6 +70,7 @@ export class Panel {
   request = 0;
 
   #starts = /** @type {number[]} */ ([]); // az oszlopok kezdete az utolsó rajzoláskor
+  #widths = /** @type {number[]} */ ([]); // a szélességük
   #columns = /** @type {Column[]} */ ([]); // és hogy mik azok
   #rows = 1; // egy oszlop magassága az utolsó rajzoláskor
   /** Nem ezen a panelen állunk, és a kerékkel elgörgették: amíg a kurzor ezen a tételen marad, nem kell látszania. -1: nincs ilyen. */
@@ -190,6 +191,14 @@ export class Panel {
     const column = this.nameColumns > 1 ? this.#starts.findLastIndex((start) => x >= start) : 0;
     const index = this.top + Math.max(0, column) * this.#rows + row;
     return index < this.items.length ? index : -1;
+  }
+
+  /** Az utolsó rajzolás szerint hol áll a kurzor alatti név. @returns {import("./namefield.js").Place} */
+  get namePlace() {
+    const at = this.current - this.top;
+    const column = this.nameColumns > 1 ? Math.floor(at / this.#rows) : 0;
+    const last = this.#starts.length - 1;
+    return { x: this.#starts[column], y: 2 + (at % this.#rows), width: this.#widths[column], left: this.#starts[0], right: this.#starts[last] + this.#widths[last] };
   }
 
   /** Ami szerint az itt lévő oszlopcím rendez; null, ha semmi szerint. @param {number} x @returns {Sort | null} */
@@ -432,6 +441,7 @@ export class Panel {
     const starts = columnStarts(x, widths);
     this.#columns = columns;
     this.#starts = starts;
+    this.#widths = widths;
     this.#rows = height - (miniStatus ? 5 : 3);
     if (active) this.#parked = -1;
     this.#scroll();

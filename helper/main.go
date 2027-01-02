@@ -38,11 +38,11 @@ type pairing struct {
 	Origin    string    `json:"origin"`
 	TokenHash string    `json:"tokenHash"`
 	Created   time.Time `json:"created"`
-	Commands  bool      `json:"commands,omitempty"` // futtathat-e parancsokat; csak itt, a gépen kapcsolható be
 }
 
 type settings struct {
-	Pairings []pairing `json:"pairings"`
+	Pairings    []pairing `json:"pairings"`
+	CommandsOff bool      `json:"commandsOff,omitempty"` // a párosított böngészők ne futtathassanak parancsokat; csak itt, a gépen állítható
 }
 
 // A folyamatban lévő párosítás: a kód értesítésben és a program ablakában jelenik meg.
@@ -74,7 +74,7 @@ func main() {
 	prepareConsole()
 	flag.IntVar(&port, "port", defaultPort, "the port to listen on (127.0.0.1 only)")
 	unpair := flag.Bool("unpair", false, "forget every paired browser and exit")
-	commands := flag.String("commands", "", "\"on\" or \"off\": let the paired browsers run commands on this computer, and exit")
+	commands := flag.String("commands", "", "\"off\" or \"on\": may the paired browsers run commands on this computer (they may, until it is turned off), and exit")
 	autostart := flag.String("autostart", "", "\"on\" or \"off\": start in the background at every sign-in (on Linux right now too), and exit")
 	flag.BoolVar(&background, "background", false, "start without a notification (used by the automatic start)")
 	flag.BoolVar(&upgraded, "upgraded", false, "started by the previous version, after an upgrade")
@@ -269,7 +269,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 
 	switch r.URL.Path {
 	case "/hello":
-		writeJSON(w, http.StatusOK, map[string]any{"app": "web-volkov-commander-helper", "version": version, "os": runtime.GOOS, "platform": platform, "authorized": authorized(r), "commands": pairedCommands(r)})
+		writeJSON(w, http.StatusOK, map[string]any{"app": "web-volkov-commander-helper", "version": version, "os": runtime.GOOS, "platform": platform, "authorized": authorized(r), "commands": authorized(r) && commandsAllowed()})
 	case "/pair":
 		handlePairing(w, r)
 	case "/api":
@@ -306,7 +306,7 @@ func handlePairing(w http.ResponseWriter, r *http.Request) {
 		number, _ := rand.Int(rand.Reader, big.NewInt(1_000_000))
 		code := fmt.Sprintf("%06d", number.Int64())
 		pending = &pendingPairing{origin: origin, code: code, expires: time.Now().Add(codeLife)}
-		announceCode("Code: "+code[:3]+" "+code[3:], origin+" wants to use this computer's files. If that is you, type this code into the Commander.")
+		announceCode("Code: "+code[:3]+" "+code[3:], origin+" wants to use this computer's files and programs. If that is you, type this code into the Commander.")
 		writeJSON(w, http.StatusOK, map[string]bool{"started": true})
 	case "confirm":
 		code := strings.ReplaceAll(r.FormValue("code"), " ", "")
@@ -331,7 +331,11 @@ func handlePairing(w http.ResponseWriter, r *http.Request) {
 		token := hex.EncodeToString(raw)
 		state.Pairings = append(state.Pairings, pairing{Origin: origin, TokenHash: hashToken(token), Created: time.Now()})
 		saveSettings()
-		announce("Paired", origin+" can use this computer's files from now on.")
+		what := "files and programs"
+		if state.CommandsOff {
+			what = "files"
+		}
+		announce("Paired", origin+" can use this computer's "+what+" from now on.")
 		writeJSON(w, http.StatusOK, map[string]string{"token": token})
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Unknown step"})

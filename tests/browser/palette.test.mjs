@@ -78,40 +78,41 @@ test("it opens from the menu and from the tree, but doesn't disturb typing or a 
 
 test("a command can have more keys", { skip }, async () => {
   await t.open();
-  await t.press("End", "Shift+F6"); // alapból is
-  await t.see("Multi-rename");
-  await t.press("Escape");
+  await t.press("Shift+F7"); // alapból is
+  await t.see(/║sub\/a +txt/);
+  await t.press("Shift+F7");
+  await t.see(/║sub\/a +txt/, false);
   await t.press("Ctrl+F9");
   await t.type("hotkeys");
   await t.press("Enter");
   await t.see("Ins: one more");
   await t.press("f", "f"); // Filter, File attributes: a betű lép
-  await t.press("Home", "m"); // Multi-rename
-  await t.see(/Multi-rename +Ctrl\+M .*\n.* also +Shift\+F6/);
+  await t.press("Home", "a", "ArrowDown", "ArrowUp"); // All files below; a második billentyűje is látsszon
+  await t.see(/All files below +Ctrl\+B .*\n.* also +Shift\+F7/);
   await t.press("Insert");
   await t.see("press the key...");
   await t.press("Alt+F3");
-  await t.see(/\* Multi-rename +Ctrl\+M .*\n.* also +Shift\+F6 .*\n.* also +Alt\+F3/);
+  await t.see(/\* All files below +Ctrl\+B .*\n.* also +Shift\+F7 .*\n.* also +Alt\+F3/);
   await t.press("Insert", "F5");
   await t.see("F5 belongs to this command:");
   await t.press("n");
   await t.see(/also +F5/, false);
-  await t.press("Home", "m", "Delete"); // csak az elsőt
-  await t.see(/\* Multi-rename +Shift\+F6 .*\n.* also +Alt\+F3/);
+  await t.press("Home", "a", "ArrowDown", "ArrowUp", "Delete"); // csak az elsőt
+  await t.see(/\* All files below +Shift\+F7 .*\n.* also +Alt\+F3/);
   await t.press("Escape");
-  assert.deepEqual((await saved()).keys, { panel: { "Ctrl+m": ["Shift+F6", "Alt+F3"] } });
-  await t.press("End", "Alt+F3");
-  await t.see("Multi-rename");
-  await t.press("Escape");
-  await t.see("Multi-rename", false);
+  assert.deepEqual((await saved()).keys, { panel: { "Ctrl+b": ["Shift+F7", "Alt+F3"] } });
+  await t.press("Alt+F3");
+  await t.see(/║sub\/a +txt/);
+  await t.press("Alt+F3");
+  await t.see(/║sub\/a +txt/, false);
   await t.press("Ctrl+F9");
-  await t.type("multi");
-  await t.see(/muLti-rename\.\.\. +Files +Shift\+F6, Alt\+F3/);
+  await t.type("files below");
+  await t.see(/all files Below +Commands +Shift\+F7, Alt\+F3/);
   await t.press("Escape");
   await t.press("Ctrl+F9");
   await t.type("keyboard");
-  await t.press("Enter", "Home", "m", "Backspace");
-  await t.see(/  Multi-rename +Ctrl\+M .*\n.* also +Shift\+F6/);
+  await t.press("Enter", "Home", "a", "ArrowDown", "ArrowUp", "Backspace");
+  await t.see(/  All files below +Ctrl\+B .*\n.* also +Shift\+F7/);
   await t.press("Escape");
   assert.deepEqual((await saved()).keys, {});
   assert.deepEqual(t.errors, []);
@@ -140,16 +141,16 @@ test("the top line of a panel tells the server", { skip }, async () => {
   assert.deepEqual(t.errors, []);
 });
 
-test("Search in the menu bar has no list: it is the command itself", { skip }, async () => {
+test("Menu Search in the menu bar has no list: it is the command itself", { skip }, async () => {
   await t.open();
   await t.press("F9");
-  await t.see(/Right +Search/);
-  await t.press("S");
+  await t.see(/Right +Menu Search/);
+  await t.press("M");
   await t.see(TITLE);
   await t.press("Escape", "F9", "ArrowLeft", "Enter");
   await t.see(TITLE);
   await t.press("Escape", "F9", "ArrowDown", "ArrowLeft"); // nyitott listáról: csak áll rajta, és a következő lista megint nyílik
-  await t.see(/Right +Search/);
+  await t.see(/Right +Menu Search/);
   await t.see(TITLE, false);
   await t.see("On/Off", false);
   await t.press("ArrowLeft");

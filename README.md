@@ -10,9 +10,9 @@ behind it) · **[Download](https://github.com/tszazados/web-volkov-commander/rel
 
 ## What it can do
 
-- The keys you remember: F3 view, F4 edit, F5 copy, F6 move, F7 mkdir, F8 delete, Alt+F7 find, Ctrl+O and a real shell.
+- The keys you remember: F3 view, F4 edit, F5 copy, F6 move, Shift+F6 rename in place, F7 mkdir, F8 delete, Alt+F7 find, Ctrl+O and a real shell.
   Every key can be changed, and a command can have more than one. The mouse works too.
-- **Look for a command**: press Shift twice (or Ctrl+F9, or F9, Search) and type what you want, like "color" or "sort size". It finds the menu items, and tells their keys.
+- **Look for a command**: press Shift twice (or Ctrl+F9, or F9, Menu Search) and type what you want, like "color" or "sort size". It finds the menu items, and tells their keys.
 - **Four views of a panel**: full (name, size, date), brief and medium (three or two columns of names), and permissions (rights and owner).
 - **Archives as folders**: zip, 7z, rar, iso, tar, gz, bz2, xz, zst, with passwords. zip and tar can be changed in place, 7z
   and rar with 7-Zip or WinRAR installed. No UDF images.
@@ -60,11 +60,11 @@ use it nowhere else.
 |---|---|
 | Panels, copying, viewer, editor, find | nothing more |
 | Command line; archives and documents on the server | a hosting that lets PHP start programs (`proc_open`). Many cheap ones don't; the Commander tells you |
-| Drives of your own computer | the helper: Alt+F1, This computer, download, start it. It shows a code; type that into the page. Archives there open without the server |
+| Drives of your own computer | the helper: Alt+F1, This computer (or F9, Commands, download helper program), download, start it. It shows a code; type that into the page. Archives there open without the server |
 | SFTP, FTPS, FTP servers | the helper, and the login of that server. It can remember the password, on your computer only |
 | Files of an Android phone | the helper, and Google's [platform-tools](https://developer.android.com/tools/releases/platform-tools) (adb) on your computer; Android 8 or newer with USB debugging turned on. Then Alt+F1, Android phone |
 | Label of a Windows drive | the helper: F9, Commands, Volume label. For the built-in disks Windows asks for an administrator's permission |
-| Commands on your own computer | the helper's icon in the system tray, right click: allow commands (off by default) |
+| Commands on your own computer | the helper. Its icon in the system tray, right click, turns them off |
 | Phone clipboard | the helper, then F9, Commands, phone cLipboard: scan the code with an Android phone; that page gives the app, and connects it |
 
 **The helper on Linux** is a `tar.gz`. This unpacks and starts it (the Commander shows it too, after the download):
@@ -176,8 +176,9 @@ in `helper/update.pub`, then `UPDATE_KEY=key.pem tools/sign-update.sh` after bui
   up to the limit you choose, and at most 1000. It shows nothing of what is there, and overwrites nothing. The directory can't be
   inside the website, the files get no right to run, and names that a web server would run (`x.php`, `.htaccess`) are changed. What
   strangers send you is still theirs: open it with care.
-- **The helper** listens only on 127.0.0.1, and a page gets in only with the code the helper shows. Running commands is off, and can
-  be allowed only in the helper's own menu, never by a page. It runs without an administrator's rights; the
+- **The helper** listens only on 127.0.0.1, and a page gets in only with the code the helper shows. A paired page can
+  reach your files and run commands, as you; so pair only with a Commander that is yours. Commands can be turned off in the helper's
+  own menu (or with `-commands off`), and then no page can turn them on. It runs without an administrator's rights; the
   only thing it asks them for is the label of a built-in disk, with Windows's own `label.exe` and its own permission window. It downloads nothing, and accepts only upgrades signed with the
   release key.
 - **SFTP and FTP passwords** never pass through the server. Saved ones are encrypted on Windows (DPAPI), elsewhere only protected by

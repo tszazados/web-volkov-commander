@@ -1,14 +1,13 @@
 package main
 
-// Parancsok futtatása ezen a gépen. Alapból tilos: csak itt, a program saját ikonjának menüjében (vagy a -commands
-// kapcsolóval) engedélyezhető, a böngészőből nem, és csak az akkor már párosított böngészőknek. Minden parancs
-// megjelenik a program ablakában. Csak a gép saját mappáiban fut, hálózati kapcsolaton és archívumban nem.
+// Parancsok futtatása ezen a gépen, a párosított böngészőknek. Csak itt, a program saját ikonjának menüjében (vagy a
+// -commands kapcsolóval) tiltható meg, és engedhető újra; a böngészőből egyik sem. Minden parancs megjelenik a
+// program ablakában. Csak a gép saját mappáiban fut, hálózati kapcsolaton és archívumban nem.
 
 import (
 	"encoding/base64"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"sync"
 	"time"
@@ -35,46 +34,21 @@ var (
 	jobsLock sync.Mutex
 )
 
-func pairedCommands(r *http.Request) bool {
-	stateLock.Lock()
-	defer stateLock.Unlock()
-	found := pairingOf(r)
-	return found != nil && found.Commands
-}
-
-// commandsAllowed: minden párosított böngésző futtathat-e.
 func commandsAllowed() bool {
 	stateLock.Lock()
 	defer stateLock.Unlock()
-	for _, p := range state.Pairings {
-		if !p.Commands {
-			return false
-		}
-	}
-	return len(state.Pairings) > 0
+	return !state.CommandsOff
 }
 
 // allowCommands: a menü kapcsolója; az új állapotot adja vissza.
 func allowCommands(on bool) bool {
 	stateLock.Lock()
-	origins := ""
-	seen := map[string]bool{}
-	for i := range state.Pairings {
-		state.Pairings[i].Commands = on
-		if origin := state.Pairings[i].Origin; !seen[origin] {
-			seen[origin] = true
-			origins += "\n" + origin
-		}
-	}
+	state.CommandsOff = !on
 	saveSettings()
 	stateLock.Unlock()
-	switch {
-	case origins == "":
-		announce("No browser is paired yet", "Pair it first: choose \"This computer\" in the Commander's drive list (Alt+F1).")
-		return false
-	case on:
-		announce("Commands are allowed", "From now on these pages can run programs on this computer:"+origins)
-	default:
+	if on {
+		announce("Commands are allowed", "The paired browsers can run programs on this computer.")
+	} else {
 		announce("Commands are not allowed", "The Commander can't run programs on this computer any more.")
 	}
 	return on
@@ -103,7 +77,7 @@ func localFolder(q request) (string, error) {
 }
 
 func runAction(q request) error {
-	if !pairedCommands(q.r) {
+	if !commandsAllowed() {
 		return fail(commandsOff)
 	}
 	folder, err := localFolder(q)
@@ -213,7 +187,7 @@ func stopAction(q request) (any, error) {
 
 // openAction: Enter egy fájlon: megnyitja a hozzá rendelt programmal, mint a fájlkezelő. Parancsértelmező nélkül.
 func openAction(q request) (any, error) {
-	if !pairedCommands(q.r) {
+	if !commandsAllowed() {
 		return nil, fail(commandsOff)
 	}
 	fs, path, err := q.path("path")

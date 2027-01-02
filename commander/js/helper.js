@@ -145,6 +145,12 @@ export class HelperTooOld extends Error {
 /** @param {string} version @returns {number[] | null} csak a kiadott változatok (v1.2.3) hasonlíthatók össze */
 const versionParts = (version) => /^v(\d+)\.(\d+)\.(\d+)$/.exec(version.trim())?.slice(1).map(Number) ?? null;
 
+/** A v0.35.0 előtti segédprogram még külön engedélyt várt a parancsokhoz. @param {HelperState} helper */
+export function asksForCommands({ version }) {
+  const [major, minor] = versionParts(version) ?? [1, 0]; // a saját fordítású ("dev") újnak számít
+  return major === 0 && minor < 35;
+}
+
 /** Az ezen a szerveren letölthető segédprogram változata, ha újabb a futónál; különben null. */
 export async function newerHelper() {
   const found = knowsHelper() && (await probeHelper());

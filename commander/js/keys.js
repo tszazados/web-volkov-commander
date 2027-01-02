@@ -18,7 +18,7 @@ const list = (rows) => rows.map(([id, label, short = ""]) => ({ id, label, short
 export const COMMANDS = {
   panel: list([
     ["F1", "Help", "Help"], ["F2", "User menu", "Menu"], ["F3", "View", "View"], ["F4", "Edit", "Edit"], ["Shift+F4", "Edit a new file", "Edit"],
-    ["F5", "Copy", "Copy"], ["Shift+F5", "Pack files", "Pack"], ["F6", "Rename or move", "RenMov"], ["Ctrl+F5", "Copy the file under the cursor", "Copy"], ["Ctrl+F6", "Rename the file under the cursor", "Rename"], ["Ctrl+F8", "Delete the file under the cursor", "Delete"],
+    ["F5", "Copy", "Copy"], ["Shift+F5", "Pack files", "Pack"], ["F6", "Rename or move", "RenMov"], ["Ctrl+F5", "Copy the file under the cursor", "Copy"], ["Ctrl+F6", "Rename the file under the cursor", "Rename"], ["Shift+F6", "Rename in place", "Rename"], ["Ctrl+F8", "Delete the file under the cursor", "Delete"],
     ["Ctrl+m", "Multi-rename", "MulRen"], ["F7", "Make directory", "Mkdir"], ["F8", "Delete", "Delete"], ["Ctrl+a", "File attributes", "Attrib"], ["Ctrl+g", "Execute on each file", "ExEach"], ["#share", "Download or upload link", "Link"], ["#checksums", "Checksums", "ChkSum"],
     ["F9", "Menu", "PullDn"], ["#palette", "Look for a command", "FndMnu"], ["F10", "Quit", "Quit"], ["Tab", "Other panel", "Other"],
     ["Ctrl+ArrowUp", "New tab", "NewTab"], ["Ctrl+ArrowDown", "Close the tab", "ClsTab"], ["Ctrl+ArrowLeft", "Previous tab", "PrvTab"], ["Ctrl+ArrowRight", "Next tab", "NxtTab"],
@@ -37,7 +37,7 @@ export const COMMANDS = {
     ["Ctrl+s", "Command line: left", "Left"], ["Ctrl+d", "Favorites; command line: right", "Favor"], ["Shift+F1", "Drawing statistics", "Stats"],
     ["#browser", "Full screen", "FulScr"], ["#dense", "More characters: 1.5x, 2x", "Dense"], ["#colors", "Colors", "Colors"], ["#compare", "Compare directories", "CmpDir"], ["#sync", "Synchronize directories", "Sync"], ["#diff", "Compare two files", "Compar"], ["#trash", "Trash", "Trash"], ["#jobs", "Background jobs", "Jobs"], ["#temp", "Temporary panel", "TmpPan"], ["#toTemp", "Add to the temporary panel", "AddTmp"], ["#duplicates", "Find duplicates", "Duplic"],
     ["#copies", "Select copies", "Copies"], ["#fullNames", "Full paths to the clipboard", "Paths"], ["#explorer", "Copy files for Explorer", "Explor"],
-    ["#phone", "Phone clipboard", "Phone"], ["#menuFile", "Menu file edit", "MnuFil"], ["#extensions", "Extension file edit", "ExtFil"],
+    ["#phone", "Phone clipboard", "Phone"], ["#helper", "Download the helper program", "Helper"], ["#menuFile", "Menu file edit", "MnuFil"], ["#extensions", "Extension file edit", "ExtFil"],
     ["#configuration", "Configuration", "Config"], ["#keys", "Keyboard", "Keys"], ["#keyBar", "Key bar on/off", "KeyBar"],
     ["#fullScreen", "Full height panels on/off", "Height"], ["#hidden", "Hidden files on/off", "Hidden"], ["#highlight", "Colors by file type on/off", "HiLite"], ["#tabs", "Directory tabs on/off", "Tabs"],
   ]),
@@ -72,7 +72,7 @@ const DEFAULTS = {
     "#palette": [DOUBLE_SHIFT, "Ctrl+F9"], "#colors": ["Ctrl+F11"], "#configuration": ["Shift+F10"], "#hidden": ["Alt+F11"],
     "#compare": ["Shift+F12"], "#duplicates": ["Ctrl+F7"],
     // Hogy az alsó sorban is ott legyenek.
-    "Ctrl+q": ["Ctrl+q", "Ctrl+F3"], "Ctrl+m": ["Ctrl+m", "Shift+F6"], "Ctrl+b": ["Ctrl+b", "Shift+F7"], "Ctrl+d": ["Ctrl+d", "Ctrl+F12"],
+    "Ctrl+q": ["Ctrl+q", "Ctrl+F3"], "Ctrl+b": ["Ctrl+b", "Shift+F7"], "Ctrl+d": ["Ctrl+d", "Ctrl+F12"],
   },
   viewer: { "F3": ["F3", "F10"] },
   editor: {

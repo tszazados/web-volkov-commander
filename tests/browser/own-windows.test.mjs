@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { localDrive, skip, start } from "./browser.mjs";
+import { localDrive, skip, start, until } from "./browser.mjs";
 
 /** @type {Awaited<ReturnType<typeof start>>} */
 let t;
@@ -246,5 +246,75 @@ test("where the code of the helper is, with a tray and without", { skip }, async
     await t.see(hint);
     await t.press("Escape");
   }
+  assert.deepEqual(t.errors, []);
+});
+
+/** Egy segédprogram, amelyik parancsot futtatna; az újat a szerver adja. @param {{ version: string, commands: boolean }} helper */
+async function openHelper({ version, commands }) {
+  await t.go("/?f=style.css");
+  await t.run(`localStorage.setItem("commander-helper-token", "x"); localStorage.setItem("commander-helper-skip", "v0.35.0")`);
+  const { identifier } = await t.page("Page.addScriptToEvaluateOnNewDocument", { source: `{
+    const real = window.fetch.bind(window);
+    const helper = { app: "web-volkov-commander-helper", version: "${version}", os: "linux", platform: "linux/amd64", authorized: true, commands: ${commands} };
+    globalThis.ran = [];
+    window.fetch = async (input, init) => {
+      const url = String(input?.url ?? input);
+      if (/helper(\\/|%2F)version.txt/.test(url)) return new Response("v0.35.0");
+      if (/helper(\\/|%2F)update.txt/.test(url)) return new Response("linux/amd64 0 program");
+      if (/helper(\\/|%2F)program/.test(url)) return new Response("new");
+      if (!url.startsWith("http://127.0.0.1:36715/")) return real(input, init);
+      if (url.endsWith("/hello")) return Response.json(helper);
+      const q = Object.fromEntries(new URLSearchParams(init.body instanceof Uint8Array ? url.split("?")[1] : String(init.body)));
+      if (q.action === "update") {
+        if (q.step === "install") Object.assign(helper, { version: q.version, commands: true });
+        return Response.json({ ready: q.step === "file" });
+      }
+      if (q.action === "run") {
+        ran.push(q.path + " " + q.command);
+        return new Response('{"pid":7}\\n{"out":"' + btoa("it ran") + '"}\\n{"cwd":"' + q.path + '"}\\n');
+      }
+      if (q.action === "drives") return Response.json({ drives: [{ device: "sda", path: "pc:/", type: "ext4", total: 2e9, free: 1e9 }] });
+      if (q.action === "list") return Response.json({ items: [{ name: "home", dir: true, size: 0, time: 0, mode: 493 }] });
+      return Response.json({ error: "Unknown action" }, { status: 400 });
+    };
+  }` });
+  await t.open("pc:/", t.files);
+  await t.page("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+}
+const ran = () => t.run(`return ran`);
+
+test("a command on this computer runs without asking", { skip }, async () => {
+  await openHelper({ version: "v0.35.0", commands: true });
+  await t.type("uptime");
+  await t.press("Enter");
+  await until(async () => (await ran()).length, "the command runs");
+  assert.deepEqual(await ran(), ["pc:/ uptime"]);
+  assert.deepEqual(t.errors, []);
+});
+
+test("a command with an older helper: it upgrades itself, then the command runs", { skip }, async () => {
+  await openHelper({ version: "v0.34.3", commands: false });
+  await t.type("uptime");
+  await t.press("Enter");
+  await t.see("A new version of the helper program is ready: v0.35.0");
+  await t.press("Escape");
+  await t.see("is ready", false);
+  await t.see(/>uptime/); // a beírt parancs megmaradt
+  assert.deepEqual(await ran(), []);
+  await t.press("Enter");
+  await t.see("A new version of the helper program is ready: v0.35.0");
+  await t.press("Enter");
+  await until(async () => (await ran()).length, "the command runs");
+  assert.deepEqual(await ran(), ["pc:/ uptime"]);
+  assert.deepEqual(t.errors, []);
+});
+
+test("commands turned off in the helper", { skip }, async () => {
+  await openHelper({ version: "v0.35.0", commands: false });
+  await t.type("uptime");
+  await t.press("Enter");
+  await t.see("Commands are turned off in the helper program");
+  await t.press("Enter");
+  assert.deepEqual(await ran(), []);
   assert.deepEqual(t.errors, []);
 });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { COMMANDS, defaultKeys } from "../../commander/js/keys.js";
 import { skip, start, until } from "./browser.mjs";
@@ -42,7 +42,7 @@ test("the windows of the commands", { skip }, async () => {
     ["Ctrl+a", "attributes"], ["#share", "Download link"], ["#checksums", "SHA-256 checksums"], ["F9", "Commands"], ["Ctrl+f", "Filter"],
     ["Alt+F1", "Choose left drive"], ["Alt+F2", "Choose right drive"], ["Alt+F5", "Memory Info"], ["Alt+F7", "Containing:"], ["Alt+F8", "history"], ["Alt+F10", "Choose Directory"], ["Alt+F12", "Recent directories"], ["Ctrl+g", "Execute on each file"],
     ["Ctrl+d", "Favorite directories"], ["#sync", "Synchronize"], ["#trash", "Trash"], ["#jobs", "Nothing is running in the background"], ["#duplicates", "Files are the same if all of their content is."],
-    ["#colors", "Colors"], ["#configuration", "Configuration"], ["#keys", "Panels and command line"], ["#palette", "Look for a command"],
+    ["#colors", "Colors"], ["#configuration", "Configuration"], ["#keys", "Panels and command line"], ["#helper", "Download the helper program for"], ["#palette", "Look for a command"],
   ];
   for (const [id, text] of windows) {
     await t.press("End", keys[id] ?? defaultKey(id));
@@ -78,7 +78,7 @@ test("every item of the menus", { skip }, async () => {
     await t.press("F9");
     for (let i = 0; i < column; i++) await t.press("ArrowRight");
     await t.press("ArrowDown");
-    if (column === count - 1) await t.see("Look for a command"); // a Search alatt nincs lista
+    if (column === count - 1) await t.see("Look for a command"); // a Menu Search alatt nincs lista
     await t.press("Escape", "Escape");
     await close();
   }
@@ -141,5 +141,47 @@ test("copying, moving, deleting", { skip }, async () => {
   await t.press("d"); // Delete permanently
   await there("to", ".. 1 2");
   assert.equal(readFileSync(`${t.files}/to/2`, "utf8"), "2");
+  assert.deepEqual(t.errors, []);
+});
+
+test("Shift+F6 renames in the panel", { skip }, async () => {
+  const folder = `${t.files}/names`;
+  mkdirSync(folder);
+  for (const name of ["a.txt", "b.txt", "c.txt"]) writeFileSync(`${folder}/${name}`, name);
+  const there = (/** @type {string[]} */ ...names) => until(() => readdirSync(folder).sort().join() === names.join(), names.join());
+  const current = (/** @type {string} */ name) => until(() => t.run(`const { activePanel, app } = await import("./app.js"); return !app.overlay && activePanel().currentItem?.fullName === args[0]`, name), `the cursor is on ${name}`);
+  await t.open(folder, t.files);
+  await t.press("Home", "ArrowDown", "Shift+F6");
+  await t.see(/║a\.txt /); // egyben, nem két oszlopban
+  await t.type("z"); // a kiterjesztés marad
+  await t.press("Enter");
+  await there("b.txt", "c.txt", "z.txt");
+  await current("z.txt");
+  await t.press("Shift+F6", "End", "Backspace", "Escape");
+  await current("z.txt");
+  await there("b.txt", "c.txt", "z.txt");
+  await t.press("Shift+F6");
+  await t.type("b");
+  await t.press("Enter"); // foglalt
+  await t.see("already exists");
+  await t.press("Enter");
+  await t.see(/║b +txt.*\n║c +txt.*\n║b\.txt /); // a beírt név megmaradt
+  await t.press("Home", "Delete");
+  await t.type("egy hosszabb név, mint az oszlopa, de elfér a panelben ");
+  await t.press("Enter");
+  const long = "egy hosszabb név, mint az oszlopa, de elfér a panelben .txt";
+  await there("b.txt", "c.txt", long);
+  assert.equal(readFileSync(`${folder}/${long}`, "utf8"), "a.txt");
+  await current(long);
+  await t.press("Home", "Shift+F6"); // a .. nem nevezhető át
+  await t.press("ArrowDown", "Insert", "Shift+F6"); // egy kijelölt mellett is a kurzor alatti
+  await t.type("d");
+  await t.press("Enter");
+  await there("b.txt", "d.txt", long);
+  await current("d.txt");
+  await t.press("Home", "ArrowDown", "Insert", "Insert", "Shift+F6");
+  await t.see("Multi-rename: 2 files");
+  await t.press("Escape");
+  await t.see("Multi-rename", false);
   assert.deepEqual(t.errors, []);
 });

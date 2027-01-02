@@ -398,26 +398,39 @@ export async function offerNewHelper(title = " Network connections ") {
   if (answer?.button === 0) await downloadHelper(title);
 }
 
-/** Induláskor: ha a szerveren újabb segédprogram van, mint ami fut, szól; ugyanarról a változatról elhalasztás után nem kérdez újra. */
-export async function offerHelperUpdate() {
+/**
+ * Induláskor: ha a szerveren újabb segédprogram van, mint ami fut, szól; ugyanarról a változatról elhalasztás után nem kérdez újra.
+ * @param {boolean} [needed] most kellene, tehát akkor is kérdez @returns {Promise<boolean>} true, ha már az új fut
+ */
+export async function offerHelperUpdate(needed = false) {
   const version = await newerHelper();
-  if (!version) return;
+  if (!version) {
+    if (needed) await offerNewHelper(" This computer ");
+    return false;
+  }
   const ready = await handOverUpdate().catch(() => false); // a tálcaikon menüjéből is telepíthető, ha itt elhalasztja
-  if (localStorage.getItem(HELPER_SKIP_KEY) === version) return;
-  if (app.dialog || app.overlay || app.progress || menu.active || app.viewer || app.editor || app.quitted) return; // majd legközelebb
+  if (!needed) {
+    if (localStorage.getItem(HELPER_SKIP_KEY) === version) return false;
+    if (app.dialog || app.overlay || app.progress || menu.active || app.viewer || app.editor || app.quitted) return false; // majd legközelebb
+  }
   const title = " This computer ";
   if (ready) {
     const chosen = await ask({
       title, buttons: ["Upgrade", "Later"],
       text: [`A new version of the helper program is ready: ${version}`, "It restarts itself; pairings and connections are kept.", "Later you find it in the menu of its tray icon."],
     });
-    if (chosen?.button !== 0) return localStorage.setItem(HELPER_SKIP_KEY, version);
+    if (chosen?.button !== 0) {
+      localStorage.setItem(HELPER_SKIP_KEY, version);
+      return false;
+    }
     try {
       await installUpdate(version);
     } catch (error) {
-      return void (await showError(/** @type {Error} */ (error).message));
+      await showError(/** @type {Error} */ (error).message);
+      return false;
     }
-    return void (await ask({ title, buttons: ["OK"], text: [`The helper program is version ${version} now.`] }));
+    if (!needed) await ask({ title, buttons: ["OK"], text: [`The helper program is version ${version} now.`] });
+    return true;
   }
   const answer = await ask({
     title, buttons: ["Download", "Later"],
@@ -425,10 +438,11 @@ export async function offerHelperUpdate() {
   });
   if (answer?.button === 0) await downloadHelper(title);
   else localStorage.setItem(HELPER_SKIP_KEY, version);
+  return false;
 }
 
-/** A segédprogram letöltése; false, ha nem sikerült, vagy meggondolta magát. @param {string} title */
-async function downloadHelper(title) {
+/** A segédprogram letöltése; false, ha nem sikerült, vagy meggondolta magát. @param {string} [title] */
+export async function downloadHelper(title = " This computer ") {
   const chosen = await ask({ title, text: ["Download the helper program for"], list: DOWNLOADS.map(({ label }, i) => `${i + 1}  ${label}`), selected: onLinux() ? DOWNLOADS.findIndex(({ label }) => label === "Linux") : 0 });
   const download = chosen && DOWNLOADS[chosen.button];
   if (!download) return false;

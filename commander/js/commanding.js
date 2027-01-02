@@ -2,10 +2,10 @@
 import { call, loadFile, server, stream } from "./api.js";
 import { activePanel, app, ask, commandLine, keyFor, messageOf, otherPanel, screen, SHOW_OUTPUT_MS, showError, showReadOnly, state, terminal } from "./app.js";
 import { open, operation, refreshInfo, reread, showResultsOnly } from "./browsing.js";
-import { offerNewHelper } from "./drives.js";
+import { offerHelperUpdate, offerNewHelper } from "./drives.js";
 import { openEditor } from "./editing.js";
 import { archiveOf, isHelper, isLocal, isNetwork, isWindows, nativePath, quote, TEMP } from "./files.js";
-import { HelperTooOld, knowsHelper, networkCall, probeHelper } from "./helper.js";
+import { asksForCommands, HelperTooOld, knowsHelper, networkCall, probeHelper } from "./helper.js";
 import { shownPath } from "./paths.js";
 import { groupDigits, humanSize, shorten } from "./text.js";
 /*
@@ -151,19 +151,16 @@ async function run(take) {
   if (state.autoMenus) void userMenu();
 }
 
-/** Szabad-e ezen a gépen parancsot futtatni; ha nem, megmondja, hol engedélyezhető. Az engedélyt a segédprogram maga is ellenőrzi. */
+/** Lehet-e ezen a gépen parancsot futtatni. A tiltást (ha a tálcaikon menüjében kikapcsolták) a segédprogram maga is ellenőrzi. */
 async function commandsHere() {
-  const helper = await probeHelper(3000);
+  let helper = await probeHelper(3000);
+  if (helper?.authorized && !helper.commands && asksForCommands(helper)) { // az új változat már nem vár külön engedélyre
+    if (!(await offerHelperUpdate(true))) return;
+    helper = await probeHelper(3000);
+  }
   if (!helper?.authorized) return void (await showError("The helper program isn't running on this computer.", `Choose This computer in the drive list (${keyFor("Alt+F1")}).`));
-  if (helper.commands === undefined) return void (await offerNewHelper());
   if (helper.commands) return true;
-  await ask({
-    title: " Commands on this computer ", buttons: [" Ok "],
-    text: ["For safety, this page can't run programs on your computer", "until you allow it in the helper program itself:", "",
-      "right click its icon in the system tray, and choose", '"Allow commands from the Commander".', ...(helper.os === "windows" ? ["(Windows may hide the icon behind the ^ arrow.)"] : []), "",
-      ...(helper.os === "linux" ? ["If there is no icon, stop it (pkill web-volkov), start it once", 'with "-commands on", then start it again.'] : ["It can be turned off there at any time."])],
-  });
-  return false;
+  await showError("Commands are turned off in the helper program on this computer.");
 }
 
 /** Enter egy fájlon ezen a gépen: Linuxon a futtatható fájl elindul, minden más a hozzá rendelt programmal nyílik meg. @param {string} path @param {Item} item */

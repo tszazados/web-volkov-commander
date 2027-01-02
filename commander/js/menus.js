@@ -5,7 +5,7 @@ import { activePanel, app, keys, panels, saveState, screen, state, tabs, tasks }
 import { branchView, chooseDirectory, chooseFilter, collect, goTo, rereadNow, selectGroup, setInfo, setSort, setTree, setView, swapPanels, toggleBoth, togglePanel } from "./browsing.js";
 import { editConfigFile, EXTENSION_TEMPLATE, history, memoryInfo, MENU_TEMPLATE, runOnEach, userMenu, volumeLabel, windowsDrive } from "./commanding.js";
 import { compareTwo } from "./comparing.js";
-import { chooseDrive } from "./drives.js";
+import { chooseDrive, downloadHelper } from "./drives.js";
 import { edit } from "./editing.js";
 import { TEMP } from "./files.js";
 import { DENSITIES } from "./grid.js";
@@ -131,6 +131,7 @@ function buildMenu() {
         { ...item("background Jobs...", 22, "#jobs"), checked: tasks.active, action: () => void backgroundJobs() },
         { ...item("temporary Panel", 22, "#temp"), checked: activePanel().path === TEMP, action: () => void goTo(activePanel(), TEMP) },
         { ...item("phone cLipboard...", 22, "#phone"), action: () => void phoneClipboard() },
+        { ...item("download helper proGram...", 22, "#helper"), action: () => void downloadHelper() },
         null,
         { ...item("Menu file edit", 22, "#menuFile"), action: () => void editConfigFile("vc.mnu", MENU_TEMPLATE) },
       ],
@@ -162,7 +163,7 @@ function buildMenu() {
       ],
     },
     { title: "Right", items: side(panels[1], 2) },
-    { title: "Search", items: [], action: () => void palette() }, // nincs alatta lista: maga a parancs
+    { title: "Menu Search", items: [], action: () => void palette() }, // nincs alatta lista: maga a parancs
   ];
 }
 
@@ -176,7 +177,7 @@ const OTHER_WORDS = {
   "Alt+F1": "disk server network connection sftp ftp phone local this computer helper", "Alt+F2": "disk server network connection sftp ftp phone local this computer helper",
   "Alt+F5": "ram system", "Alt+F6": "disk usage", "Alt+F7": "search", "Alt+F8": "previous commands", "Alt+F9": "resolution font zoom columns rows", "Alt+F12": "last visited history",
   "#share": "share url upload public", "#checksums": "sha256 sum hash verify", "#duplicates": "same identical search", "#trash": "recycle bin restore undelete", "#jobs": "tasks queue running",
-  "#sync": "synchronise mirror backup", "#diff": "difference", "#compare": "difference", "#phone": "android", "#label": "rename disk",
+  "#sync": "synchronise mirror backup", "#diff": "difference", "#compare": "difference", "#phone": "android", "#label": "rename disk", "#helper": "this computer install local windows linux",
   "#colors": "theme scheme appearance dark blue", "#keys": "keys shortcuts hotkeys bindings", "#dense": "font size smaller zoom", "#browser": "maximize", "#highlight": "colors types",
   "#hidden": "dotfiles", "#extensions": "associations open with",
   "#configuration": "settings preferences setup screen blank delay saver insert moves down auto change directory search whole name filters panel highlight syntax colors trash hidden images",
